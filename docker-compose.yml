@@ -1,0 +1,137 @@
+services:
+  # ۱. سرویس پایگاه‌داده PostgreSQL (mana_db)
+  postgres:
+    image: postgres:16-alpine
+    container_name: mana_postgres_db
+    restart: unless-stopped
+    shm_size: 128mb
+    stop_grace_period: 15s
+    command: >
+      postgres
+      -c shared_buffers=128MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=32MB
+      -c effective_cache_size=256MB
+      -c max_connections=20
+      -c random_page_cost=1.1
+    environment:
+      TZ: Asia/Tehran
+      PGTZ: Asia/Tehran
+      POSTGRES_DB: ${POSTGRES_DB:-mana_db}
+      POSTGRES_USER: ${POSTGRES_USER:-mana_user}
+      # مقدار POSTGRES_PASSWORD باید در فایل .env تنظیم شده باشد (اسکریپت deploy.sh به‌صورت خودکار می‌سازد)
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?لطفاً POSTGRES_PASSWORD را در فایل .env تنظیم کنید}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      # ذخیره‌سازی همیشگی و دائمی داده‌های PostgreSQL روی سرور شما
+      - postgres_data:/var/lib/postgresql/data
+      # ساخت خودکار جداول mana_db در اولین اجرا
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    expose:
+      # پورت 5432 فقط در شبکه داخلی داکر برای کانتینر app قابل دسترسی است و روی اینترنت باز نمی‌شود
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-mana_user} -d $${POSTGRES_DB:-mana_db}"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ۲. سرویس اپلیکیشن (فرانت‌اند + بک‌اند Express روی شبکه داخلی داکر)
+  app:
+    image: ${APP_IMAGE:-mana-factor-app:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mana_factor_app
+    restart: unless-stopped
+    stop_grace_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      # پورت 3000 فقط در شبکه داخلی داکر در اختیار سرویس Nginx قرار می‌گیرد
+      - "3000"
+    extra_hosts:
+      # امکان دسترسی کانتینر به پورت‌های پروکسی/فیلترشکن روی سیستم میزبان (Host)
+      - "host.docker.internal:host-gateway"
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    volumes:
+      # بکاپ‌ها، اسنپ‌شات‌های محلی و کلید نشست خودکار
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Tehran
+      - NODE_ENV=production
+      - NODE_OPTIONS=--dns-result-order=ipv4first --max-old-space-size=256
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - APP_URL=${APP_URL:-}
+      # امنیت احراز هویت و CORS (توصیه می‌شود در فایل .env مقداردهی شوند)
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - SYNC_SECRET=${SYNC_SECRET:-}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      # اتصال به پایگاه‌داده PostgreSQL
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-mana_user}:${POSTGRES_PASSWORD:?لطفاً POSTGRES_PASSWORD را در فایل .env تنظیم کنید}@postgres:5432/${POSTGRES_DB:-mana_db}
+      - PGDATABASE=${POSTGRES_DB:-mana_db}
+      - PGUSER=${POSTGRES_USER:-mana_user}
+      - PGPASSWORD=${POSTGRES_PASSWORD:?لطفاً POSTGRES_PASSWORD را در فایل .env تنظیم کنید}
+      - PGHOST=postgres
+      - PGPORT=5432
+      # تنظیمات اختیاری تلگرام، پروکسی ضد فیلتر و هوش مصنوعی (از طریق پنل تنظیمات برنامه نیز قابل تغییر است)
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - TELEGRAM_API_URL=${TELEGRAM_API_URL:-https://api.telegram.org}
+      - TELEGRAM_PROXY_URL=${TELEGRAM_PROXY_URL:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ۳. سرویس Nginx Reverse Proxy (مدیریت درخواست‌ها، کش فایل‌های استاتیک، هدرهای امنیتی و جلوگیری از خطای 502)
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: mana_nginx_proxy
+    restart: unless-stopped
+    stop_grace_period: 3s
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      # پورت پیش‌فرض 3000 روی سرور (در صورت استفاده از Nginx روی هاست + SSL، مقدار BIND_IP=127.0.0.1 در .env قرار دهید)
+      - "${BIND_IP:-0.0.0.0}:${APP_PORT:-3000}:3000"
+      # پورت وب جایگزین (در صورت نبود Nginx روی هاست می‌توانید NGINX_HTTP_PORT=80 قرار دهید)
+      - "${BIND_IP:-0.0.0.0}:${NGINX_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/nginx-health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data:
+    driver: local

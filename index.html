@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <script>
+      (function() {
+        var origError = console.error;
+        console.error = function() {
+          if (arguments[0] && typeof arguments[0] === 'string' && arguments[0].indexOf('[vite]') !== -1 && arguments[0].indexOf('websocket') !== -1) {
+            return;
+          }
+          origError.apply(console, arguments);
+        };
+      })();
+      (function() {
+        try {
+          var mode = localStorage.getItem('sepehr_theme_mode') || 'light';
+          var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          if (isDark) {
+            root.classList.add('dark');
+            root.style.colorScheme = 'dark';
+          } else {
+            root.classList.remove('dark');
+            root.style.colorScheme = 'light';
+          }
+          root.dataset.themeMode = mode;
+        } catch (e) {}
+      })();
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#059669" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="فاکتور ساز" />
+    <meta name="application-name" content="فاکتور ساز" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <title>سامانه فاکتور و انبارداری</title>
+    <meta name="description" content="نرم‌افزار یکپارچه صدور فاکتور فروش، کنترل موجودی انبار، مدیریت مشتریان و چاپ فاکتور استاندارد" />
+    <meta property="og:title" content="سامانه فاکتور و انبارداری" />
+    <meta property="og:description" content="نرم‌افزار یکپارچه صدور فاکتور فروش، کنترل موجودی انبار، مدیریت مشتریان و چاپ فاکتور استاندارد" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-['Vazirmatn',sans-serif] antialiased selection:bg-emerald-500 selection:text-white transition-colors duration-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

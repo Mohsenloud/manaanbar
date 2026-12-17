@@ -1,0 +1,239 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+@import "@fontsource/vazirmatn/300.css";
+@import "@fontsource/vazirmatn/400.css";
+@import "@fontsource/vazirmatn/500.css";
+@import "@fontsource/vazirmatn/600.css";
+@import "@fontsource/vazirmatn/700.css";
+@import "@fontsource/vazirmatn/800.css";
+@import "@fontsource/vazirmatn/900.css";
+
+@theme {
+  --font-sans: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Vazirmatn', ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
+body, button, input, select, textarea, table, th, td, span, div, p {
+  font-family: 'Vazirmatn', sans-serif;
+}
+
+@layer utilities {
+  @media print {
+    html, body, html.dark, html.dark body {
+      background: #ffffff !important;
+      background-color: #ffffff !important;
+      color: #000000 !important;
+      color-scheme: light !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .no-print {
+      display: none !important;
+    }
+    .print-only {
+      display: block !important;
+    }
+    .print-container {
+      width: 100% !important;
+      max-width: 100% !important;
+      padding: 0 !important;
+      margin: 0 !important;
+      box-shadow: none !important;
+      border: none !important;
+      background: #ffffff !important;
+      background-color: #ffffff !important;
+    }
+
+    /* Isolated print mode: hides all background UI and centers only the target sheet */
+    /* Force pure white background for invoice print & PDF export containers */
+    .print-white-bg {
+      background-color: #ffffff !important;
+      background: #ffffff !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    body.printing-active-element {
+      background: #ffffff !important;
+      background-color: #ffffff !important;
+      overflow: visible !important;
+    }
+    body.printing-active-element * {
+      visibility: hidden !important;
+    }
+    body.printing-active-element #printable-exit-slip,
+    body.printing-active-element #printable-exit-slip *,
+    body.printing-active-element #printable-invoice,
+    body.printing-active-element #printable-invoice *,
+    body.printing-active-element #printable-purchase-invoice,
+    body.printing-active-element #printable-purchase-invoice *,
+    body.printing-active-element #printable-inbound-receipt,
+    body.printing-active-element #printable-inbound-receipt *,
+    body.printing-active-element #printable-direct-transfer-slip,
+    body.printing-active-element #printable-direct-transfer-slip *,
+    body.printing-active-element #printable-customer-statement-pdf,
+    body.printing-active-element #printable-customer-statement-pdf *,
+    body.printing-active-element #printable-public-customer-statement-pdf,
+    body.printing-active-element #printable-public-customer-statement-pdf *,
+    body.printing-active-element #public-web-invoice-container,
+    body.printing-active-element #public-web-invoice-container *,
+    body.printing-active-element #invoices-slips-pdf-report-canvas,
+    body.printing-active-element #invoices-slips-pdf-report-canvas *,
+    body.printing-active-element .printable-sheet,
+    body.printing-active-element .printable-sheet * {
+      visibility: visible !important;
+    }
+    body.printing-active-element #printable-exit-slip .no-print,
+    body.printing-active-element #printable-exit-slip .no-pdf,
+    body.printing-active-element #printable-exit-slip button,
+    body.printing-active-element #printable-invoice .no-print,
+    body.printing-active-element #printable-invoice .no-pdf,
+    body.printing-active-element #printable-invoice button,
+    body.printing-active-element #public-web-invoice-container .no-print,
+    body.printing-active-element #public-web-invoice-container .no-pdf,
+    body.printing-active-element #public-web-invoice-container button,
+    body.printing-active-element #printable-purchase-invoice .no-print,
+    body.printing-active-element #printable-purchase-invoice .no-pdf,
+    body.printing-active-element #printable-purchase-invoice button,
+    body.printing-active-element #printable-inbound-receipt .no-print,
+    body.printing-active-element #printable-inbound-receipt .no-pdf,
+    body.printing-active-element #printable-inbound-receipt button,
+    body.printing-active-element #printable-direct-transfer-slip .no-print,
+    body.printing-active-element #printable-direct-transfer-slip .no-pdf,
+    body.printing-active-element #printable-direct-transfer-slip button {
+      display: none !important;
+      visibility: hidden !important;
+    }
+    body.printing-active-element #printable-exit-slip,
+    body.printing-active-element #printable-invoice,
+    body.printing-active-element #public-web-invoice-container,
+    body.printing-active-element #printable-purchase-invoice,
+    body.printing-active-element #printable-inbound-receipt,
+    body.printing-active-element #printable-direct-transfer-slip,
+    body.printing-active-element #printable-customer-statement-pdf,
+    body.printing-active-element #printable-public-customer-statement-pdf,
+    body.printing-active-element #invoices-slips-pdf-report-canvas,
+    body.printing-active-element .printable-sheet {
+      position: absolute !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+
+    @page {
+      size: A4 portrait;
+      margin: 8mm;
+    }
+  }
+}
+
+/* Universal print-white-bg helper class for PDF export & invoice containers */
+.print-white-bg {
+  background-color: var(--print-page-bg, #ffffff) !important;
+  background: var(--print-page-bg, #ffffff) !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+#printable-invoice,
+#printable-exit-slip {
+  background-color: var(--print-page-bg, #ffffff) !important;
+  border-width: 0px !important;
+}
+
+#printable-invoice > div:first-child,
+#printable-exit-slip > div:first-child {
+  background-color: var(--print-page-bg, #ffffff) !important;
+  border-width: 0px !important;
+}
+
+.standard-invoice-layout,
+.standard-exit-slip-layout {
+  background-color: var(--print-page-bg, #ffffff) !important;
+}
+.simple-invoice-layout table th,
+.simple-exit-slip-layout table th {
+  background-color: var(--print-header-bg, #f1f5f9) !important;
+}
+
+@media screen {
+  .print-only {
+    display: none !important;
+  }
+}
+
+/* Custom smooth scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #334155;
+}
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Hide scrollbar utility */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Zebra striping for lists and tables across desktop and mobile */
+table:not(.no-zebra):not(.print-table) tbody tr:nth-child(even) {
+  background-color: rgba(248, 250, 252, 0.85); /* Slate-50 light gray */
+}
+
+table:not(.no-zebra):not(.print-table) tbody tr:hover {
+  background-color: rgba(241, 245, 249, 0.95); /* Slate-100 */
+}
+
+html.dark table:not(.no-zebra):not(.print-table) tbody tr:nth-child(even) {
+  background-color: rgba(30, 41, 59, 0.55); /* Slate-800/55 */
+}
+
+html.dark table:not(.no-zebra):not(.print-table) tbody tr:hover {
+  background-color: rgba(51, 65, 85, 0.65); /* Slate-700/65 */
+}
+
+html.dark .print-white-bg table:not(.no-zebra):not(.print-table) tbody tr:nth-child(even) {
+  background-color: rgba(248, 250, 252, 0.85);
+}
+
+html.dark .print-white-bg table:not(.no-zebra):not(.print-table) tbody tr:hover {
+  background-color: rgba(241, 245, 249, 0.95);
+}
+

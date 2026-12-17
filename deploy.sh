@@ -58,71 +58,6 @@ read_env_var() {
   echo "$fallback"
 }
 
-echo "====================================================="
-echo "🚀 شروع فرآیند نصب / بروزرسانی ایمن سامانه فاکتور و انبارداری..."
-echo "====================================================="
-
-# ۰. بررسی پیش‌نیازهای Docker و Docker Compose
-if ! command -v docker >/dev/null 2>&1; then
-  echo "❌ خطا: Docker روی این سرور نصب نیست. ابتدا Docker را نصب کنید."
-  exit 1
-fi
-
-if ! docker compose version >/dev/null 2>&1; then
-  echo "❌ خطا: پلاگین docker compose نصب نیست (apt install -y docker-compose-plugin)."
-  exit 1
-fi
-
-# ۱. دریافت آخرین تغییرات کد از گیت قبل از ساخت کانتینر (با پشتیبانی از تغییر نام یا آدرس مخزن گیت‌هاب)
-# برای تغییر نام ریپازیتوری می‌توانید:
-#   الف) مقدار DEFAULT_REPO_URL زیر را ویرایش کنید، یا
-#   ب) در فایل .env متغیر GIT_REPO_URL="https://github.com/USER/REPO.git" را بگذارید، یا
-#   ج) دستور ./deploy.sh --repo https://github.com/USER/REPO.git را اجرا کنید.
-DEFAULT_REPO_URL="https://github.com/Mohsenloud/anbardariNew1.git"
-ENV_REPO_URL=$(read_env_var "GIT_REPO_URL" "")
-EXPLICIT_REPO_URL="${CLI_REPO_URL:-${GIT_REPO_URL:-${ENV_REPO_URL}}}"
-TARGET_REPO_URL="${EXPLICIT_REPO_URL:-${DEFAULT_REPO_URL}}"
-
-if [ "$SKIP_PULL" -eq 0 ] && [ -d ".git" ]; then
-  git config core.filemode false || true
-  CURRENT_ORIGIN=$(git remote get-url origin 2>/dev/null || true)
-  if [ -z "$CURRENT_ORIGIN" ]; then
-    echo "🔗 تنظیم آدرس مخزن Git روی: ${TARGET_REPO_URL}"
-    git remote add origin "${TARGET_REPO_URL}"
-  elif [ -n "$EXPLICIT_REPO_URL" ] && [ "$CURRENT_ORIGIN" != "$EXPLICIT_REPO_URL" ]; then
-    echo "🔄 تغییر آدرس مخزن از (${CURRENT_ORIGIN}) به (${EXPLICIT_REPO_URL})..."
-    git remote set-url origin "${EXPLICIT_REPO_URL}"
-  elif printf '%s' "$CURRENT_ORIGIN" | grep -iqE 'anbardarinew(\.git)?/?$'; then
-    echo "🔄 تغییر آدرس مخزن قدیمی (${CURRENT_ORIGIN}) به مخزن جدید (${TARGET_REPO_URL})..."
-    git remote set-url origin "${TARGET_REPO_URL}"
-  fi
-
-  CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
-  BEFORE_DEPLOY_HASH=$(sha256sum deploy.sh 2>/dev/null | awk '{print $1}' || true)
-
-  echo "📥 دریافت آخرین تغییرات از مخزن Git (شاخه: ${CURRENT_BRANCH})..."
-  if ! git pull --ff-only origin "${CURRENT_BRANCH}"; then
-    echo "❌ خطا در دریافت تغییرات از گیت (ممکن است فایل‌های لوکال تغییر کرده یا تاریخچه مخزن جدید متفاوت باشد)."
-    echo "💡 در صورت تغییر مخزن یا تداخل، برای همگام‌سازی کامل با مخزن جدید اجرا کنید:"
-    echo "   git fetch origin && git reset --hard origin/${CURRENT_BRANCH} && ./deploy.sh"
-    echo "🔎 وضعیت فعلی گیت:"
-    git status -s || true
-    exit 1
-  fi
-
-  chmod +x deploy.sh reset-admin.sh 2>/dev/null || true
-  AFTER_DEPLOY_HASH=$(sha256sum deploy.sh 2>/dev/null | awk '{print $1}' || true)
-
-  if [ -n "$BEFORE_DEPLOY_HASH" ] && [ -n "$AFTER_DEPLOY_HASH" ] && [ "$BEFORE_DEPLOY_HASH" != "$AFTER_DEPLOY_HASH" ]; then
-    echo "🔄 اسکریپت deploy.sh در مخزن بروزرسانی شد؛ در حال اجرای نسخه جدید اسکریپت..."
-    exec "$0" --skip-pull "${FORWARD_ARGS[@]}"
-  fi
-fi
-
-# ۲. اطمینان از وجود پوشه دیتابیس و بکاپ روی هاست
-mkdir -p ./data/backups
-
-# ۳. راه‌اندازی هوشمند فایل .env (ساخت در نصب جدید یا بازیابی ایمن از کانتینر قبلی در آپدیت)
 set_env_var_in_file() {
   local file="$1"
   local key="$2"
@@ -146,6 +81,90 @@ set_env_var_in_file() {
   mv "$tmp_file" "$file"
 }
 
+echo "====================================================="
+echo "🚀 شروع فرآیند نصب / بروزرسانی ایمن سامانه فاکتور و انبارداری..."
+echo "====================================================="
+
+# ۰. بررسی پیش‌نیازهای Docker و Docker Compose
+if ! command -v docker >/dev/null 2>&1; then
+  echo "❌ خطا: Docker روی این سرور نصب نیست. ابتدا Docker را نصب کنید."
+  exit 1
+fi
+
+if ! docker compose version >/dev/null 2>&1; then
+  echo "❌ خطا: پلاگین docker compose نصب نیست (apt install -y docker-compose-plugin)."
+  exit 1
+fi
+
+# ۱. دریافت آخرین تغییرات کد از گیت قبل از ساخت کانتینر (با پشتیبانی از تغییر نام یا آدرس مخزن گیت‌هاب)
+# برای تغییر نام ریپازیتوری می‌توانید:
+#   الف) مقدار DEFAULT_REPO_URL زیر را ویرایش کنید، یا
+#   ب) در فایل .env متغیر GIT_REPO_URL="https://github.com/USER/REPO.git" را بگذارید، یا
+#   ج) دستور ./deploy.sh --repo https://github.com/USER/REPO.git را اجرا کنید.
+DEFAULT_REPO_URL="https://github.com/Mohsenloud/manaanbar.git"
+ENV_REPO_URL=$(read_env_var "GIT_REPO_URL" "")
+EXPLICIT_REPO_URL="${CLI_REPO_URL:-${GIT_REPO_URL:-${ENV_REPO_URL}}}"
+TARGET_REPO_URL="${EXPLICIT_REPO_URL:-${DEFAULT_REPO_URL}}"
+
+if [ -n "$CLI_REPO_URL" ] && [ -n "$ENV_REPO_URL" ] && [ "$CLI_REPO_URL" != "$ENV_REPO_URL" ] && [ -f ".env" ]; then
+  set_env_var_in_file ".env" "GIT_REPO_URL" "$CLI_REPO_URL"
+fi
+
+if [ "$SKIP_PULL" -eq 0 ] && [ -d ".git" ]; then
+  git config core.filemode false || true
+  CURRENT_ORIGIN=$(git remote get-url origin 2>/dev/null || true)
+  NORM_CURRENT=$(printf '%s' "$CURRENT_ORIGIN" | sed -E 's#/*$##; s#\.git$##' | tr '[:upper:]' '[:lower:]')
+  NORM_EXPLICIT=$(printf '%s' "$EXPLICIT_REPO_URL" | sed -E 's#/*$##; s#\.git$##' | tr '[:upper:]' '[:lower:]')
+  ORIGIN_CHANGED=0
+
+  if [ -z "$CURRENT_ORIGIN" ]; then
+    echo "🔗 تنظیم آدرس مخزن Git روی: ${TARGET_REPO_URL}"
+    git remote add origin "${TARGET_REPO_URL}"
+    ORIGIN_CHANGED=1
+  elif [ -n "$EXPLICIT_REPO_URL" ] && [ "$NORM_CURRENT" != "$NORM_EXPLICIT" ]; then
+    echo "🔄 تغییر آدرس مخزن از (${CURRENT_ORIGIN}) به (${EXPLICIT_REPO_URL})..."
+    git remote set-url origin "${EXPLICIT_REPO_URL}"
+    ORIGIN_CHANGED=1
+  elif printf '%s' "$CURRENT_ORIGIN" | grep -iqE 'anbardarinew1?(\.git)?/?$'; then
+    echo "🔄 تغییر آدرس مخزن قدیمی (${CURRENT_ORIGIN}) به مخزن جدید (${TARGET_REPO_URL})..."
+    git remote set-url origin "${TARGET_REPO_URL}"
+    ORIGIN_CHANGED=1
+  fi
+
+  CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
+  BEFORE_DEPLOY_HASH=$(sha256sum deploy.sh 2>/dev/null | awk '{print $1}' || true)
+
+  echo "📥 دریافت آخرین تغییرات از مخزن Git (شاخه: ${CURRENT_BRANCH})..."
+  if ! git pull --ff-only origin "${CURRENT_BRANCH}"; then
+    if [ "$ORIGIN_CHANGED" -eq 1 ] && git diff --quiet && git diff --cached --quiet; then
+      echo "🔄 همگام‌سازی تاریخچه گیت با مخزن جدید (بدون تغییر در .env و پوشه data/)..."
+      if ! git fetch origin "${CURRENT_BRANCH}" || ! git reset --hard "origin/${CURRENT_BRANCH}"; then
+        echo "❌ خطا در همگام‌سازی خودکار با مخزن جدید (${TARGET_REPO_URL})."
+        exit 1
+      fi
+    else
+      echo "❌ خطا در دریافت تغییرات از گیت (ممکن است فایل‌های لوکال تغییر کرده یا تاریخچه مخزن جدید متفاوت باشد)."
+      echo "💡 در صورت تغییر مخزن یا تداخل، برای همگام‌سازی کامل با مخزن جدید اجرا کنید:"
+      echo "   git fetch origin && git reset --hard origin/${CURRENT_BRANCH} && ./deploy.sh"
+      echo "🔎 وضعیت فعلی گیت:"
+      git status -s || true
+      exit 1
+    fi
+  fi
+
+  chmod +x deploy.sh reset-admin.sh 2>/dev/null || true
+  AFTER_DEPLOY_HASH=$(sha256sum deploy.sh 2>/dev/null | awk '{print $1}' || true)
+
+  if [ -n "$BEFORE_DEPLOY_HASH" ] && [ -n "$AFTER_DEPLOY_HASH" ] && [ "$BEFORE_DEPLOY_HASH" != "$AFTER_DEPLOY_HASH" ]; then
+    echo "🔄 اسکریپت deploy.sh در مخزن بروزرسانی شد؛ در حال اجرای نسخه جدید اسکریپت..."
+    exec "$0" --skip-pull "${FORWARD_ARGS[@]}"
+  fi
+fi
+
+# ۲. اطمینان از وجود پوشه دیتابیس و بکاپ روی هاست
+mkdir -p ./data/backups
+
+# ۳. راه‌اندازی هوشمند فایل .env (ساخت در نصب جدید یا بازیابی ایمن از کانتینر قبلی در آپدیت)
 get_container_env_var() {
   local container="$1"
   local key="$2"

@@ -5905,6 +5905,15 @@ app.post('/api/server-sync/config', requireAdmin, async (req, res) => {
   }
 });
 
+function mapUpstreamPeerHttpStatus(upstreamStatus: number): number {
+  if (upstreamStatus === 400) return 400;
+  // Never forward upstream 401/403 to the browser: apiFetch treats HTTP 401 as expired user session and logs out.
+  if (upstreamStatus === 401 || upstreamStatus === 403) return 422;
+  if (upstreamStatus === 404) return 502;
+  if (upstreamStatus >= 400 && upstreamStatus < 500) return upstreamStatus;
+  return 502;
+}
+
 app.post('/api/server-sync/test-peer', requireAdmin, async (req, res) => {
   try {
     const cfg = loadNodeSyncConfig(DATA_DIR);
@@ -5922,9 +5931,10 @@ app.post('/api/server-sync/test-peer', requireAdmin, async (req, res) => {
     const latencyMs = Date.now() - startedAt;
 
     if (!result.ok) {
-      return res.status(result.status >= 400 && result.status < 500 ? result.status : 502).json({
+      return res.status(mapUpstreamPeerHttpStatus(result.status)).json({
         success: false,
         latencyMs,
+        peerAuthFailed: result.status === 401 || result.status === 403,
         message: result.error || 'اتصال به سرور مقابل برقرار نشد.',
       });
     }
@@ -5982,8 +5992,9 @@ app.post('/api/server-sync/compare', requireAdmin, async (req, res) => {
         timeoutMs: 25000,
       });
       if (!snapRes.ok || !snapRes.data?.data) {
-        return res.status(snapRes.status >= 400 && snapRes.status < 500 ? snapRes.status : 502).json({
+        return res.status(mapUpstreamPeerHttpStatus(snapRes.status)).json({
           success: false,
+          peerAuthFailed: snapRes.status === 401 || snapRes.status === 403,
           message: snapRes.error || 'خطا در دریافت اطلاعات از سرور مقابل برای مقایسه.',
         });
       }

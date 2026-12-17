@@ -47,7 +47,7 @@ ufw status
 ```bash
 mkdir -p /var/www/app
 cd /var/www/app
-git clone https://github.com/Mohsenloud/anbardariNew1.git .
+git clone https://github.com/Mohsenloud/manaanbar.git .
 chmod +x deploy.sh
 ```
 
@@ -135,7 +135,7 @@ docker exec mana_postgres_db pg_dump -U mana_user -d mana_db | gzip > /var/www/a
 ```bash
 cd /var/www/app
 # اگر قبلاً از مخزن قدیمی کلون کرده‌اید، یک‌بار آدرس مخزن جدید را تنظیم کنید:
-git remote set-url origin https://github.com/Mohsenloud/anbardariNew1.git
+git remote set-url origin https://github.com/Mohsenloud/manaanbar.git
 ./deploy.sh
 ```
 

@@ -217,9 +217,17 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
   const liveColWidthDiscount = Math.round((currentPrintLayout.colWidthDiscount || 75) * scaleRatio);
   const liveColWidthTotal = Math.round((currentPrintLayout.colWidthTotal || 155) * scaleRatio);
 
-  const officialTaxPercent = Math.min(100, Math.max(0, Number(settings.officialTaxPercent ?? settings.taxPercent ?? 10) || 0));
-  const autoApplyOfficialTax = settings.autoApplyOfficialTax !== false;
+  const officialTaxPercent = Math.min(100, Math.max(0, Number(activeSettings.officialTaxPercent ?? activeSettings.taxPercent ?? 10) || 0));
+  const autoApplyOfficialTax = activeSettings.autoApplyOfficialTax !== false;
   const isOfficial = currentTemplate === 'official';
+  const effectivePrintLayout =
+    currentTemplate !== 'thermal'
+      ? {
+          ...currentPrintLayout,
+          tableZebraStriping: false,
+          tableZebraBg: currentPrintLayout.tableBodyBg || '#ffffff',
+        }
+      : currentPrintLayout;
 
   const effectiveTaxRate = (currentInvoice.taxRate && currentInvoice.taxRate > 0)
     ? currentInvoice.taxRate
@@ -240,17 +248,19 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
     ? effectiveFinalTotal
     : rawPaidAmount;
   const remainingPayable = Math.max(0, effectiveFinalTotal - effectivePaidAmount);
+  const totalQuantity = currentInvoice.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const displayFooterNotes = cleanInvoiceNotes(currentPrintLayout.customFooterNotes || activeSettings.invoiceFooterText) || 'از اعتماد و همکاری شما صمیمانه متشکریم.';
 
   const handlePrint = () => {
     const docTitle = currentInvoice.isProforma
-      ? `پیش‌فاکتور فروش شماره ${currentInvoice.invoiceNumber} (${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'})`
-      : `فاکتور فروش شماره ${currentInvoice.invoiceNumber} (${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'})`;
+      ? `پیش‌فاکتور فروش شماره ${currentInvoice.invoiceNumber} (${currentTemplate === 'thermal' ? 'حرارتی ۸۰ میلی‌متر' : `${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'}`})`
+      : `فاکتور فروش شماره ${currentInvoice.invoiceNumber} (${currentTemplate === 'thermal' ? 'حرارتی ۸۰ میلی‌متر' : `${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'}`})`;
     const printOptions = {
-      pageSize,
-      orientation,
+      pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+      orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
       documentType: 'invoice' as const,
-      marginMm: currentPrintLayout.pageMarginMm,
-      printLayout: currentPrintLayout,
+      marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+      printLayout: effectivePrintLayout,
     };
     const opened = printElementInNewWindow('printable-invoice', docTitle, printOptions);
     if (!opened) {
@@ -265,11 +275,11 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
       await new Promise((resolve) => setTimeout(resolve, 25));
       const filename = getInvoicePdfFilename(currentInvoice);
       await exportElementToPdf('printable-invoice', filename, {
-        pageSize,
-        orientation,
+        pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+        orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
         documentType: 'invoice',
-        marginMm: currentPrintLayout.pageMarginMm,
-        printLayout: currentPrintLayout,
+        marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+        printLayout: effectivePrintLayout,
         author: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
         creator: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
       });
@@ -325,11 +335,11 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
     try {
       const filename = getInvoicePdfFilename(currentInvoice, { includeExtension: true });
       const { success, blob, file, error } = await generatePdfBlob('printable-invoice', filename, {
-        pageSize,
-        orientation,
+        pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+        orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
         documentType: 'invoice',
-        marginMm: currentPrintLayout.pageMarginMm,
-        printLayout: currentPrintLayout,
+        marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+        printLayout: effectivePrintLayout,
         author: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
         creator: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
       });
@@ -758,13 +768,14 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             onResetToDefault={handleResetPrintLayout}
             pageSize={pageSize}
             orientation={orientation}
+            template={currentTemplate}
           />
         </div>
 
         {/* Dynamic Paper Format & Orientation Styles for Invoices */}
         {currentTemplate !== 'thermal' && (
           <style>{`
-            ${getPrintLayoutCssRules('#printable-invoice, .standard-invoice-layout, .simple-invoice-layout')}
+            ${getPrintLayoutCssRules('#printable-invoice, .standard-invoice-layout, .simple-invoice-layout', effectivePrintLayout)}
 
             @media print {
               @page {
@@ -814,12 +825,10 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               width: 100% !important;
               border-collapse: collapse !important;
               table-layout: auto !important;
-              border: 1px solid ${currentPrintLayout.tableBorderColor || '#cbd5e1'} !important;
             }
             #printable-invoice table th {
               vertical-align: middle !important;
               box-sizing: border-box !important;
-              border: 1px solid ${currentPrintLayout.tableBorderColor || '#cbd5e1'} !important;
               background-color: ${currentPrintLayout.tableHeaderBg || '#f1f5f9'} !important;
               background: ${currentPrintLayout.tableHeaderBg || '#f1f5f9'} !important;
               color: ${currentPrintLayout.tableHeaderTextColor || '#0f172a'} !important;
@@ -831,13 +840,15 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               height: ${liveHeaderH}px !important;
               font-size: ${liveTableHeaderFontSize}px !important;
             }
-            #printable-invoice table tbody tr {
+            #printable-invoice table tbody tr,
+            #printable-invoice table tbody tr:nth-child(even) {
               height: ${liveRowMinH}px !important;
               page-break-inside: avoid !important;
               break-inside: avoid !important;
+              background-color: ${effectivePrintLayout.tableBodyBg || '#ffffff'} !important;
+              background: ${effectivePrintLayout.tableBodyBg || '#ffffff'} !important;
             }
             #printable-invoice table tbody td {
-              border: 1px solid #cbd5e1 !important;
               padding-top: ${liveRowPy}px !important;
               padding-bottom: ${liveRowPy}px !important;
               padding-left: ${liveCellPx}px !important;
@@ -850,18 +861,42 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               overflow-wrap: break-word !important;
               font-size: ${liveTableBodyFontSize}px !important;
             }
+            #printable-invoice table tfoot td {
+              padding-top: ${liveRowPy}px !important;
+              padding-bottom: ${liveRowPy}px !important;
+              padding-left: ${liveCellPx}px !important;
+              padding-right: ${liveCellPx}px !important;
+              vertical-align: middle !important;
+              font-size: ${liveTableBodyFontSize}px !important;
+            }
             #printable-invoice .invoice-header h1,
             #printable-invoice .invoice-header h2 {
               font-size: ${liveHeaderTitleSize}px !important;
             }
             #printable-invoice .invoice-meta,
             #printable-invoice .customer-info-bar,
-            #printable-invoice .invoice-customer-card {
+            #printable-invoice .invoice-customer-card,
+            #printable-invoice .invoice-parties {
               font-size: ${liveHeaderMetaSize}px !important;
             }
             #printable-invoice .invoice-totals-box,
             #printable-invoice .invoice-totals-box * {
               font-size: ${liveTotalsSize}px !important;
+            }
+            #printable-invoice .invoice-totals-box .invoice-totals-meta,
+            #printable-invoice .invoice-totals-box .invoice-totals-meta * {
+              font-size: ${Math.max(9, liveTotalsSize - 2)}px !important;
+            }
+            #printable-invoice .invoice-totals-box .invoice-payable-highlight,
+            #printable-invoice .invoice-totals-box .invoice-payable-highlight * {
+              font-size: ${Math.min(20, liveTotalsSize + 1)}px !important;
+              background-color: #ffffff !important;
+              color: #000000 !important;
+              font-weight: 900 !important;
+            }
+            #printable-invoice .invoice-notes,
+            #printable-invoice .invoice-footer-terms {
+              font-size: ${liveNotesSize}px !important;
             }
 
             /* === A4 PORTRAIT === */
@@ -870,7 +905,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               max-width: 820px !important;
               min-height: 1175px !important;
               padding: 18px 22px !important;
-              font-size: 12.5px !important;
+              font-size: ${liveBaseFontSize}px !important;
             }
 
             /* === A4 LANDSCAPE === */
@@ -879,7 +914,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               max-width: 1180px !important;
               min-height: 824px !important;
               padding: 14px 20px !important;
-              font-size: 12px !important;
+              font-size: ${liveBaseFontSize}px !important;
             }
             #printable-invoice.paper-a4.paper-landscape .invoice-signatures {
               padding-top: 8px !important;
@@ -891,14 +926,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               max-width: 620px !important;
               min-height: 892px !important;
               padding: 10px 14px !important;
-              font-size: 10.5px !important;
+              font-size: ${liveBaseFontSize}px !important;
               line-height: 1.35 !important;
-            }
-            #printable-invoice.paper-a5.paper-portrait h1 {
-              font-size: 14px !important;
-            }
-            #printable-invoice.paper-a5.paper-portrait h2 {
-              font-size: 15px !important;
             }
             #printable-invoice.paper-a5.paper-portrait .invoice-header {
               padding-bottom: 6px !important;
@@ -924,14 +953,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               max-width: 900px !important;
               min-height: 625px !important;
               padding: 10px 14px !important;
-              font-size: 9.5px !important;
+              font-size: ${liveBaseFontSize}px !important;
               line-height: 1.3 !important;
-            }
-            #printable-invoice.paper-a5.paper-landscape h1 {
-              font-size: 13px !important;
-            }
-            #printable-invoice.paper-a5.paper-landscape h2 {
-              font-size: 14px !important;
             }
             #printable-invoice.paper-a5.paper-landscape .invoice-header {
               padding-bottom: 6px !important;
@@ -953,6 +976,41 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
 
             /* Universal Persian typography fixes */
             #printable-invoice * {
+              letter-spacing: normal !important;
+              word-spacing: normal !important;
+              font-variant-ligatures: normal !important;
+              text-rendering: geometricPrecision !important;
+            }
+          `}</style>
+        )}
+
+        {/* Dedicated 80mm Thermal Receipt Print Styles */}
+        {currentTemplate === 'thermal' && (
+          <style>{`
+            @media print {
+              @page {
+                size: 80mm auto !important;
+                margin: 2mm !important;
+              }
+              body {
+                background: #ffffff !important;
+                color: #000000 !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+              }
+              #printable-invoice {
+                width: 76mm !important;
+                max-width: 76mm !important;
+                margin: 0 auto !important;
+                padding: 2mm !important;
+                background: #ffffff !important;
+                color: #000000 !important;
+                border: none !important;
+                box-shadow: none !important;
+              }
+            }
+            #printable-invoice.thermal-receipt-layout,
+            #printable-invoice.thermal-receipt-layout * {
               letter-spacing: normal !important;
               word-spacing: normal !important;
               font-variant-ligatures: normal !important;
@@ -1039,6 +1097,35 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                   </button>
                 </div>
 
+                {/* Quick Toggle Discount Column */}
+                <button
+                  type="button"
+                  id="invoice-toggle-discount-col-btn"
+                  onClick={() => {
+                    const nextVal = currentPrintLayout.showItemDiscountCol === false;
+                    const nextLayout: PrintLayoutSettings = {
+                      ...currentPrintLayout,
+                      showItemDiscountCol: nextVal,
+                    };
+                    setCurrentPrintLayout(nextLayout);
+                    const updatedSettings = {
+                      ...activeSettings,
+                      printLayout: nextLayout,
+                    };
+                    StorageService.saveSettings(updatedSettings);
+                    setActiveSettings(updatedSettings);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shadow-3xs ${
+                    currentPrintLayout.showItemDiscountCol !== false
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70'
+                      : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                  title={currentPrintLayout.showItemDiscountCol !== false ? 'کلیک برای حذف ستون تخفیف از جدول' : 'کلیک برای افزودن ستون تخفیف به جدول'}
+                >
+                  <span className={`w-2 h-2 rounded-full ${currentPrintLayout.showItemDiscountCol !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                  <span>{currentPrintLayout.showItemDiscountCol !== false ? 'ستون تخفیف: نمایش' : 'ستون تخفیف: حذف'}</span>
+                </button>
+
                 {/* Full Dimensions & Typography Panel Toggle */}
                 <button
                   type="button"
@@ -1061,14 +1148,14 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
           <div
             id="printable-invoice"
             style={{
-              ...(currentTemplate !== 'thermal' ? getPrintLayoutCssVariables(currentPrintLayout, pageSize, orientation) : {}),
-              backgroundColor: currentPrintLayout.pageBgColor || '#ffffff',
-              background: currentPrintLayout.pageBgColor || '#ffffff'
+              ...(currentTemplate !== 'thermal' ? getPrintLayoutCssVariables(effectivePrintLayout, pageSize, orientation) : {}),
+              backgroundColor: currentTemplate === 'thermal' ? '#ffffff' : (currentPrintLayout.pageBgColor || '#ffffff'),
+              background: currentTemplate === 'thermal' ? '#ffffff' : (currentPrintLayout.pageBgColor || '#ffffff')
             }}
             className={`print-container shadow-none print:shadow-none print:border-none border-0 transition-all flex flex-col justify-between ${
               currentTemplate === 'thermal'
-                ? 'w-full max-w-[340px] p-4 text-[12px]'
-                : `w-full transition-all ${isA5 ? 'paper-a5' : 'paper-a4'} ${
+                ? 'thermal-receipt-layout w-full max-w-[320px] p-3 text-[12px] text-black bg-white mx-auto'
+                : `w-full transition-all text-slate-900 ${isA5 ? 'paper-a5' : 'paper-a4'} ${
                     isLandscape ? 'paper-landscape' : 'paper-portrait'
                   }`
             }`}
@@ -1077,15 +1164,17 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             {currentTemplate === 'simple' ? (
               <SimpleInvoiceLayout 
                 invoice={currentInvoice} 
-                settings={{ ...activeSettings, printLayout: currentPrintLayout }} 
+                settings={{ ...activeSettings, printLayout: effectivePrintLayout }} 
                 pageSize={pageSize}
                 orientation={orientation}
               />
             ) : currentTemplate !== 'thermal' ? (
               /* TEMPLATE: STANDARD OR OFFICIAL */
               <div 
-                className={`standard-invoice-layout bg-white h-full flex-1 flex flex-col justify-between w-full border-0 ${isA5 ? 'space-y-2.5' : 'space-y-4'}`}
-                style={{ backgroundColor: '#ffffff', borderWidth: '0px' }}
+                className={`standard-invoice-layout ${isOfficial ? 'official-invoice-layout' : 'store-standard-invoice-layout'} bg-white text-slate-900 h-full flex-1 flex flex-col justify-between w-full border-0 ${
+                  isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-3.5'
+                }`}
+                style={{ backgroundColor: currentPrintLayout.pageBgColor || '#ffffff', borderWidth: '0px' }}
               >
                 {/* ZONE 1: TOP (Header, Seller & Buyer details) */}
                 <div className={`shrink-0 ${isA5 ? 'space-y-2' : 'space-y-3'}`}>
@@ -1100,7 +1189,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                       */
                       <div className="flex flex-row items-center justify-between gap-3">
                         {/* Right empty spacer for perfect center alignment of title */}
-                        <div className="w-1/3 invisible sm:block"></div>
+                        <div className="hidden sm:block sm:w-1/3"></div>
 
                         {/* Center: Title centered */}
                         <div className="flex-1 text-center">
@@ -1111,7 +1200,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
 
                         {/* Left: Date & Invoice Number in one single line on the top-left */}
                         <div className="w-auto sm:w-1/3 flex justify-end text-left shrink-0">
-                          <div className={`flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-slate-700 font-bold ${isA5 ? 'text-[9.5px]' : 'text-xs'}`}>
+                          <div className={`invoice-meta flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-slate-700 font-bold ${isA5 ? 'text-[9.5px]' : 'text-xs'}`}>
                             <div className="flex items-center gap-1">
                               <span>{currentInvoice.isProforma ? 'شماره پیش‌فاکتور:' : 'شماره فاکتور:'}</span>
                               <strong className="font-mono text-slate-900 font-black tracking-wide">
@@ -1140,30 +1229,33 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                         <div className="flex items-start gap-2.5">
                           {/* Store Logo with Direct Upload / Change Capability */}
-                          <div className="relative group shrink-0">
-                            {(activeSettings.printLayout?.customLogoUrl || activeSettings.logo) ? (
-                              <img 
-                                src={activeSettings.printLayout?.customLogoUrl || activeSettings.logo} 
-                                alt={activeSettings.storeName} 
-                                className={`object-contain bg-white rounded-lg border border-slate-200 shadow-2xs ${
-                                  isA5 ? 'h-8 max-h-8 max-w-[80px]' : 'h-11 max-h-11 max-w-[120px]'
-                                }`}
-                              />
-                            ) : (
-                              <span className={`rounded-lg bg-slate-900 text-white flex items-center justify-center font-black shadow-2xs ${
-                                isA5 ? 'w-8 h-8 text-xs' : 'w-11 h-11 text-base'
-                              }`}>
-                                {activeSettings.storeName ? activeSettings.storeName.charAt(0) : 'ف'}
-                              </span>
-                            )}
-                            <label 
-                              className="no-print no-pdf absolute inset-0 bg-black/60 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center rounded-lg cursor-pointer transition-opacity text-[10px] font-bold"
-                              title="کلیک برای بارگذاری یا تغییر لوگوی فروشگاه"
-                            >
-                              <span>لوگو</span>
-                              <input type="file" accept="image/*" onChange={handleDirectLogoUpload} className="hidden" />
-                            </label>
-                          </div>
+                          {currentPrintLayout.showStoreLogo !== false && (
+                            <div className="relative group shrink-0">
+                              {(currentPrintLayout.customLogoUrl || activeSettings.logo) ? (
+                                <img 
+                                  src={currentPrintLayout.customLogoUrl || activeSettings.logo} 
+                                  alt={activeSettings.storeName} 
+                                  className={`object-contain bg-white rounded-lg border border-slate-200 shadow-2xs ${
+                                    isA5 ? 'h-8 max-h-8 max-w-[80px]' : 'h-11 max-h-11 max-w-[120px]'
+                                  }`}
+                                  style={currentPrintLayout.logoHeight ? { height: `${currentPrintLayout.logoHeight}px`, maxHeight: `${currentPrintLayout.logoHeight}px` } : undefined}
+                                />
+                              ) : (
+                                <span className={`rounded-lg bg-slate-900 text-white flex items-center justify-center font-black shadow-2xs ${
+                                  isA5 ? 'w-8 h-8 text-xs' : 'w-11 h-11 text-base'
+                                }`}>
+                                  {activeSettings.storeName ? activeSettings.storeName.charAt(0) : 'ف'}
+                                </span>
+                              )}
+                              <label 
+                                className="no-print no-pdf absolute inset-0 bg-black/60 text-white opacity-0 group-hover:opacity-100 flex items-center justify-center rounded-lg cursor-pointer transition-opacity text-[10px] font-bold"
+                                title="کلیک برای بارگذاری یا تغییر لوگوی فروشگاه"
+                              >
+                                <span>لوگو</span>
+                                <input type="file" accept="image/*" onChange={handleDirectLogoUpload} className="hidden" />
+                              </label>
+                            </div>
+                          )}
 
                           <div>
                             <h2 className={`font-extrabold text-slate-900 leading-tight ${isA5 ? 'text-base' : 'text-xl'}`}>
@@ -1174,8 +1266,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                                 {activeSettings.tagline}
                               </p>
                             )}
-                            {/* Seller Phone (آدرس از هدر حذف شد) */}
-                            <div className={`flex flex-wrap items-center gap-x-3 text-slate-600 pt-1 ${
+                            {/* Seller Phone & Mobile (آدرس از هدر حذف شد) */}
+                            <div className={`flex flex-col gap-0.5 text-slate-600 pt-1 ${
                               isA5 ? 'text-[9.5px]' : 'text-[11px]'
                             }`}>
                               {(activeSettings.phone || activeSettings.mobile) && (
@@ -1183,12 +1275,17 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                                   تلفن: <strong className="text-slate-800 font-semibold">{toPersianDigits(activeSettings.phone || activeSettings.mobile)}</strong>
                                 </span>
                               )}
+                              {creatorInfo.hasCreator && creatorInfo.phone && (
+                                <span>
+                                  موبایل: <strong className="font-mono text-slate-800 font-semibold" dir="ltr">{toPersianDigits(creatorInfo.phone)}</strong>
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
 
                         {/* Badge / Title */}
-                        <div className="text-center sm:text-left self-center sm:self-auto shrink-0">
+                        <div className="invoice-meta text-center sm:text-left self-center sm:self-auto shrink-0">
                           <h1 className={`font-black text-slate-900 tracking-wide border-b-2 border-slate-800 pb-0.5 ${isA5 ? 'text-sm' : 'text-lg'}`}>
                             {currentInvoice.isProforma
                               ? 'پیش‌فاکتور فروش کالا'
@@ -1215,14 +1312,6 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                                 {toPersianDigits(currentInvoice.invoiceNumber)}
                               </strong>
                             </div>
-                            {creatorInfo.hasCreator && creatorInfo.phone && (
-                              <div className="flex items-center gap-1.5 text-slate-600">
-                                <span>تلفن:</span>
-                                <strong className="font-mono text-slate-800" dir="ltr">
-                                  {toPersianDigits(creatorInfo.phone)}
-                                </strong>
-                              </div>
-                            )}
                           </div>
                         </div>
                       </div>
@@ -1231,50 +1320,107 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
 
                   {/* Seller & Buyer Info Blocks */}
                   {currentTemplate === 'official' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      {/* Seller Box */}
-                      <div className="border border-slate-300 rounded-lg p-2 bg-slate-50/50">
-                        <div className="font-bold text-slate-800 pb-1 mb-1 border-b border-slate-200 flex items-center justify-between">
-                          <div className="flex items-center gap-1">
-                            <Building2 className="w-3.5 h-3.5 text-emerald-700" />
-                            <span>مشخصات فروشنده:</span>
+                    <div className={`invoice-parties space-y-2 ${isA5 ? 'text-[9px]' : 'text-xs'}`}>
+                      {/* جدول مشخصات فروشنده رسمی */}
+                      <div className="border border-slate-300 rounded-lg overflow-hidden bg-white shadow-2xs">
+                        <div className={`bg-slate-100 font-black text-slate-900 border-b border-slate-300 flex items-center justify-between ${
+                          isA5 ? 'px-2.5 py-1 text-[9.5px]' : 'px-3 py-1.5 text-xs'
+                        }`}>
+                          <div className="flex items-center gap-1.5">
+                            <Building2 className={`text-emerald-700 ${isA5 ? 'w-3 h-3' : 'w-3.5 h-3.5'}`} />
+                            <span>مشخصات فروشنده</span>
                           </div>
                         </div>
-                        <div className="space-y-0.5 text-slate-700">
-                          <p><strong>نام فروشنده / شرکت:</strong> {currentInvoice.sellerName || settings.sellerName || settings.storeName || '---'}</p>
-                          <p><strong>شماره اقتصادی:</strong> <span className="font-mono font-bold" dir="ltr">{toPersianDigits(currentInvoice.sellerEconomicCode || settings.economicCode || '---')}</span></p>
-                          <p><strong>شماره ثبت / مجوز:</strong> <span className="font-mono" dir="ltr">{toPersianDigits(currentInvoice.sellerRegistrationNumber || settings.registrationNumber || currentInvoice.sellerNationalCode || settings.nationalCode || '---')}</span></p>
-                          <p><strong>شماره تلفن:</strong> <span className="font-mono" dir="ltr">{toPersianDigits(currentInvoice.sellerPhone || settings.phone || settings.mobile || '---')}</span></p>
-                          <p><strong>نشانی و آدرس:</strong> {currentInvoice.sellerAddress || settings.address || '---'}</p>
+                        <div className={`text-slate-700 ${isA5 ? 'p-2 space-y-1.5 leading-snug' : 'p-2.5 space-y-1.5 leading-normal'}`}>
+                          <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-x-3 gap-y-1">
+                            <div className="sm:col-span-5 print:col-span-5 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">نام شخص حقیقی / حقوقی:</span>
+                              <strong className="text-slate-900 font-bold break-words">{currentInvoice.sellerName || activeSettings.sellerName || activeSettings.storeName || '---'}</strong>
+                            </div>
+                            <div className="sm:col-span-4 print:col-span-4 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">شماره اقتصادی:</span>
+                              <strong className="font-mono text-slate-900 font-bold tabular-nums" dir="ltr">{toPersianDigits(currentInvoice.sellerEconomicCode || activeSettings.economicCode || '---')}</strong>
+                            </div>
+                            <div className="sm:col-span-3 print:col-span-3 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">شماره ثبت / ملی:</span>
+                              <strong className="font-mono text-slate-900 font-bold tabular-nums" dir="ltr">
+                                {toPersianDigits(currentInvoice.sellerRegistrationNumber || activeSettings.registrationNumber || currentInvoice.sellerNationalCode || activeSettings.nationalCode || '---')}
+                              </strong>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-x-3 gap-y-1 pt-1.5 border-t border-slate-200/80">
+                            <div className="sm:col-span-6 print:col-span-6 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">نشانی:</span>
+                              <span className="text-slate-800 font-medium break-words">{currentInvoice.sellerAddress || activeSettings.address || '---'}</span>
+                            </div>
+                            <div className="sm:col-span-3 print:col-span-3 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">کد پستی:</span>
+                              <strong className="font-mono text-slate-900 font-bold tabular-nums" dir="ltr">{toPersianDigits(currentInvoice.sellerPostalCode || activeSettings.postalCode || '---')}</strong>
+                            </div>
+                            <div className="sm:col-span-3 print:col-span-3 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">شماره تلفن:</span>
+                              <strong className="font-mono text-slate-900 font-bold tabular-nums" dir="ltr">{toPersianDigits(currentInvoice.sellerPhone || activeSettings.phone || activeSettings.mobile || '---')}</strong>
+                            </div>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Buyer Box */}
-                      <div className="border border-slate-300 rounded-lg p-2 bg-slate-50/50">
-                        <div className="font-bold text-slate-800 pb-1 mb-1 border-b border-slate-200">
-                          مشخصات خریدار:
+                      {/* جدول مشخصات خریدار رسمی */}
+                      <div className="border border-slate-300 rounded-lg overflow-hidden bg-white shadow-2xs">
+                        <div className={`bg-slate-100 font-black text-slate-900 border-b border-slate-300 flex items-center justify-between ${
+                          isA5 ? 'px-2.5 py-1 text-[9.5px]' : 'px-3 py-1.5 text-xs'
+                        }`}>
+                          <span>مشخصات خریدار</span>
                         </div>
-                        <div className="space-y-0.5 text-slate-700">
-                          <p><strong>نام خریدار / شرکت:</strong> {currentInvoice.customerName || 'مشتری محترم'}</p>
-                          <p><strong>شناسه ملی / کد اقتصادی:</strong> {toPersianDigits(currentInvoice.customerNationalId || '---')}</p>
-                          <p><strong>نشانی خریدار:</strong> {currentInvoice.customerAddress || '---'}</p>
-                          <p><strong>موبایل خریدار:</strong> {buyerMobile ? toPersianDigits(buyerMobile) : '---'}</p>
+                        <div className={`text-slate-700 ${isA5 ? 'p-2 space-y-1.5 leading-snug' : 'p-2.5 space-y-1.5 leading-normal'}`}>
+                          <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-x-3 gap-y-1">
+                            <div className="sm:col-span-5 print:col-span-5 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">نام شخص حقیقی / حقوقی:</span>
+                              <strong className="text-slate-900 font-bold break-words">{currentInvoice.customerName || 'مشتری محترم'}</strong>
+                            </div>
+                            <div className="sm:col-span-4 print:col-span-4 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">شماره اقتصادی / کد ملی:</span>
+                              <strong className="font-mono text-slate-900 font-bold tabular-nums" dir="ltr">{toPersianDigits(currentInvoice.customerNationalId || '---')}</strong>
+                            </div>
+                            <div className="sm:col-span-3 print:col-span-3 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">شماره تماس:</span>
+                              <strong className="font-mono text-slate-900 font-bold tabular-nums" dir="ltr">{buyerMobile ? toPersianDigits(buyerMobile) : '---'}</strong>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-x-3 gap-y-1 pt-1.5 border-t border-slate-200/80">
+                            <div className="sm:col-span-9 print:col-span-9 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">نشانی خریدار:</span>
+                              <span className="text-slate-800 font-medium break-words">{currentInvoice.customerAddress || '---'}</span>
+                            </div>
+                            <div className="sm:col-span-3 print:col-span-3 flex items-baseline gap-1.5 min-w-0">
+                              <span className="text-slate-500 font-medium shrink-0">روش پرداخت:</span>
+                              <strong className="text-slate-900 font-bold">
+                                {currentInvoice.paymentMethod === 'cash' ? 'نقدی' : currentInvoice.paymentMethod === 'pos' ? 'کارتخوان' : currentInvoice.paymentMethod === 'cheque' ? 'چک' : currentInvoice.paymentMethod === 'credit' ? 'نسیه' : 'انتقال بانکی'}
+                              </strong>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
                   ) : (
                     /* Standard customer info bar */
-                    <div className={`bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap justify-between items-center gap-2 text-slate-700 ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
-                      <div><strong>خریدار:</strong> {currentInvoice.customerName || 'مشتری محترم'}</div>
-                      <div><strong>موبایل خریدار:</strong> <span className="font-mono">{buyerMobile ? toPersianDigits(buyerMobile) : '---'}</span></div>
-                      {currentInvoice.customerAddress && <div><strong>آدرس:</strong> {currentInvoice.customerAddress}</div>}
+                    <div className={`invoice-customer-card customer-info-bar bg-slate-50 border border-slate-300 rounded-lg flex flex-wrap justify-between items-center gap-x-4 gap-y-1 text-slate-700 ${isA5 ? 'p-1.5 text-[9.5px]' : 'p-2.5 text-xs'}`}>
+                      <div><strong>خریدار:</strong> <span className="font-bold text-slate-900">{currentInvoice.customerName || 'مشتری محترم'}</span></div>
+                      <div><strong>موبایل خریدار:</strong> <span className="font-mono text-slate-900 font-semibold">{buyerMobile ? toPersianDigits(buyerMobile) : '---'}</span></div>
+                      {currentInvoice.customerNationalId && (
+                        <div><strong>کد ملی / شناسه:</strong> <span className="font-mono text-slate-900">{toPersianDigits(currentInvoice.customerNationalId)}</span></div>
+                      )}
+                      {currentInvoice.dueDate && (
+                        <div><strong>سررسید:</strong> <span className="font-mono text-slate-900 font-semibold">{toPersianDigits(currentInvoice.dueDate)}</span></div>
+                      )}
+                      {currentInvoice.customerAddress && <div className="max-w-full sm:max-w-[360px] break-words"><strong>نشانی:</strong> {currentInvoice.customerAddress}</div>}
                     </div>
                   )}
                 </div>
 
                 {/* ZONE 2: MIDDLE (Items Table - Anchored directly under header/buyer info) */}
                 <div className="invoice-table-box overflow-x-auto flex-1 flex flex-col justify-start mb-auto py-1">
-                  <table className="w-full text-right border-collapse text-xs border border-slate-300">
+                  <table className="no-zebra print-table w-full text-right border-collapse text-xs border border-slate-300">
                     <thead>
                       <tr className="bg-slate-100 text-slate-800 border-b border-slate-300" style={{ height: `${liveHeaderH}px` }}>
                         <th 
@@ -1386,23 +1532,6 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                             تخفیف
                           </th>
                         )}
-                        {isOfficial && (
-                          <th 
-                            className="border-l border-slate-300 text-center align-middle"
-                            style={{ 
-                              width: '65px',
-                              minWidth: '55px',
-                              paddingTop: `${liveRowPy}px`,
-                              paddingBottom: `${liveRowPy}px`,
-                              paddingLeft: `${liveCellPx}px`,
-                              paddingRight: `${liveCellPx}px`,
-                              height: `${liveHeaderH}px`,
-                              fontSize: `${liveTableHeaderFontSize}px`
-                            }}
-                          >
-                            ٪ ارزش افزوده
-                          </th>
-                        )}
                         <th 
                           className="text-left align-middle"
                           style={{ 
@@ -1416,23 +1545,24 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                             fontSize: `${liveTableHeaderFontSize}px`
                           }}
                         >
-                          {isOfficial ? `مبلغ کل با ارزش افزوده (${settings.currency})` : `مبلغ کل (${settings.currency})`}
+                          {isOfficial ? `قیمت کل (${settings.currency})` : `مبلغ کل (${settings.currency})`}
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {currentInvoice.items.map((item, idx) => {
-                        const itemNet = Math.max(0, item.total);
+                        const rowBaseNet =
+                          typeof item.total === 'number' && !Number.isNaN(item.total)
+                            ? Math.max(0, item.total)
+                            : Math.max(0, (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0) - (Number(item.discount) || 0));
                         const itemTotalWithTax = isOfficial
-                          ? Math.round(itemNet + (itemNet * effectiveTaxRate) / 100)
-                          : item.total;
+                          ? Math.round(rowBaseNet + (rowBaseNet * effectiveTaxRate) / 100)
+                          : rowBaseNet;
 
                         return (
                           <tr
                             key={item.id || idx}
-                            className={`border-b border-slate-200 ${
-                              idx % 2 === 1 ? 'bg-slate-50/80' : 'bg-white'
-                            }`}
+                            className="border-b border-slate-200 bg-white"
                             style={{ height: `${liveRowMinH}px` }}
                           >
                             <td 
@@ -1523,7 +1653,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                               </td>
                             )}
                             <td 
-                              className="border-l border-slate-200 text-left font-['Vazirmatn'] align-middle"
+                              className="border-l border-slate-200 text-left font-['Vazirmatn'] tabular-nums align-middle"
                               style={{
                                 width: `${liveColWidthPrice}px`,
                                 minWidth: `${liveColWidthPrice}px`,
@@ -1539,7 +1669,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                             </td>
                             {currentPrintLayout.showItemDiscountCol !== false && (
                               <td 
-                                className="border-l border-slate-200 text-left text-slate-600 font-['Vazirmatn'] align-middle"
+                                className="border-l border-slate-200 text-left text-slate-600 font-['Vazirmatn'] tabular-nums align-middle"
                                 style={{
                                   width: `${liveColWidthDiscount}px`,
                                   minWidth: `${liveColWidthDiscount}px`,
@@ -1554,23 +1684,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                                 {item.discount > 0 ? formatPrice(item.discount, '', true) : '۰'}
                               </td>
                             )}
-                            {isOfficial && (
-                              <td 
-                                className="border-l border-slate-200 text-center font-['Vazirmatn'] font-bold text-slate-700 align-middle"
-                                style={{
-                                  paddingTop: `${liveRowPy}px`,
-                                  paddingBottom: `${liveRowPy}px`,
-                                  paddingLeft: `${liveCellPx}px`,
-                                  paddingRight: `${liveCellPx}px`,
-                                  height: `${liveRowMinH}px`,
-                                  fontSize: `${liveTableBodyFontSize}px`
-                                }}
-                              >
-                                {toPersianDigits(effectiveTaxRate)}٪
-                              </td>
-                            )}
                             <td 
-                              className="text-left font-bold text-slate-900 font-['Vazirmatn'] align-middle"
+                              className="text-left font-bold text-slate-900 font-['Vazirmatn'] tabular-nums align-middle"
                               style={{
                                 width: `${liveColWidthTotal}px`,
                                 minWidth: `${liveColWidthTotal}px`,
@@ -1591,285 +1706,373 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                   </table>
                 </div>
 
-                {/* ZONE 3: BOTTOM (Totals, Payments & Signatures anchored at sheet bottom) */}
-                <div className={`shrink-0 ${isA5 ? 'space-y-2' : 'space-y-3'}`}>
-                  {/* Totals and Payment Summary Box */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start pt-1">
-                    {/* Notes, Payment Details & Cheque/Transfer Info */}
-                    <div className="border border-slate-200 rounded-xl p-2.5 bg-slate-50/70 text-xs text-slate-700 space-y-2">
-                      {/* مشخصات و روش دریافت وجه */}
-                      <div className="space-y-1 pb-1.5 border-b border-slate-200">
-                        <div className="flex items-center justify-between font-bold text-slate-800">
-                          <span>روش دریافت وجه:</span>
-                          <span className="text-sky-800 bg-sky-100/80 px-2 py-0.5 rounded text-[11px]">
-                            {currentInvoice.paymentMethod === 'cheque' 
-                              ? 'چک بانکی' 
-                              : currentInvoice.paymentMethod === 'cash' 
-                              ? 'نقدی' 
-                              : currentInvoice.paymentMethod === 'transfer' 
-                              ? 'واریز به حساب' 
-                              : currentInvoice.paymentMethod === 'pos' 
-                              ? 'کارتخوان (POS)' 
-                              : 'حساب دفتری / نسیه'}
-                          </span>
+                {/* ZONE 3: BOTTOM (Payment & Signatures stacked on right, Totals on left) */}
+                <div className={`shrink-0 ${isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-2.5'}`}>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-3 items-stretch pt-1">
+                    {/* Right Column: Payment Method + Notes on top, Buyer & Seller Signatures directly underneath */}
+                    <div className={`${isA5 && !isLandscape ? 'sm:col-span-6 print:col-span-6' : 'sm:col-span-7 print:col-span-7'} flex flex-col justify-between gap-2.5`}>
+                      {/* Notes, Payment Details & Cheque/Transfer Info */}
+                      <div className={`flex-1 border border-slate-200 rounded-xl bg-slate-50/70 text-slate-700 flex flex-col justify-between space-y-2 ${isA5 ? 'p-2 text-[10px]' : 'p-2.5 text-xs'}`}>
+                        <div className="space-y-1.5">
+                          {/* مشخصات و روش دریافت وجه */}
+                          <div className="space-y-1 pb-1.5 border-b border-slate-200">
+                            <div className="flex items-center justify-between font-bold text-slate-800">
+                              <span>روش دریافت وجه:</span>
+                              <span className="text-sky-800 bg-sky-100/80 px-2 py-0.5 rounded text-[11px]">
+                                {currentInvoice.paymentMethod === 'cheque' 
+                                  ? 'چک بانکی' 
+                                  : currentInvoice.paymentMethod === 'cash' 
+                                  ? 'نقدی' 
+                                  : currentInvoice.paymentMethod === 'transfer' 
+                                  ? 'واریز به حساب' 
+                                  : currentInvoice.paymentMethod === 'pos' 
+                                  ? 'کارتخوان (POS)' 
+                                  : 'حساب دفتری / نسیه'}
+                              </span>
+                            </div>
+
+                            {/* اطلاعات چک در صورت وجود */}
+                            {currentInvoice.paymentMethod === 'cheque' && (
+                              <div className="bg-sky-50/80 border border-sky-200/80 rounded-lg p-1.5 text-[11px] space-y-1 text-slate-800">
+                                <div className="font-bold text-sky-900 flex items-center gap-1">
+                                  <span>📑 مشخصات چک:</span>
+                                </div>
+                                {currentInvoice.chequeNumber && (
+                                  <div>شماره چک / صیادی: <strong>{toPersianDigits(currentInvoice.chequeNumber)}</strong></div>
+                                )}
+                                {currentInvoice.chequeDueDate && (
+                                  <div>تاریخ سررسید چک: <strong>{toPersianDigits(currentInvoice.chequeDueDate)}</strong></div>
+                                )}
+                                {currentInvoice.chequeName && (
+                                  <div>نام چک (صاحب حساب/بانک): <strong>{currentInvoice.chequeName}</strong></div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* اطلاعات واریز به حساب در صورت وجود */}
+                            {currentInvoice.paymentMethod === 'transfer' && (
+                              <div className="bg-indigo-50/80 border border-indigo-200/80 rounded-lg p-1.5 text-[11px] space-y-1 text-slate-800">
+                                <div className="font-bold text-indigo-900 flex items-center gap-1">
+                                  <span>🏦 مشخصات واریز به حساب:</span>
+                                </div>
+                                {currentInvoice.transferDescription ? (
+                                  <div className="leading-relaxed">{toPersianDigits(currentInvoice.transferDescription.replace(/فروشگاه/g, '').replace(/\s+/g, ' ').trim())}</div>
+                                ) : (
+                                  <div className="text-slate-500 italic">واریز به حساب بانکی</div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* اطلاعات نقدی */}
+                            {currentInvoice.paymentMethod === 'cash' && (
+                              <div className="text-[11px] text-emerald-800 bg-emerald-50/80 border border-emerald-200/80 rounded-lg p-1">
+                                ✓ دریافت کامل وجه به صورت نقدی در صندوق
+                              </div>
+                            )}
+                          </div>
+
+                          {cleanInvoiceNotes(currentInvoice.notes) && (
+                            <div className="invoice-notes text-slate-800 leading-relaxed text-xs">
+                              <strong className="text-slate-900 font-bold">توضیحات فاکتور:</strong>
+                              <p className="mt-0.5 whitespace-pre-line font-medium leading-relaxed">{cleanInvoiceNotes(currentInvoice.notes)}</p>
+                            </div>
+                          )}
                         </div>
 
-                        {/* اطلاعات چک در صورت وجود */}
-                        {currentInvoice.paymentMethod === 'cheque' && (
-                          <div className="bg-sky-50/80 border border-sky-200/80 rounded-lg p-1.5 text-[11px] space-y-1 text-slate-800">
-                            <div className="font-bold text-sky-900 flex items-center gap-1">
-                              <span>📑 مشخصات چک:</span>
-                            </div>
-                            {currentInvoice.chequeNumber && (
-                              <div>شماره چک / صیادی: <strong>{toPersianDigits(currentInvoice.chequeNumber)}</strong></div>
-                            )}
-                            {currentInvoice.chequeDueDate && (
-                              <div>تاریخ سررسید چک: <strong>{toPersianDigits(currentInvoice.chequeDueDate)}</strong></div>
-                            )}
-                            {currentInvoice.chequeName && (
-                              <div>نام چک (صاحب حساب/بانک): <strong>{currentInvoice.chequeName}</strong></div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* اطلاعات واریز به حساب در صورت وجود */}
-                        {currentInvoice.paymentMethod === 'transfer' && (
-                          <div className="bg-indigo-50/80 border border-indigo-200/80 rounded-lg p-1.5 text-[11px] space-y-1 text-slate-800">
-                            <div className="font-bold text-indigo-900 flex items-center gap-1">
-                              <span>🏦 مشخصات واریز به حساب:</span>
-                            </div>
-                            {currentInvoice.transferDescription ? (
-                              <div className="leading-relaxed">{currentInvoice.transferDescription.replace(/فروشگاه/g, '').replace(/\s+/g, ' ').trim()}</div>
-                            ) : (
-                              <div className="text-slate-500 italic">واریز به حساب بانکی</div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* اطلاعات نقدی */}
-                        {currentInvoice.paymentMethod === 'cash' && (
-                          <div className="text-[11px] text-emerald-800 bg-emerald-50/80 border border-emerald-200/80 rounded-lg p-1">
-                            ✓ دریافت کامل وجه به صورت نقدی در صندوق
-                          </div>
+                        {currentPrintLayout.showTermsBlock !== false && displayFooterNotes && (
+                          <p className="invoice-footer-terms text-[10.5px] text-slate-600 leading-relaxed border-t border-slate-200/80 pt-1">
+                            {displayFooterNotes}
+                          </p>
                         )}
                       </div>
 
-                      {cleanInvoiceNotes(currentInvoice.notes) && (
-                        <div className="text-slate-800 leading-relaxed text-xs">
-                          <strong className="text-slate-900 font-bold">توضیحات فاکتور:</strong>
-                          <p className="mt-0.5 whitespace-pre-line font-medium leading-relaxed">{cleanInvoiceNotes(currentInvoice.notes)}</p>
+                      {/* Signatures & Stamps directly underneath Payment Method box with maximum separation */}
+                      {currentPrintLayout.showSignaturesBlock !== false && (
+                        <div 
+                          className={`invoice-signatures flex items-end justify-between gap-4 border border-slate-300 rounded-xl bg-slate-50/50 text-slate-600 ${
+                            isA5 ? 'px-2.5 py-1.5 text-[10px]' : 'px-3 py-2 text-xs'
+                          }`}
+                          style={{ minHeight: `${Math.max(40, currentPrintLayout.signatureBoxHeight || (isA5 ? 48 : 60))}px` }}
+                        >
+                          <div className="border-t border-dashed border-slate-400 pt-1 text-right shrink-0">
+                            <span className="font-bold text-slate-800 block">مهر و امضای خریدار</span>
+                            <span className="text-[9px] text-slate-400 block">کالا صحیح و سالم تحویل گردید</span>
+                          </div>
+                          <div className="border-t border-dashed border-slate-400 pt-1 text-left shrink-0">
+                            <span className="font-bold text-slate-800 block">مهر و امضای فروشنده</span>
+                          </div>
                         </div>
-                      )}
-                      {cleanInvoiceNotes(settings.invoiceFooterText) && (
-                        <p className="text-[11px] text-slate-600 leading-relaxed">
-                          {cleanInvoiceNotes(settings.invoiceFooterText) || 'از اعتماد و همکاری شما صمیمانه متشکریم.'}
-                        </p>
                       )}
                     </div>
 
-                    {/* Calculations Table */}
-                    <div className="border border-slate-300 rounded-xl overflow-hidden text-xs">
-                      {!isOfficial && (currentInvoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
-                        <>
-                          <div className="p-2 flex justify-between border-b border-slate-200 bg-slate-50">
-                            <span className="text-slate-600">جمع ناخالص اقلام:</span>
-                            <span className="font-semibold text-slate-800 tabular-nums">{formatPrice(currentInvoice.subtotal, settings.currency)}</span>
+                    {/* Left Column: Calculations Table */}
+                    <div className={`${isA5 && !isLandscape ? 'sm:col-span-6 print:col-span-6' : 'sm:col-span-5 print:col-span-5'} flex flex-col`}>
+                      <div className="invoice-totals-box h-full border border-slate-300 rounded-xl overflow-hidden text-xs bg-white flex flex-col justify-between shadow-2xs">
+                        <div>
+                          <div className={`invoice-totals-meta flex justify-between border-b border-slate-200 bg-slate-50/70 text-slate-600 ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-[11px]'}`}>
+                            <span>تعداد کل اقلام:</span>
+                            <span className="font-bold text-slate-900 tabular-nums">{toPersianDigits(currentInvoice.items.length)} ردیف ({toPersianDigits(totalQuantity)} واحد)</span>
                           </div>
-                          {currentInvoice.totalDiscount > 0 && (
-                            <div className="p-2 flex justify-between border-b border-slate-200 text-rose-700 bg-white">
-                              <span>مجموع تخفیفات:</span>
-                              <span className="tabular-nums">-{formatPrice(currentInvoice.totalDiscount, settings.currency)}</span>
-                            </div>
+                          {(currentInvoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
+                            <>
+                              {(!isOfficial || currentInvoice.totalDiscount > 0) && (
+                                <div className={`invoice-totals-meta flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                                  <span className="text-slate-600">جمع ناخالص اقلام:</span>
+                                  <span className="font-semibold text-slate-800 tabular-nums">{formatPrice(currentInvoice.subtotal, activeSettings.currency)}</span>
+                                </div>
+                              )}
+                              {currentInvoice.totalDiscount > 0 && (
+                                <div className={`invoice-totals-meta flex justify-between border-b border-slate-200 text-rose-700 bg-white ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                                  <span>مجموع تخفیفات:</span>
+                                  <span className="tabular-nums">-{formatPrice(currentInvoice.totalDiscount, activeSettings.currency)}</span>
+                                </div>
+                              )}
+                              {isOfficial && effectiveTaxAmount > 0 && (
+                                <div className={`invoice-totals-meta flex justify-between border-b border-slate-200 bg-slate-50 ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                                  <span className="text-slate-600">جمع قبل از ارزش افزوده:</span>
+                                  <span className="font-semibold text-slate-800 tabular-nums">{formatPrice(taxableAmount, activeSettings.currency)}</span>
+                                </div>
+                              )}
+                              {effectiveTaxAmount > 0 && (
+                                <div className={`invoice-totals-meta flex justify-between border-b border-slate-200 bg-white ${isA5 ? 'p-1.5 text-[10px]' : 'p-2 text-xs'}`}>
+                                  <span className="text-slate-600">
+                                    مالیات و ارزش افزوده ({toPersianDigits(effectiveTaxRate)}٪):
+                                  </span>
+                                  <span className="font-semibold text-slate-800 tabular-nums">
+                                    +{formatPrice(effectiveTaxAmount, activeSettings.currency)}
+                                  </span>
+                                </div>
+                              )}
+                            </>
                           )}
-                          {effectiveTaxAmount > 0 && (
-                            <div className="p-2 flex justify-between border-b border-slate-200 bg-slate-50">
-                              <span className="text-slate-600">
-                                مالیات و ارزش افزوده ({toPersianDigits(effectiveTaxRate)}٪):
-                              </span>
-                              <span className="font-semibold text-slate-800 tabular-nums">
-                                +{formatPrice(effectiveTaxAmount, settings.currency)}
-                              </span>
-                            </div>
-                          )}
-                        </>
-                      )}
-
-                      {/* خط اول: مبلغ کل فاکتور */}
-                      <div className="p-2.5 flex justify-between items-center border-b border-slate-200 bg-slate-50 font-bold text-slate-800">
-                        <span>
-                          {isOfficial
-                            ? 'مبلغ کل با ارزش افزوده:'
-                            : isProformaInvoice
-                            ? 'مبلغ کل پیش‌فاکتور:'
-                            : 'مبلغ کل فاکتور:'}
-                        </span>
-                        <span className="font-extrabold text-slate-900 tabular-nums">
-                          {formatPrice(effectiveFinalTotal, settings.currency)}
-                        </span>
-                      </div>
-
-                      {/* خط بعدی: در صورت وجود مبلغ پرداخت‌شده */}
-                      {effectivePaidAmount > 0 && (
-                        <div className="p-2.5 flex justify-between items-center border-b border-slate-200 bg-emerald-50/80 text-emerald-900 font-semibold">
-                          <span>مبلغ پرداخت‌شده:</span>
-                          <span className="font-bold tabular-nums">
-                            {formatPrice(effectivePaidAmount, settings.currency)}
-                          </span>
                         </div>
-                      )}
 
-                      {/* خط آخر: مبلغ مانده قابل پرداخت */}
-                      <div className="p-2.5 flex justify-between items-center bg-slate-900 text-white font-bold text-sm">
-                        <span>مبلغ مانده قابل پرداخت:</span>
-                        <span className="text-emerald-400 font-extrabold tabular-nums">
-                          {remainingPayable > 0
-                            ? formatPrice(remainingPayable, settings.currency)
-                            : `${formatPrice(0, settings.currency)} (تسویه)`}
-                        </span>
+                        <div>
+                          {/* خط اول: مبلغ کل فاکتور */}
+                          <div className={`invoice-totals-meta flex justify-between items-center border-b border-slate-200 bg-slate-50 font-bold text-slate-800 ${isA5 ? 'p-2 text-[11px]' : 'p-2.5 text-xs'}`}>
+                            <span>
+                              {isOfficial
+                                ? 'مبلغ کل با ارزش افزوده:'
+                                : isProformaInvoice
+                                ? 'مبلغ کل پیش‌فاکتور:'
+                                : 'مبلغ کل فاکتور:'}
+                            </span>
+                            <span className="font-extrabold text-slate-900 tabular-nums">
+                              {formatPrice(effectiveFinalTotal, activeSettings.currency)}
+                            </span>
+                          </div>
+
+                          {/* خط بعدی: در صورت وجود مبلغ پرداخت‌شده */}
+                          {effectivePaidAmount > 0 && (
+                            <div className={`invoice-totals-meta flex justify-between items-center border-b border-slate-200 bg-emerald-50/80 text-emerald-900 font-semibold ${isA5 ? 'p-2 text-[11px]' : 'p-2.5 text-xs'}`}>
+                              <span>مبلغ پرداخت‌شده:</span>
+                              <span className="font-bold tabular-nums">
+                                {formatPrice(effectivePaidAmount, activeSettings.currency)}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* خط آخر: مبلغ مانده قابل پرداخت */}
+                          <div className={`invoice-payable-highlight flex justify-between items-center bg-white text-black font-black border-t-2 border-slate-900 ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
+                            <span className="text-black font-black">مبلغ مانده قابل پرداخت:</span>
+                            <span className="text-black font-black tabular-nums">
+                              {remainingPayable > 0
+                                ? formatPrice(remainingPayable, activeSettings.currency)
+                                : `${formatPrice(0, activeSettings.currency)} (تسویه)`}
+                            </span>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
-
-                  {/* Signatures & Stamps */}
-                  {currentPrintLayout.showSignaturesBlock !== false && (
-                    <div 
-                      className={`invoice-signatures grid grid-cols-2 text-center text-slate-600 border-t border-slate-200 items-end ${
-                        isA5 ? 'pt-1.5 text-[10px]' : 'pt-2 text-xs'
-                      }`}
-                      style={{ minHeight: `${currentPrintLayout.signatureBoxHeight || (isA5 ? 45 : 55)}px` }}
-                    >
-                      <div className="border-t border-dashed border-slate-300 pt-1 mx-4">
-                        <span className="font-bold text-slate-800 block">مهر و امضای خریدار</span>
-                        <span className="text-[9.5px] text-slate-400">کالا صحیح و سالم تحویل گردید</span>
-                      </div>
-                      <div className="border-t border-dashed border-slate-300 pt-1 mx-4">
-                        <span className="font-bold text-slate-800 block">مهر و امضای فروشنده</span>
-                        {creatorInfo.hasCreator && creatorInfo.phone && (
-                          <span className="text-[9px] text-slate-500 font-mono block" dir="ltr">
-                            {toPersianDigits(creatorInfo.phone)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             ) : (
-              /* TEMPLATE 3: THERMAL RECEIPT (فیش پرینتر) */
-              <div className="font-mono text-center space-y-3">
-                <div className="border-b-2 border-dashed border-slate-400 pb-2">
-                  <h2 className="font-bold text-sm text-slate-900">{settings.storeName}</h2>
-                  <p className="text-[11px] text-slate-500">{settings.phone}</p>
-                  <p className="text-[11px] font-bold text-slate-800 mt-1">
+              /* TEMPLATE 4: THERMAL RECEIPT (فیش پرینتر ۸۰ میلی‌متری بهینه‌شده و پُرکنتراست) */
+              <div className="font-['Vazirmatn'] text-center text-black bg-white space-y-2.5 leading-snug">
+                {/* Store Header */}
+                <div className="border-b-2 border-dashed border-black pb-2 space-y-1">
+                  {currentPrintLayout.showStoreLogo !== false && (currentPrintLayout.customLogoUrl || activeSettings.logo) && (
+                    <img
+                      src={currentPrintLayout.customLogoUrl || activeSettings.logo}
+                      alt={activeSettings.storeName}
+                      className="h-9 max-h-9 max-w-[110px] object-contain mx-auto mb-1"
+                    />
+                  )}
+                  <h2 className="font-black text-base text-black tracking-tight">
+                    {activeSettings.storeName || 'فروشگاه سپهر'}
+                  </h2>
+                  {activeSettings.tagline && (
+                    <p className="text-[10px] text-slate-900 font-medium">{activeSettings.tagline}</p>
+                  )}
+                  {(activeSettings.phone || activeSettings.mobile) && (
+                    <p className="text-[11px] font-bold text-black font-mono" dir="ltr">
+                      {toPersianDigits(activeSettings.phone || activeSettings.mobile)}
+                    </p>
+                  )}
+                  {creatorInfo.hasCreator && creatorInfo.phone && (
+                    <p className="text-[11px] font-bold text-black">
+                      موبایل: <strong className="font-mono font-bold" dir="ltr">{toPersianDigits(creatorInfo.phone)}</strong>
+                    </p>
+                  )}
+                  <div className="mt-1 py-1 border-y border-black font-black text-xs text-black bg-white">
                     {currentInvoice.isProforma ? 'پیش‌فاکتور فروش کالا' : 'رسید فروش کالا'}
-                  </p>
+                  </div>
                 </div>
 
-                <div className="text-right text-[11px] space-y-1 border-b border-dashed border-slate-300 pb-2">
-                  <div>
-                    {currentInvoice.isProforma ? 'پیش‌فاکتور:' : 'فاکتور:'}{' '}
-                    <strong>{toPersianDigits(currentInvoice.invoiceNumber)}</strong>
+                {/* Invoice & Customer Meta */}
+                <div className="text-right text-[11px] space-y-1 border-b border-dashed border-black pb-2 text-black">
+                  <div className="flex justify-between items-center gap-2">
+                    <span>
+                      {currentInvoice.isProforma ? 'شماره پیش‌فاکتور:' : 'شماره سند:'}{' '}
+                      <strong className="font-black font-mono">{toPersianDigits(currentInvoice.invoiceNumber)}</strong>
+                    </span>
+                    <span className="font-semibold">
+                      تاریخ: <strong className="font-bold">{toPersianDigits(currentInvoice.date || getCurrentJalaliDate())}</strong>
+                    </span>
                   </div>
-                  <div>تاریخ: {currentInvoice.date}</div>
-                  <div>مشتری: {currentInvoice.customerName}</div>
-                  {creatorInfo.hasCreator && creatorInfo.phone && (
-                    <div>تلفن: <span dir="ltr">{toPersianDigits(creatorInfo.phone)}</span></div>
+                  <div>
+                    خریدار: <strong className="font-black">{currentInvoice.customerName || 'مشتری محترم'}</strong>
+                  </div>
+                  {buyerMobile && (
+                    <div>
+                      موبایل: <strong className="font-mono font-bold" dir="ltr">{toPersianDigits(buyerMobile)}</strong>
+                    </div>
+                  )}
+                  {currentInvoice.dueDate && (
+                    <div>
+                      سررسید: <strong className="font-mono font-bold">{toPersianDigits(currentInvoice.dueDate)}</strong>
+                    </div>
+                  )}
+                  {currentInvoice.customerNationalId && (
+                    <div>
+                      کد ملی / شناسه: <strong className="font-mono font-bold">{toPersianDigits(currentInvoice.customerNationalId)}</strong>
+                    </div>
                   )}
                 </div>
 
-                {/* Items */}
-                <div className="text-right text-[11px] space-y-2 border-b-2 border-dashed border-slate-400 pb-2">
+                {/* Itemized Rows */}
+                <div className="text-right text-[11px] space-y-1.5 border-b-2 border-dashed border-black pb-2 text-black">
+                  <div className="flex justify-between text-[10px] font-black border-b border-black pb-1">
+                    <span>ردیف / شرح کالا</span>
+                    <span>جمع ({activeSettings.currency})</span>
+                  </div>
                   {currentInvoice.items.map((item, idx) => (
-                    <div key={idx} className="flex justify-between items-start">
-                      <div>
-                        <div className="font-bold text-slate-800">{item.productName}</div>
-                        {item.variantName && (
-                          <div className="text-[9px] text-purple-700">تنوع: {item.variantName}</div>
-                        )}
-                        {(item.description || item.notes) && (
-                          <div className="text-[9.5px] text-slate-500 leading-snug item-description" data-item-description="true">
-                            <span className="text-slate-400">توضیح: </span>{item.description || item.notes}
+                    <div key={item.id || idx} className="border-b border-dotted border-slate-400 pb-1 last:border-b-0 last:pb-0">
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-black text-black leading-tight">
+                            {toPersianDigits(idx + 1)}. {item.productName}
                           </div>
-                        )}
-                        <div className="text-[10px] text-slate-500 font-['Vazirmatn']">
-                          {toPersianDigits(item.quantity)} × {formatPrice(item.unitPrice, '', true)}
+                          {item.variantName && (
+                            <div className="text-[9.5px] font-semibold text-slate-900">تنوع: {item.variantName}</div>
+                          )}
+                          {(item.description || item.notes) && (
+                            <div className="text-[9.5px] text-slate-900 leading-snug item-description" data-item-description="true">
+                              توضیح: {item.description || item.notes}
+                            </div>
+                          )}
                         </div>
+                        <span className="font-black font-mono tabular-nums text-black shrink-0">
+                          {formatPrice(item.total, '', true)}
+                        </span>
                       </div>
-                      <span className="font-bold font-['Vazirmatn']">{formatPrice(item.total, '', true)}</span>
+                      <div className="flex justify-between items-center text-[10px] font-semibold text-slate-900 mt-0.5 tabular-nums">
+                        <span>
+                          {toPersianDigits(item.quantity)} {item.unit || 'عدد'} × {formatPrice(item.unitPrice, '', true)}
+                        </span>
+                        {currentPrintLayout.showItemDiscountCol !== false && (item.discount || 0) > 0 && (
+                          <span>تخفیف: -{formatPrice(item.discount, '', true)}</span>
+                        )}
+                      </div>
                     </div>
                   ))}
+                  <div className="flex justify-between items-center text-[10px] font-bold pt-1 border-t border-black">
+                    <span>تعداد اقلام: {toPersianDigits(currentInvoice.items.length)} ردیف</span>
+                    <span>جمع تعداد: {toPersianDigits(totalQuantity)}</span>
+                  </div>
                 </div>
 
                 {/* Totals */}
-                <div className="text-right text-[11px] space-y-1 border-b border-dashed border-slate-300 pb-2">
+                <div className="text-right text-[11px] space-y-1 border-b border-dashed border-black pb-2 text-black">
                   {(currentInvoice.totalDiscount > 0 || effectiveTaxAmount > 0) && (
                     <>
-                      <div className="flex justify-between">
-                        <span>جمع اقلام:</span>
-                        <span>{formatPrice(currentInvoice.subtotal, settings.currency)}</span>
+                      <div className="flex justify-between font-medium">
+                        <span>جمع کل اقلام:</span>
+                        <span className="font-bold tabular-nums">{formatPrice(currentInvoice.subtotal, activeSettings.currency)}</span>
                       </div>
                       {currentInvoice.totalDiscount > 0 && (
-                        <div className="flex justify-between text-rose-600">
+                        <div className="flex justify-between font-semibold">
                           <span>تخفیف:</span>
-                          <span>-{formatPrice(currentInvoice.totalDiscount, settings.currency)}</span>
+                          <span className="font-bold tabular-nums">-{formatPrice(currentInvoice.totalDiscount, activeSettings.currency)}</span>
                         </div>
                       )}
                       {effectiveTaxAmount > 0 && (
-                        <div className="flex justify-between">
+                        <div className="flex justify-between font-medium">
                           <span>مالیات ({toPersianDigits(effectiveTaxRate)}٪):</span>
-                          <span>+{formatPrice(effectiveTaxAmount, settings.currency)}</span>
+                          <span className="font-bold tabular-nums">+{formatPrice(effectiveTaxAmount, activeSettings.currency)}</span>
                         </div>
                       )}
                     </>
                   )}
-                  <div className="flex justify-between font-semibold text-slate-800 pt-0.5">
+                  <div className="flex justify-between font-bold text-black pt-0.5">
                     <span>{isProformaInvoice ? 'مبلغ کل پیش‌فاکتور:' : 'مبلغ کل فاکتور:'}</span>
-                    <span>{formatPrice(effectiveFinalTotal, settings.currency)}</span>
+                    <span className="font-extrabold tabular-nums">{formatPrice(effectiveFinalTotal, activeSettings.currency)}</span>
                   </div>
                   {effectivePaidAmount > 0 && (
-                    <div className="flex justify-between text-emerald-700 font-semibold">
+                    <div className="flex justify-between font-bold text-black">
                       <span>مبلغ پرداخت‌شده:</span>
-                      <span>{formatPrice(effectivePaidAmount, settings.currency)}</span>
+                      <span className="font-extrabold tabular-nums">{formatPrice(effectivePaidAmount, activeSettings.currency)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between font-bold text-xs pt-1 border-t border-slate-300">
-                    <span>مبلغ مانده قابل پرداخت:</span>
-                    <span>
+
+                  {/* خط آخر: مبلغ مانده قابل پرداخت با پس‌زمینه سفید و نوشته مشکی بولد */}
+                  <div className="flex justify-between items-center bg-white text-black font-black text-xs py-1.5 px-1 border-y-2 border-black mt-1">
+                    <span className="text-black font-black">مبلغ مانده قابل پرداخت:</span>
+                    <span className="text-black font-black tabular-nums">
                       {remainingPayable > 0
-                        ? formatPrice(remainingPayable, settings.currency)
-                        : `${formatPrice(0, settings.currency)} (تسویه)`}
+                        ? formatPrice(remainingPayable, activeSettings.currency)
+                        : `${formatPrice(0, activeSettings.currency)} (تسویه)`}
                     </span>
                   </div>
+
                   {/* روش پرداخت فیش */}
-                  <div className="pt-1.5 border-t border-dotted border-slate-300 text-[10px] text-slate-700">
+                  <div className="pt-1.5 text-[10px] text-black space-y-0.5">
                     <div>
-                      روش پرداخت: <strong>
+                      روش پرداخت: <strong className="font-black">
                         {currentInvoice.paymentMethod === 'cheque' 
-                          ? 'چک' 
+                          ? 'چک بانکی' 
                           : currentInvoice.paymentMethod === 'cash' 
                           ? 'نقدی' 
                           : currentInvoice.paymentMethod === 'transfer' 
                           ? 'واریز به حساب' 
                           : currentInvoice.paymentMethod === 'pos' 
                           ? 'کارتخوان' 
-                          : 'دفتری'}
+                          : 'دفتری / نسیه'}
                       </strong>
                     </div>
                     {currentInvoice.paymentMethod === 'cheque' && currentInvoice.chequeNumber && (
-                      <div className="text-[9px] text-slate-600">
-                        چک: {currentInvoice.chequeNumber} {currentInvoice.chequeDueDate ? `(سررسید: ${currentInvoice.chequeDueDate})` : ''}
+                      <div className="text-[9.5px] font-semibold text-black">
+                        چک: {toPersianDigits(currentInvoice.chequeNumber)} {currentInvoice.chequeDueDate ? `(سررسید: ${toPersianDigits(currentInvoice.chequeDueDate)})` : ''}
                       </div>
                     )}
                     {currentInvoice.paymentMethod === 'transfer' && currentInvoice.transferDescription && (
-                      <div className="text-[9px] text-slate-600">
-                        پیگیری: {currentInvoice.transferDescription}
+                      <div className="text-[9.5px] font-semibold text-black">
+                        پیگیری: {toPersianDigits(currentInvoice.transferDescription.replace(/فروشگاه/g, '').replace(/\s+/g, ' ').trim())}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="text-[10px] text-slate-500 pt-1">
-                  {settings.invoiceFooterText || 'از خرید شما متشکریم'}
+                {cleanInvoiceNotes(currentInvoice.notes) && (
+                  <div className="text-right text-[10px] text-black border-b border-dashed border-black pb-1.5 whitespace-pre-line">
+                    <strong className="font-black">توضیحات: </strong>
+                    <span>{cleanInvoiceNotes(currentInvoice.notes)}</span>
+                  </div>
+                )}
+
+                <div className="text-[10px] font-bold text-black pt-0.5">
+                  {displayFooterNotes || 'از خرید شما متشکریم'}
                 </div>
               </div>
             )}
@@ -2195,12 +2398,12 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             const filename = getInvoicePdfFilename(currentInvoice, { includeExtension: true });
             const invoiceQualityPreset = (settings?.pdfInvoiceQuality as any) || 'standard';
             return await generatePdfBlob('printable-invoice', filename, {
-              pageSize,
-              orientation,
+              pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+              orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
               documentType: 'invoice',
               quality: invoiceQualityPreset,
-              marginMm: currentPrintLayout.pageMarginMm,
-              printLayout: currentPrintLayout,
+              marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+              printLayout: effectivePrintLayout,
             });
           }}
         />

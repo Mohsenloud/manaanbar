@@ -2410,7 +2410,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
               {/* Right Column: DEBTORS (بدهکاران به مجموعه - طلب ما) */}
               {(dcStatusFilter === 'all_active' || dcStatusFilter === 'debtors' || dcStatusFilter === 'all') && (
                 <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200/80 dark:border-rose-800/70 shadow-xs overflow-hidden flex flex-col">
-                  <div className="p-4 sm:p-5 bg-gradient-to-l from-rose-50/90 to-white dark:to-slate-900 border-b border-rose-100 dark:border-rose-900/50 flex items-center justify-between">
+                  <div className="p-4 sm:p-5 bg-gradient-to-l from-rose-50/90 dark:from-rose-950/50 to-white dark:to-slate-900 border-b border-rose-100 dark:border-rose-900/50 flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <div className="p-2.5 bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 rounded-xl">
                         <ArrowUpRight className="w-5 h-5" />
@@ -2453,7 +2453,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
                             : 0;
 
                         return (
-                          <div key={party.key} className="transition-colors hover:bg-rose-50/20">
+                          <div key={party.key} className="transition-colors hover:bg-rose-50/20 dark:hover:bg-rose-950/25">
                             <div
                               onClick={() => setExpandedDcPartyKey(isExpanded ? null : party.key)}
                               className="p-4 flex items-center justify-between gap-3 cursor-pointer"
@@ -2605,7 +2605,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
               {/* Left Column: CREDITORS (بستانکاران از مجموعه - بدهی ما) */}
               {(dcStatusFilter === 'all_active' || dcStatusFilter === 'creditors' || dcStatusFilter === 'all') && (
                 <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/70 shadow-xs overflow-hidden flex flex-col">
-                  <div className="p-4 sm:p-5 bg-gradient-to-l from-emerald-50/90 to-white dark:to-slate-900 border-b border-emerald-100 dark:border-emerald-900/50 flex items-center justify-between">
+                  <div className="p-4 sm:p-5 bg-gradient-to-l from-emerald-50/90 dark:from-emerald-950/50 to-white dark:to-slate-900 border-b border-emerald-100 dark:border-emerald-900/50 flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <div className="p-2.5 bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 rounded-xl">
                         <ArrowDownLeft className="w-5 h-5" />
@@ -2649,7 +2649,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
                             : 0;
 
                         return (
-                          <div key={party.key} className="transition-colors hover:bg-emerald-50/20">
+                          <div key={party.key} className="transition-colors hover:bg-emerald-50/20 dark:hover:bg-emerald-950/25">
                             <div
                               onClick={() => setExpandedDcPartyKey(isExpanded ? null : party.key)}
                               className="p-4 flex items-center justify-between gap-3 cursor-pointer"

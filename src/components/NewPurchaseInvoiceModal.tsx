@@ -1404,7 +1404,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                             </span>
                             <span
                               className={`text-[10px] px-1.5 py-0.5 rounded ${
-                                isCurrentlyPureService ? 'bg-violet-200/80' : 'bg-emerald-200/80'
+                                isCurrentlyPureService ? 'bg-violet-200/80 dark:bg-violet-950/80' : 'bg-emerald-200/80 dark:bg-emerald-950/80'
                               }`}
                             >
                               ثبت
@@ -1756,7 +1756,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                               <PlusCircle className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                               <span className="truncate">تعریف کالای جدید: «{quickItemSearch.trim()}»</span>
                             </span>
-                            <span className="text-[10px] bg-emerald-200/80 px-1.5 py-0.5 rounded shrink-0">کالا</span>
+                            <span className="text-[10px] bg-emerald-200/80 dark:bg-emerald-950/80 px-1.5 py-0.5 rounded shrink-0">کالا</span>
                           </button>
                           <button
                             type="button"
@@ -1771,7 +1771,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                               <Wrench className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
                               <span className="truncate">ثبت به عنوان خدمت: «{quickItemSearch.trim()}»</span>
                             </span>
-                            <span className="text-[10px] bg-violet-200/80 px-1.5 py-0.5 rounded shrink-0">خدمات</span>
+                            <span className="text-[10px] bg-violet-200/80 dark:bg-violet-950/80 px-1.5 py-0.5 rounded shrink-0">خدمات</span>
                           </button>
                         </div>
                       )}
@@ -1862,7 +1862,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         key={item.id}
                         className={
                           rowIsService
-                            ? 'bg-violet-50/35 hover:bg-violet-50/60'
+                            ? 'bg-violet-50/35 dark:bg-violet-950/35 hover:bg-violet-50/60 dark:hover:bg-violet-950/50'
                             : index % 2 === 1
                             ? 'bg-slate-50/40 dark:bg-slate-800/40'
                             : 'bg-white dark:bg-slate-900'

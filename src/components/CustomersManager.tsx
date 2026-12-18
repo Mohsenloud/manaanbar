@@ -973,7 +973,7 @@ export const CustomersManager: React.FC<CustomersManagerProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {suppliersList.map((sup, idx) => (
-                      <tr key={sup.key} className="hover:bg-indigo-50/30 transition-colors">
+                      <tr key={sup.key} className="hover:bg-indigo-50/30 dark:hover:bg-indigo-950/30 transition-colors">
                         <td className="py-3 px-3 text-center font-mono text-slate-400 font-bold">
                           {toPersianDigits(idx + 1)}
                         </td>
@@ -1098,7 +1098,7 @@ export const CustomersManager: React.FC<CustomersManagerProps> = ({
                 const isDue = !!cust.nextFollowUpDate && cust.nextFollowUpDate <= todayJalali;
                 const latestNote = cust.followUps && cust.followUps.length > 0 ? cust.followUps[0] : null;
                 return (
-                  <div key={cust.id} className="p-4 hover:bg-amber-50/20 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div key={cust.id} className="p-4 hover:bg-amber-50/20 dark:hover:bg-amber-950/25 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="space-y-1.5 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-black text-slate-900 dark:text-slate-100 text-sm">{cust.name}</span>
@@ -1400,7 +1400,7 @@ export const CustomersManager: React.FC<CustomersManagerProps> = ({
                         key={cust.id}
                         className={`${
                           globalIndex % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/60' : 'bg-white dark:bg-slate-900'
-                        } hover:bg-purple-50/40 transition-colors group`}
+                        } hover:bg-purple-50/40 dark:hover:bg-purple-950/30 transition-colors group`}
                       >
                         {/* Index */}
                         <td className="py-2.5 px-3 text-center text-slate-400 font-mono font-bold text-[11px]">
@@ -1839,7 +1839,7 @@ export const CustomersManager: React.FC<CustomersManagerProps> = ({
               {/* Modal Body */}
               <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs text-slate-700 dark:text-slate-200">
                 {/* Profile Card */}
-                <div className="bg-gradient-to-br from-slate-50 dark:from-slate-900 to-purple-50/40 p-4 rounded-2xl border border-purple-100 dark:border-purple-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="bg-gradient-to-br from-slate-50 dark:from-slate-900 to-purple-50/40 dark:to-purple-950/40 p-4 rounded-2xl border border-purple-100 dark:border-purple-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5">
                     <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-purple-600 to-indigo-600 text-white font-black text-xl flex items-center justify-center shadow-md shadow-purple-200 shrink-0">
                       {detailCustomer.name.trim().charAt(0) || 'م'}
@@ -2295,7 +2295,7 @@ export const CustomersManager: React.FC<CustomersManagerProps> = ({
                       setIsDetailActionsOpen(false);
                       setDetailCustomer(null);
                     }}
-                    className="min-h-[40px] px-3.5 sm:px-4 py-2 bg-slate-200/90 hover:bg-slate-300 active:scale-98 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                    className="min-h-[40px] px-3.5 sm:px-4 py-2 bg-slate-200/90 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 active:scale-98 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs transition-colors cursor-pointer"
                   >
                     بستن
                   </button>

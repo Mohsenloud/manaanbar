@@ -422,6 +422,20 @@ export const StandaloneLivePreviewView: React.FC<{ onBackToApp?: () => void }> =
                     <p className="text-[10px] text-slate-500 mt-0.5">
                       {settings.tagline || 'توزیع‌کننده تجهیزات دیجیتال و اداری'}
                     </p>
+                    {((settings.phone || settings.mobile) || displayCreatorPhone) && (
+                      <div className="flex flex-col gap-0.5 text-[10px] text-slate-600 mt-0.5">
+                        {(settings.phone || settings.mobile) && (
+                          <span>
+                            تلفن: <strong className="text-slate-800 font-semibold">{toPersianDigits(settings.phone || settings.mobile)}</strong>
+                          </span>
+                        )}
+                        {displayCreatorPhone && (
+                          <span>
+                            موبایل: <strong className="font-mono text-slate-800 font-semibold" dir="ltr">{toPersianDigits(displayCreatorPhone)}</strong>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -471,7 +485,7 @@ export const StandaloneLivePreviewView: React.FC<{ onBackToApp?: () => void }> =
                 const rowPy = Math.max(1, Math.round(config.tableRowPaddingY * compactFactor));
                 const rowMinH = Math.max(20, Math.round((config.tableRowMinHeight || 34) * compactFactor));
                 const bodyBg = config.tableBodyBg || '#ffffff';
-                const zebraEnabled = config.tableZebraStriping !== false || borderStyle === 'striped';
+                const zebraEnabled = config.tableZebraStriping === true || borderStyle === 'striped';
                 const zebraBg = zebraEnabled ? (config.tableZebraBg || '#f8fafc') : bodyBg;
 
                 const frameStyle: React.CSSProperties =
@@ -623,9 +637,9 @@ export const StandaloneLivePreviewView: React.FC<{ onBackToApp?: () => void }> =
                           <span className="font-mono font-bold">-{formatPrice(totalDiscount, settings.currency)}</span>
                         </div>
                       )}
-                      <div className="flex items-center justify-between p-2 font-bold text-white" style={{ backgroundColor: config.themeColor }}>
-                        <span className="text-xs">مبلغ نهایی قابل پرداخت:</span>
-                        <span className="font-mono font-black text-sm tracking-tight text-emerald-400">{formatPrice(finalTotal, settings.currency)}</span>
+                      <div className="flex items-center justify-between p-2 font-black bg-white text-black border-t-2 border-slate-900">
+                        <span className="text-xs text-black font-black">مبلغ نهایی قابل پرداخت:</span>
+                        <span className="font-mono font-black text-sm tracking-tight text-black">{formatPrice(finalTotal, settings.currency)}</span>
                       </div>
                     </div>
                   </div>
@@ -660,9 +674,9 @@ export const StandaloneLivePreviewView: React.FC<{ onBackToApp?: () => void }> =
                             <span className="font-mono font-bold">-{formatPrice(totalDiscount, settings.currency)}</span>
                           </div>
                         )}
-                        <div className="p-2.5 flex items-center justify-between font-bold text-white" style={{ backgroundColor: config.themeColor }}>
-                          <span className="text-xs shrink-0">مبلغ قابل پرداخت:</span>
-                          <span className="font-mono font-black text-sm sm:text-base tracking-tight text-emerald-400">{formatPrice(finalTotal, settings.currency)}</span>
+                        <div className="p-2.5 flex items-center justify-between font-black bg-white text-black border-t-2 border-slate-900">
+                          <span className="text-xs shrink-0 text-black font-black">مبلغ قابل پرداخت:</span>
+                          <span className="font-mono font-black text-sm sm:text-base tracking-tight text-black">{formatPrice(finalTotal, settings.currency)}</span>
                         </div>
                       </div>
                     </div>
@@ -673,7 +687,6 @@ export const StandaloneLivePreviewView: React.FC<{ onBackToApp?: () => void }> =
                       <div className="border-t border-dashed border-slate-300 pt-1 mx-3"><span className="font-bold text-slate-800 text-[11px] block">مهر و امضای خریدار</span><span className="text-[9px] text-slate-400">کالا صحیح و سالم تحویل گردید</span></div>
                       <div className="border-t border-dashed border-slate-300 pt-1 mx-3">
                         <span className="font-bold text-slate-800 text-[11px] block">مهر و امضای فروشنده</span>
-                        {displayCreatorPhone && <span className="text-[8.5px] text-slate-400 font-mono block" dir="ltr">{toPersianDigits(displayCreatorPhone)}</span>}
                       </div>
                     </div>
                   )}

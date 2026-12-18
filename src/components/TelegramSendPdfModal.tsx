@@ -291,7 +291,7 @@ export const TelegramSendPdfModal: React.FC<TelegramSendPdfModalProps> = ({
                   <Bot className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>ربات تلگرام متصل و آماده ارسال فایل است.</span>
                 </div>
-                <span className="text-[10px] font-bold bg-emerald-200/70 text-emerald-900 dark:text-emerald-200 px-2 py-0.5 rounded-md">
+                <span className="text-[10px] font-bold bg-emerald-200/70 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200 px-2 py-0.5 rounded-md">
                   سرویس فعال
                 </span>
               </div>
@@ -484,7 +484,7 @@ export const TelegramSendPdfModal: React.FC<TelegramSendPdfModalProps> = ({
                     <Zap className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                     <span className="font-bold">ارسال متن خلاصه گزارش (بدون نیاز به ساخت PDF)</span>
                   </div>
-                  <span className="text-[10px] bg-emerald-200/70 text-emerald-900 dark:text-emerald-200 px-2 py-0.5 rounded font-bold">
+                  <span className="text-[10px] bg-emerald-200/70 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200 px-2 py-0.5 rounded font-bold">
                     فوق‌سریع
                   </span>
                 </div>

@@ -935,7 +935,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         </div>
       )}
       {/* MOBILE-FIRST DEDICATED WAREHOUSE NAVIGATION BAR (STICKY BELOW MAIN HEADER) */}
-      <div className="sm:hidden sticky top-16 z-20 bg-slate-100/95 backdrop-blur-xs pb-2 pt-1.5 -mx-3 px-3 border-b border-slate-200/90 dark:border-slate-700/80 shadow-2xs">
+      <div className="sm:hidden sticky top-16 z-20 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-xs pb-2 pt-1.5 -mx-3 px-3 border-b border-slate-200/90 dark:border-slate-700/80 shadow-2xs">
         {/* 5 Ergonomic Mobile Touch Tabs */}
         <div className={`grid gap-1 p-1 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs ${settings?.enableDirectTransfers !== false ? 'grid-cols-5' : 'grid-cols-4'}`}>
           {/* Tab 1: کالاها و موجودی */}
@@ -1724,7 +1724,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
           {/* Active Category Information Banner */}
           {selectedCategory !== 'all' && (
-            <div className="mx-4 mt-3 mb-1 p-3 bg-gradient-to-r from-indigo-50/90 via-blue-50/70 to-indigo-50/90 border border-indigo-200/90 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in">
+            <div className="mx-4 mt-3 mb-1 p-3 bg-gradient-to-r from-indigo-50/90 via-blue-50/70 to-indigo-50/90 dark:from-indigo-950/50 dark:via-blue-950/40 dark:to-indigo-950/50 border border-indigo-200/90 dark:border-indigo-800/70 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
                   <FolderTree className="w-4 h-4" />
@@ -1800,7 +1800,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                         onClick={() => setDetailProduct(prod)}
                         className={`cursor-pointer transition-colors ${
                           globalIndex % 2 === 1 ? 'bg-slate-50/60 dark:bg-slate-800/50' : 'bg-white dark:bg-slate-900'
-                        } hover:bg-emerald-50/40`}
+                        } hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30`}
                         title="جهت مشاهده تمام اطلاعات این کالا کلیک کنید"
                       >
                         {/* 1. Index */}
@@ -1959,7 +1959,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               paginateArray(sortedMovements, movementsPage, movementsPageSize).map((mov, index) => {
                 const isPositive = mov.quantity > 0;
                 return (
-                  <div key={mov.id} className={`p-3.5 space-y-2 ${index % 2 === 1 ? 'bg-slate-50/85' : 'bg-white dark:bg-slate-900'} hover:bg-slate-100/60 transition-colors`}>
+                  <div key={mov.id} className={`p-3.5 space-y-2 ${index % 2 === 1 ? 'bg-slate-50/85 dark:bg-slate-800/60' : 'bg-white dark:bg-slate-900'} hover:bg-slate-100/60 dark:hover:bg-slate-800 transition-colors`}>
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-900 dark:text-slate-100 text-xs">{mov.productName}</span>
                       <span
@@ -2045,7 +2045,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   paginateArray(sortedMovements, movementsPage, movementsPageSize).map((mov, index) => {
                     const isPositive = mov.quantity > 0;
                     return (
-                      <tr key={mov.id} className={`${index % 2 === 1 ? 'bg-slate-50/80 dark:bg-slate-800/70' : 'bg-white dark:bg-slate-900'} hover:bg-slate-100/70 transition-colors`}>
+                      <tr key={mov.id} className={`${index % 2 === 1 ? 'bg-slate-50/80 dark:bg-slate-800/70' : 'bg-white dark:bg-slate-900'} hover:bg-slate-100/70 dark:hover:bg-slate-800 transition-colors`}>
                         <td className="p-3.5 text-slate-600 dark:text-slate-300 font-mono">{mov.date}</td>
                         <td className="p-3.5 font-bold text-slate-900 dark:text-slate-100">{mov.productName}</td>
                         <td className="p-3.5">
@@ -2352,7 +2352,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                           <tr 
                             key={inv.id} 
                             onClick={() => setDetailSlipInvoice(inv)}
-                            className={`${globalIndex % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/60' : 'bg-white dark:bg-slate-900'} hover:bg-emerald-50/40 transition-colors cursor-pointer group`}
+                            className={`${globalIndex % 2 === 1 ? 'bg-slate-50/70 dark:bg-slate-800/60' : 'bg-white dark:bg-slate-900'} hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer group`}
                           >
                             {/* Row index */}
                             <td className="py-3.5 px-3 text-center text-slate-400 font-mono font-bold text-[11px]">
@@ -2362,7 +2362,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                             {/* Slip Number */}
                             <td className="py-3.5 px-3">
                               <div className="flex items-center gap-1.5 font-mono font-black text-slate-900 dark:text-slate-100 text-xs">
-                                <span className="bg-slate-100 dark:bg-slate-800 group-hover:bg-white px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700/80">
+                                <span className="bg-slate-100 dark:bg-slate-800 group-hover:bg-white dark:group-hover:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700/80">
                                   {toPersianDigits(slipNumber)}
                                 </span>
                                 {slipLog.slipNumber && slipLog.slipNumber !== inv.invoiceNumber && (
@@ -2624,9 +2624,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                             <th className="p-3 text-center w-10">حذف</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-purple-50">
+                        <tbody className="divide-y divide-purple-50 dark:divide-purple-900/40">
                           {(editingProduct.variants || []).map((v) => (
-                            <tr key={v.id} className="hover:bg-purple-50/30 transition-colors">
+                            <tr key={v.id} className="hover:bg-purple-50/30 dark:hover:bg-purple-950/30 transition-colors">
                               <td className="p-2">
                                 <input
                                   type="text"

@@ -825,7 +825,7 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
             {/* THREE OPERATION CLUSTERS */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4">
               {/* CLUSTER 1: فروش و صندوقداری */}
-              <div className="p-3.5 sm:p-4 rounded-2xl border border-emerald-200/70 dark:border-emerald-800/60 bg-gradient-to-b from-emerald-50/40 to-white dark:to-slate-900 space-y-3 flex flex-col justify-between">
+              <div className="p-3.5 sm:p-4 rounded-2xl border border-emerald-200/70 dark:border-emerald-800/60 bg-gradient-to-b from-emerald-50/40 dark:from-emerald-950/35 to-white dark:to-slate-900 space-y-3 flex flex-col justify-between">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -898,7 +898,7 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
               </div>
 
               {/* CLUSTER 2: مدیریت انبار و زنجیره اقلام */}
-              <div className="p-3.5 sm:p-4 rounded-2xl border border-amber-200/70 dark:border-amber-800/60 bg-gradient-to-b from-amber-50/40 to-white dark:to-slate-900 space-y-3 flex flex-col justify-between">
+              <div className="p-3.5 sm:p-4 rounded-2xl border border-amber-200/70 dark:border-amber-800/60 bg-gradient-to-b from-amber-50/40 dark:from-amber-950/35 to-white dark:to-slate-900 space-y-3 flex flex-col justify-between">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -994,7 +994,7 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
               </div>
 
               {/* CLUSTER 3: طرف‌حساب‌ها، حسابداری و سامانه */}
-              <div className="p-3.5 sm:p-4 rounded-2xl border border-indigo-200/70 dark:border-indigo-800/60 bg-gradient-to-b from-indigo-50/40 to-white dark:to-slate-900 space-y-3 flex flex-col justify-between">
+              <div className="p-3.5 sm:p-4 rounded-2xl border border-indigo-200/70 dark:border-indigo-800/60 bg-gradient-to-b from-indigo-50/40 dark:from-indigo-950/35 to-white dark:to-slate-900 space-y-3 flex flex-col justify-between">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">

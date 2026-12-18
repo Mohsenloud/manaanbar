@@ -420,7 +420,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                             value={item.receivedQuantity}
                             onChange={(num) => handleQuantityChange(idx, num)}
                             textAlign="center"
-                            className="w-full text-center py-1 font-mono font-black text-xs text-slate-900 dark:text-slate-100 focus:outline-none disabled:bg-slate-50"
+                            className="w-full text-center py-1 font-mono font-black text-xs text-slate-900 dark:text-slate-100 focus:outline-none disabled:bg-slate-50 dark:disabled:bg-slate-800"
                           />
                         </div>
                         {!isReadOnly && (

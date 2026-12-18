@@ -156,7 +156,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
         {/* Modal Content */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs text-slate-700 dark:text-slate-200">
           {/* مشخصات کاربر ثبت‌کننده و گردش سند */}
-          <div className="bg-gradient-to-r from-slate-50 dark:from-slate-900 to-indigo-50/60 p-3.5 rounded-2xl border border-indigo-100/90 flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs">
+          <div className="bg-gradient-to-r from-slate-50 dark:from-slate-900 to-indigo-50/60 dark:to-indigo-950/40 p-3.5 rounded-2xl border border-indigo-100/90 dark:border-indigo-800/70 flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0 shadow-2xs">
                 <UserCheck className="w-5 h-5" />
@@ -200,7 +200,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
 
           {/* مشخصات فروشنده رسمی در فاکتورهای رسمی دارایی */}
           {invoice.type === 'official' && (
-            <div className="bg-gradient-to-r from-emerald-50 dark:from-emerald-950/50 to-teal-50/70 p-3.5 rounded-2xl border border-emerald-300/80 shadow-2xs space-y-2">
+            <div className="bg-gradient-to-r from-emerald-50 dark:from-emerald-950/50 to-teal-50/70 dark:to-teal-950/40 p-3.5 rounded-2xl border border-emerald-300/80 dark:border-emerald-800/70 shadow-2xs space-y-2">
               <div className="flex items-center justify-between pb-1.5 border-b border-emerald-200 dark:border-emerald-800/70">
                 <div className="flex items-center gap-1.5 font-black text-slate-900 dark:text-slate-100 text-xs">
                   <Building2 className="w-4 h-4 text-emerald-700 dark:text-emerald-300" />
@@ -530,7 +530,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                         <ArrowRightLeft className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 group-hover:rotate-180 transition-transform duration-300" />
                         <span className="font-extrabold text-indigo-900 dark:text-indigo-200">تبدیل به فاکتور</span>
                       </div>
-                      <span className="text-[10px] bg-indigo-200/80 text-indigo-800 dark:text-indigo-300 px-1.5 py-0.5 rounded-md font-semibold">
+                      <span className="text-[10px] bg-indigo-200/80 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 px-1.5 py-0.5 rounded-md font-semibold">
                         فروش
                       </span>
                     </button>
@@ -552,7 +552,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                         <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span>ثبت دریافتی (تسویه)</span>
                       </div>
-                      <span className="text-[10px] bg-emerald-200/60 text-emerald-900 dark:text-emerald-200 px-1.5 py-0.5 rounded-md font-mono">
+                      <span className="text-[10px] bg-emerald-200/60 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-200 px-1.5 py-0.5 rounded-md font-mono">
                         {toPersianDigits(formatPrice(remainingDebt, settings.currency))}
                       </span>
                     </button>

@@ -546,9 +546,9 @@ export const DEFAULT_PRINT_LAYOUT: PrintLayoutSettings = {
   tableHeaderBg: '#f1f5f9',
   tableHeaderTextColor: '#0f172a',
   tableBodyBg: '#ffffff',
-  tableZebraBg: '#f8fafc',
+  tableZebraBg: '#ffffff',
   pageBgColor: '#ffffff',
-  tableZebraStriping: true,
+  tableZebraStriping: false,
 
   colWidthIndex: 38,
   colWidthCode: 75,
@@ -599,9 +599,9 @@ export const OPTIMAL_PRINT_LAYOUT: PrintLayoutSettings = {
   tableHeaderBg: '#f8fafc',
   tableHeaderTextColor: '#0f172a',
   tableBodyBg: '#ffffff',
-  tableZebraBg: '#f8fafc',
+  tableZebraBg: '#ffffff',
   pageBgColor: '#ffffff',
-  tableZebraStriping: true,
+  tableZebraStriping: false,
 
   // عرض‌های متوازن ستون‌ها (A4 و A5) - تضمین عدم شکست مبالغ و کدها
   colWidthIndex: 38,

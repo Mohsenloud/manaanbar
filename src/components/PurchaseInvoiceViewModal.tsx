@@ -1013,9 +1013,9 @@ export const PurchaseInvoiceViewModal: React.FC<PurchaseInvoiceViewModalProps> =
                     )}
 
                     {/* خط آخر: مبلغ مانده قابل پرداخت */}
-                    <div className={`flex justify-between items-center bg-slate-900 text-white font-bold ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
-                      <span>مبلغ مانده قابل پرداخت:</span>
-                      <span className="font-mono font-extrabold text-emerald-400 tabular-nums">
+                    <div className={`flex justify-between items-center bg-white text-black font-black border-t-2 border-slate-900 ${isA5 ? 'p-2 text-xs' : 'p-2.5 text-sm'}`}>
+                      <span className="text-black font-black">مبلغ مانده قابل پرداخت:</span>
+                      <span className="font-mono font-black text-black tabular-nums">
                         {remainingDue > 0
                           ? `${toPersianDigits(formatPrice(remainingDue, ''))} ${currencyLabel}`
                           : `${toPersianDigits(formatPrice(0, ''))} ${currencyLabel} (تسویه)`}

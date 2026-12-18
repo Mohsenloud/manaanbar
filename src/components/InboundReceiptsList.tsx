@@ -314,7 +314,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                       onClick={() => setVerifyingReceipt(receipt)}
                       className={`${
                         index % 2 === 1 ? 'bg-slate-50/60 dark:bg-slate-800/50' : 'bg-white dark:bg-slate-900'
-                      } hover:bg-emerald-50/40 transition-colors cursor-pointer group`}
+                      } hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer group`}
                     >
                       <td className="py-3 px-3 text-center font-mono text-slate-400 font-bold text-[11px]">
                         {toPersianDigits(index + 1)}

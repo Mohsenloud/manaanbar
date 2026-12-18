@@ -1411,7 +1411,7 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
 
                 {/* 3.B: Classic Table View (Visible on md+ screens and strictly preserved for Print / PDF export) */}
                 <div className="hidden md:block print:block pdf-show-on-capture overflow-x-auto rounded-2xl border border-slate-200">
-                  <table className="w-full text-right text-xs">
+                  <table className="no-zebra print-table w-full text-right text-xs">
                     <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-2.5 px-3 w-10 text-center align-middle">#</th>
@@ -1553,9 +1553,9 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
                   )}
 
                   {/* خط آخر: مبلغ مانده قابل پرداخت */}
-                  <div className="p-3 flex items-center justify-between bg-slate-900 text-white font-bold text-sm">
-                    <span>مبلغ مانده قابل پرداخت:</span>
-                    <span className="font-mono font-black text-emerald-400 tabular-nums">
+                  <div className="p-3 flex items-center justify-between bg-white text-black font-black border-t-2 border-slate-900 text-sm">
+                    <span className="text-black font-black">مبلغ مانده قابل پرداخت:</span>
+                    <span className="font-mono font-black text-black tabular-nums">
                       {remainingDebt > 0
                         ? formatPrice(remainingDebt, settings?.currency || 'تومان')
                         : `${formatPrice(0, settings?.currency || 'تومان')} (تسویه)`}

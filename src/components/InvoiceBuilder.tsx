@@ -2730,7 +2730,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
           <div className="col-span-8 flex flex-col gap-4">
             {/* اطلاعات و مشخصات فروشنده رسمی در بالای فاکتور رسمی */}
             {invoiceType === 'official' && (
-              <div className="bg-gradient-to-r from-emerald-50 dark:from-emerald-950/50 via-teal-50/50 to-white dark:to-slate-900 rounded-2xl p-4 border-2 border-emerald-300/80 shadow-2xs space-y-3">
+              <div className="bg-gradient-to-r from-emerald-50 dark:from-emerald-950/50 via-teal-50/50 dark:via-teal-950/40 to-white dark:to-slate-900 rounded-2xl p-4 border-2 border-emerald-300/80 dark:border-emerald-800/80 shadow-2xs space-y-3">
                 <div className="flex items-center justify-between border-b border-emerald-200/70 dark:border-emerald-800/60 pb-2.5 flex-wrap gap-2">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
@@ -2926,7 +2926,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                       onChange={(e) => setDesktopFastSearch(e.target.value)}
                       onKeyDown={handleDesktopFastSearchKeyDown}
                       placeholder="جستجوی سریع کالا / اسکن بارکد (نام، کد یا بارکد)... [Enter برای ثبت مستقیم]"
-                      className="w-full bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100/60 focus:bg-white dark:focus:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-xl pr-10 pl-9 py-2 text-xs font-medium placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
+                      className="w-full bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100/60 dark:hover:bg-slate-800 focus:bg-white dark:focus:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-xl pr-10 pl-9 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
                     />
                     {desktopFastSearch && (
                       <button
@@ -2958,10 +2958,10 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                             }
                             setDesktopFastSearch('');
                           }}
-                          className="p-2.5 hover:bg-emerald-50/80 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors group"
+                          className="p-2.5 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/60 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors group"
                         >
                           <div className="flex-1 min-w-0">
-                            <div className="font-black text-xs text-slate-900 dark:text-slate-100 group-hover:text-emerald-800 transition-colors">
+                            <div className="font-black text-xs text-slate-900 dark:text-slate-100 group-hover:text-emerald-800 dark:group-hover:text-emerald-300 transition-colors">
                               {prod.name}
                             </div>
                             <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 flex-wrap">
@@ -3007,7 +3007,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   >
                     <Shapes className="w-4 h-4 text-purple-600 dark:text-purple-400" />
                     <span>+ ثبت خدمات</span>
-                    <kbd className="px-1.5 py-0.5 bg-purple-200 text-purple-900 dark:text-purple-200 rounded text-[10px] font-mono">F3</kbd>
+                    <kbd className="px-1.5 py-0.5 bg-purple-200 dark:bg-purple-950/80 text-purple-900 dark:text-purple-200 rounded text-[10px] font-mono">F3</kbd>
                   </button>
                 </div>
               </div>
@@ -3053,7 +3053,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                   <div className="w-full overflow-hidden">
                     <table className="w-full table-fixed text-right border-collapse text-xs">
                       <thead>
-                        <tr className="bg-slate-100/95 text-slate-700 dark:text-slate-200 font-black border-b border-slate-200 dark:border-slate-700/80 select-none shadow-2xs">
+                        <tr className="bg-slate-100/95 dark:bg-slate-800/95 text-slate-700 dark:text-slate-200 font-black border-b border-slate-200 dark:border-slate-700/80 select-none shadow-2xs">
                           <th className="py-2.5 px-1 text-center w-[6%] text-[11px] font-black">ردیف</th>
                           <th className="py-2.5 px-1 text-center w-[9%] text-[11px] font-black">کد کالا</th>
                           <th className="py-2.5 px-3 text-right w-[40.6%] text-xs font-black">شرح کالا یا خدمت</th>
@@ -3082,10 +3082,10 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                               onDrop={() => handleDrop(actualIndex)}
                               onDragEnd={handleDragEnd}
                               className={`${
-                                idx % 2 === 1 ? 'bg-slate-50/85' : 'bg-white dark:bg-slate-900'
+                                idx % 2 === 1 ? 'bg-slate-50/85 dark:bg-slate-800/60' : 'bg-white dark:bg-slate-900'
                               } ${isDraggingThis ? 'opacity-40 bg-indigo-50 dark:bg-indigo-950/50 border-dashed border-2 border-indigo-400' : ''} ${
                                 isDragOverThis && !isDraggingThis ? 'border-t-2 border-indigo-500 bg-indigo-50/40 dark:bg-indigo-950/30' : ''
-                              } hover:bg-slate-100/75 transition-all group/row`}
+                              } hover:bg-slate-100/75 dark:hover:bg-slate-800/80 transition-all group/row`}
                             >
                               {/* Index & Reorder Controls */}
                               <td className="py-2.5 px-1 text-center w-[6%]">
@@ -3685,7 +3685,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                       value={chequeNumber}
                       onChange={(e) => setChequeNumber(e.target.value)}
                       placeholder="شناسه ۱۶ رقمی صیادی"
-                      className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2.5 py-1 text-xs"
+                      className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2.5 py-1 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <input
@@ -3693,14 +3693,14 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                         value={chequeDueDate}
                         onChange={(e) => setChequeDueDate(e.target.value)}
                         placeholder="سررسید (۱۴۰۳/۰۵/۰۱)"
-                        className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-1 text-xs text-center"
+                        className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-1 text-xs text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                       />
                       <input
                         type="text"
                         value={chequeName}
                         onChange={(e) => setChequeName(e.target.value)}
                         placeholder="صاحب حساب"
-                        className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-1 text-xs"
+                        className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-1 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                       />
                     </div>
                   </div>

@@ -1019,6 +1019,7 @@ export default function App() {
         createdByUsername: hasOriginalCreator ? (originalCreator?.username || proformaInvoice.createdByUsername) : converterFields.createdByUsername,
         convertedById: converterFields.createdById,
         convertedByName: converterFields.createdByName,
+        updatedAt: new Date().toISOString(),
         notes: proformaInvoice.notes ? proformaInvoice.notes.trim() : undefined,
       };
 
@@ -1057,6 +1058,7 @@ export default function App() {
         createdByUsername: hasOriginalCreator ? (originalCreator?.username || proformaInvoice.createdByUsername) : converterFields.createdByUsername,
         convertedById: converterFields.createdById,
         convertedByName: converterFields.createdByName,
+        updatedAt: new Date().toISOString(),
         notes: proformaInvoice.notes ? proformaInvoice.notes.trim() : undefined,
       };
 
@@ -1337,6 +1339,7 @@ export default function App() {
           chequeNumber: nextChequeNumber,
           chequeDueDate: nextChequeDueDate,
           chequeName: nextChequeName,
+          updatedAt: new Date().toISOString(),
           ...(dueDateChanged
             ? { chequeReminderSentAt: undefined, chequeReminderSentForDate: undefined }
             : {}),
@@ -1461,6 +1464,7 @@ export default function App() {
           paymentStatus: up.status,
           paidAmount: up.paidAmount,
           paidDate: up.paidAmount > prevPaid ? batchPayDate : up.paidAmount === 0 ? undefined : inv.paidDate,
+          updatedAt: new Date().toISOString(),
         };
       }
       return inv;

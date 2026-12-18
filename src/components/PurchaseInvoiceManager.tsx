@@ -888,8 +888,8 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                                 isExpanded
                                   ? 'bg-emerald-50/70 dark:bg-emerald-950/45'
                                   : idx % 2 === 1
-                                  ? 'bg-slate-50/50 dark:bg-slate-800/40 hover:bg-emerald-50/30'
-                                  : 'bg-white dark:bg-slate-900 hover:bg-emerald-50/30'
+                                  ? 'bg-slate-50/50 dark:bg-slate-800/40 hover:bg-emerald-50/30 dark:hover:bg-emerald-950/30'
+                                  : 'bg-white dark:bg-slate-900 hover:bg-emerald-50/30 dark:hover:bg-emerald-950/30'
                               }`}
                             >
                               <td className="py-2.5 px-3 text-center font-mono text-slate-400 font-bold text-[11px]">
@@ -1448,7 +1448,7 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
                         onClick={() => setViewingPurchaseInvoice(inv)}
                         className={`${
                           index % 2 === 1 ? 'bg-slate-50/50 dark:bg-slate-800/40' : 'bg-white dark:bg-slate-900'
-                        } hover:bg-emerald-50/30 transition-colors cursor-pointer group`}
+                        } hover:bg-emerald-50/30 dark:hover:bg-emerald-950/30 transition-colors cursor-pointer group`}
                       >
                         {/* Index */}
                         <td className="py-2.5 px-2 text-center font-mono text-slate-400 font-bold text-[11px]">

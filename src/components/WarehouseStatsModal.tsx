@@ -202,7 +202,7 @@ export const WarehouseStatsModal: React.FC<WarehouseStatsModalProps> = ({
                   <div className="text-xl font-black text-amber-700 dark:text-amber-300 mt-1 flex items-center gap-1.5">
                     <span>{formatNumber(lowStockProducts.length)}</span>
                     {lowStockProducts.length > 0 && (
-                      <span className="text-[9px] bg-amber-200/90 text-amber-900 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded-full">
+                      <span className="text-[9px] bg-amber-200/90 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded-full">
                         نیازمند شارژ
                       </span>
                     )}

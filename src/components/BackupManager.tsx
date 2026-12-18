@@ -1576,7 +1576,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
 
                           {/* 6. Subtle Prompt to Open Modal */}
                           <td className="py-3 px-4 text-left whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 bg-slate-100/80 dark:bg-slate-800/80 group-hover:bg-emerald-50 border border-transparent group-hover:border-emerald-200 px-2.5 py-1 rounded-lg transition-all">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 bg-slate-100/80 dark:bg-slate-800/80 group-hover:bg-emerald-50 dark:group-hover:bg-emerald-950/60 border border-transparent group-hover:border-emerald-200 dark:group-hover:border-emerald-800/70 px-2.5 py-1 rounded-lg transition-all">
                               <Eye className="w-3.5 h-3.5" />
                               <span>مشاهده و عملیات</span>
                             </span>
@@ -2074,7 +2074,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                 <button
                   type="button"
                   onClick={() => setMaintenanceAction('clear_invoices')}
-                  className="p-3.5 bg-amber-50/70 dark:bg-amber-950/45 hover:bg-amber-100/80 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/70 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-colors"
+                  className="p-3.5 bg-amber-50/70 dark:bg-amber-950/45 hover:bg-amber-100/80 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 border border-amber-200 dark:border-amber-800/70 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-colors"
                 >
                   <Trash2 className="w-5 h-5 text-amber-600 dark:text-amber-400" />
                   <span>پاکسازی فاکتورهای آزمایشی</span>
@@ -2100,7 +2100,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                 <button
                   type="button"
                   onClick={() => setMaintenanceAction('factory_reset')}
-                  className="p-3.5 bg-rose-50/70 dark:bg-rose-950/45 hover:bg-rose-100/80 text-rose-900 dark:text-rose-200 border border-rose-200 dark:border-rose-800/70 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-colors"
+                  className="p-3.5 bg-rose-50/70 dark:bg-rose-950/45 hover:bg-rose-100/80 dark:hover:bg-rose-900/60 text-rose-900 dark:text-rose-200 border border-rose-200 dark:border-rose-800/70 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 text-center cursor-pointer transition-colors"
                 >
                   <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400" />
                   <span>بازنشانی کامل به تنظیمات کارخانه</span>
@@ -2165,7 +2165,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                   if (e.key === 'Enter' && !actionLoading) handleCreateBackup();
                 }}
                 placeholder="مثال: قبل از انبارگردانی، پایان حسابداری ماه..."
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 focus:outline-hidden focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-600 focus:outline-hidden focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                 dir="rtl"
                 autoFocus
               />

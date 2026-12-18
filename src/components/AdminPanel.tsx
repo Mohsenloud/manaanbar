@@ -1791,7 +1791,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('invoice')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">کسر خودکار موجودی از انبار:</span>
                         <span className={`font-bold px-2 py-0.5 rounded-md ${formData.autoDeductStock !== false ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300'}`}>
@@ -1802,7 +1802,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('invoice')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">فروش با موجودی منفی:</span>
                         <span className={`font-bold px-2 py-0.5 rounded-md ${formData.allowNegativeStock ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'}`}>
@@ -1813,7 +1813,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('invoice')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">مالیات ارزش افزوده فاکتور رسمی:</span>
                         <span className="font-bold px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300">
@@ -1824,7 +1824,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('invoice')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">مالیات عمومی فاکتورهای عادی:</span>
                         <span className={`font-bold px-2 py-0.5 rounded-md ${formData.taxEnabled ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'}`}>
@@ -1835,7 +1835,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('templates')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">قالب چاپ و روش‌های تسویه:</span>
                         <span className="font-bold text-slate-800 dark:text-slate-100 bg-slate-200/80 dark:bg-slate-700/80 px-2 py-0.5 rounded-md">
@@ -1846,7 +1846,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('warehouses')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">انبار پیش‌فرض حواله خروج:</span>
                         <span className="font-bold text-slate-800 dark:text-slate-100 bg-slate-200/80 dark:bg-slate-700/80 px-2 py-0.5 rounded-md truncate max-w-[180px]">
@@ -1857,7 +1857,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('store')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">واحد پولی و مشخصات رسمی:</span>
                         <span className={`font-bold px-2 py-0.5 rounded-md ${isOfficialStoreReady ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300' : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'}`}>
@@ -1868,7 +1868,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setActiveSection('telegram')}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 transition-colors cursor-pointer text-right"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-emerald-200 dark:hover:border-emerald-800/70 transition-colors cursor-pointer text-right"
                       >
                         <span className="font-medium text-slate-700 dark:text-slate-200">ربات تلگرام و هوش مصنوعی:</span>
                         <span className={`font-bold px-2 py-0.5 rounded-md ${formData.telegramBotEnabled ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300' : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'}`}>
@@ -2060,7 +2060,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <tr
                           key={inv.id}
                           className={`${
-                            idx % 2 === 1 ? 'bg-slate-50/85' : 'bg-white dark:bg-slate-900'
+                            idx % 2 === 1 ? 'bg-slate-50/85 dark:bg-slate-800/60' : 'bg-white dark:bg-slate-900'
                           } hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors`}
                         >
                           <td className="p-3 text-center text-slate-400 font-mono">{toPersianDigits(idx + 1)}</td>
@@ -4384,7 +4384,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
 
                 {/* Section 3: Official Seller Tax & Legal Details */}
-                <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-50/90 to-teal-50/70 rounded-2xl border-2 border-emerald-300/80 shadow-xs space-y-4">
+                <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-50/90 dark:from-emerald-950/50 to-teal-50/70 dark:to-teal-950/40 rounded-2xl border-2 border-emerald-300/80 dark:border-emerald-800/70 shadow-xs space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200 dark:border-emerald-800/70 pb-3">
                     <div className="flex items-center gap-2.5">
                       <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
@@ -4885,12 +4885,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <Globe className="w-4 h-4 text-amber-700 dark:text-amber-300" />
                     <span className="text-xs sm:text-sm font-black text-amber-950 dark:text-amber-200">تنظیمات شبکه و ضد فیلتر تلگرام (ویژه کاربران ایران)</span>
                   </div>
-                  <span className="text-[10px] font-bold bg-amber-200 text-amber-900 dark:text-amber-200 px-2.5 py-0.5 rounded-md">
+                  <span className="text-[10px] font-bold bg-amber-200 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 px-2.5 py-0.5 rounded-md">
                     رفع خطای fetch failed
                   </span>
                 </div>
 
-                <p className="text-[11px] text-amber-900/90 leading-relaxed">
+                <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
                   در صورتی که در هنگام ثبت توکن یا تست اتصال با خطای <code>fetch failed</code> مواجه می‌شوید، ارتباط سرور به دلیل فیلترینگ تلگرام در ایران مسدود است. با یکی از روش‌های زیر اتصال بدون مشکل برقرار می‌شود:
                 </p>
 
@@ -5048,7 +5048,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between w-full">
-                      <span className="text-xs font-bold flex items-center gap-1.5 text-[#006699]">
+                      <span className="text-xs font-bold flex items-center gap-1.5 text-[#006699] dark:text-sky-300">
                         <FileText className="w-4 h-4" />
                         <span>فایل PDF + کپشن</span>
                       </span>
@@ -5138,7 +5138,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   {/* 3. Auto-send On Proforma Conversion (بعد از تایید) */}
                   <label className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50/80 dark:hover:bg-slate-800/70 flex items-start justify-between gap-3 cursor-pointer transition-all shadow-xs">
                     <div className="space-y-1">
-                      <span className="font-bold text-slate-800 dark:text-slate-100 text-xs block text-indigo-950">
+                      <span className="font-bold text-indigo-950 dark:text-indigo-200 text-xs block">
                         🔄 ارسال خودکار بعد از تایید پیش‌فاکتور
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed block">
@@ -5168,9 +5168,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-black text-amber-950 dark:text-amber-200 text-xs sm:text-sm">⚠️ هشدار خودکار پیگیری پیش‌فاکتور (گذشت ۷ روز)</span>
-                            <span className="text-[10px] bg-amber-200 text-amber-900 dark:text-amber-200 px-2 py-0.5 rounded-md font-black">اتوماسیون دوره‌ای</span>
+                            <span className="text-[10px] bg-amber-200 dark:bg-amber-950/70 text-amber-900 dark:text-amber-200 px-2 py-0.5 rounded-md font-black">اتوماسیون دوره‌ای</span>
                           </div>
-                          <span className="text-[11px] text-amber-900/90 leading-relaxed block mt-1">
+                          <span className="text-[11px] text-amber-900/90 dark:text-amber-200/90 leading-relaxed block mt-1">
                             پس از گذشت ۷ روز از ثبت پیش‌فاکتور، پیام هشدار خودکار در تلگرام ارسال می‌شود تا وضعیت سفارش با مشتری پیگیری شده و به فاکتور فروش تبدیل گردد.
                           </span>
                         </div>
@@ -5228,11 +5228,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             <span className="font-black text-indigo-950 dark:text-indigo-200 text-xs sm:text-sm">
                               🧾 یادآوری خودکار سررسید چک‌ها (یک هفته قبل)
                             </span>
-                            <span className="text-[10px] bg-indigo-200 text-indigo-900 dark:text-indigo-200 px-2 py-0.5 rounded-md font-black">
+                            <span className="text-[10px] bg-indigo-200 dark:bg-indigo-950/70 text-indigo-900 dark:text-indigo-200 px-2 py-0.5 rounded-md font-black">
                               دریافتی و پرداختی
                             </span>
                           </div>
-                          <span className="text-[11px] text-indigo-900/90 leading-relaxed block mt-1">
+                          <span className="text-[11px] text-indigo-900/90 dark:text-indigo-200/90 leading-relaxed block mt-1">
                             یک هفته (۷ روز) پیش از سررسید تمام چک‌های دریافتی (فروش و واریز مشتریان) و چک‌های پرداختی (خرید و پرداخت به تامین‌کنندگان)، پیام یادآوری خودکار با جزئیات مبلغ، شماره چک و طرف‌حساب به تلگرام ارسال می‌شود.
                           </span>
                         </div>

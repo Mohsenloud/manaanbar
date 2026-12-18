@@ -124,7 +124,7 @@ const SEVERITY_CONFIG: Record<
     label: 'هشدار / تغییر',
     textClass: 'text-amber-800 dark:text-amber-300',
     badgeClass: 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/70',
-    rowAccent: 'border-r-2 border-r-amber-400 hover:bg-amber-50/40',
+    rowAccent: 'border-r-2 border-r-amber-400 hover:bg-amber-50/40 dark:hover:bg-amber-950/30',
   },
   critical: {
     label: 'بحرانی',

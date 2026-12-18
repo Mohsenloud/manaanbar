@@ -353,7 +353,7 @@ export const LiveInvoicePreviewSheet: React.FC<LivePreviewSheetProps> = ({
           </thead>
           <tbody>
             {sampleItems.map((item, idx) => {
-              const isZebra = (config.tableZebraStriping !== false || borderStyle === 'striped') && idx % 2 === 1;
+              const isZebra = (config.tableZebraStriping === true || borderStyle === 'striped') && idx % 2 === 1;
               const rowBg = isZebra ? (config.tableZebraBg || '#f8fafc') : (config.tableBodyBg || '#ffffff');
               const cellStyle: React.CSSProperties = {
                 padding: `${rowPy}px ${config.tableCellPaddingX}px`,
@@ -428,9 +428,9 @@ export const LiveInvoicePreviewSheet: React.FC<LivePreviewSheetProps> = ({
                     <span className="font-mono font-bold">-{formatPrice(totalDiscount, settings.currency)}</span>
                   </div>
                 )}
-                <div className="flex items-center justify-between p-2 font-bold text-white" style={{ backgroundColor: config.themeColor }}>
-                  <span className="text-xs">مبلغ نهایی قابل پرداخت:</span>
-                  <span className="font-mono font-black text-sm tracking-tight text-emerald-400">{formatPrice(finalTotal, settings.currency)}</span>
+                <div className="flex items-center justify-between p-2 font-black bg-white text-black border-t-2 border-slate-900">
+                  <span className="text-xs text-black font-black">مبلغ نهایی قابل پرداخت:</span>
+                  <span className="font-mono font-black text-sm tracking-tight text-black">{formatPrice(finalTotal, settings.currency)}</span>
                 </div>
               </div>
             </div>
@@ -465,9 +465,9 @@ export const LiveInvoicePreviewSheet: React.FC<LivePreviewSheetProps> = ({
                       <span className="font-mono font-bold">-{formatPrice(totalDiscount, settings.currency)}</span>
                     </div>
                   )}
-                  <div className="p-2.5 flex items-center justify-between font-bold text-white" style={{ backgroundColor: config.themeColor }}>
-                    <span className="text-xs shrink-0">مبلغ قابل پرداخت:</span>
-                    <span className="font-mono font-black text-sm sm:text-base tracking-tight text-emerald-400">{formatPrice(finalTotal, settings.currency)}</span>
+                  <div className="p-2.5 flex items-center justify-between font-black bg-white text-black border-t-2 border-slate-900">
+                    <span className="text-xs shrink-0 text-black font-black">مبلغ قابل پرداخت:</span>
+                    <span className="font-mono font-black text-sm sm:text-base tracking-tight text-black">{formatPrice(finalTotal, settings.currency)}</span>
                   </div>
                 </div>
               </div>
@@ -1444,6 +1444,37 @@ export const PrintLayoutCustomizer: React.FC<PrintLayoutCustomizerProps> = ({
                       className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-600"
                     />
                   </div>
+                </div>
+
+                {/* 4.5 Column Visibility Toggles */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <label className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700/80 cursor-pointer transition-colors">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">نمایش ستون تخفیف</span>
+                    <input
+                      type="checkbox"
+                      checked={config.showItemDiscountCol !== false}
+                      onChange={(e) => update('showItemDiscountCol', e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 dark:text-emerald-400 rounded cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700/80 cursor-pointer transition-colors">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">نمایش ستون کد کالا</span>
+                    <input
+                      type="checkbox"
+                      checked={config.showItemCodeCol !== false}
+                      onChange={(e) => update('showItemCodeCol', e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 dark:text-emerald-400 rounded cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100/80 dark:hover:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700/80 cursor-pointer transition-colors">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">نمایش ستون واحد</span>
+                    <input
+                      type="checkbox"
+                      checked={config.showItemUnitCol !== false}
+                      onChange={(e) => update('showItemUnitCol', e.target.checked)}
+                      className="w-4 h-4 text-emerald-600 dark:text-emerald-400 rounded cursor-pointer"
+                    />
+                  </label>
                 </div>
 
                 {/* 5. Zebra Striping */}

@@ -5914,6 +5914,13 @@ function mapUpstreamPeerHttpStatus(upstreamStatus: number): number {
   return 502;
 }
 
+function formatUpstreamPeerError(result: { status: number; data?: any; error?: string }, fallback: string): string {
+  if (result.status === 401 && result.data?.code === 'UNAUTHORIZED') {
+    return 'سرور مقابل هنوز به نسخه جدید دارای قابلیت «همگام‌سازی دو سرور» آپدیت نشده است (پاسخ عدم احراز هویت از سرور مقابل). لطفاً روی سرور مقابل نیز ./deploy.sh را اجرا کنید.';
+  }
+  return result.error || fallback;
+}
+
 app.post('/api/server-sync/test-peer', requireAdmin, async (req, res) => {
   try {
     const cfg = loadNodeSyncConfig(DATA_DIR);
@@ -5935,7 +5942,7 @@ app.post('/api/server-sync/test-peer', requireAdmin, async (req, res) => {
         success: false,
         latencyMs,
         peerAuthFailed: result.status === 401 || result.status === 403,
-        message: result.error || 'اتصال به سرور مقابل برقرار نشد.',
+        message: formatUpstreamPeerError(result, 'اتصال به سرور مقابل برقرار نشد.'),
       });
     }
 
@@ -5995,7 +6002,7 @@ app.post('/api/server-sync/compare', requireAdmin, async (req, res) => {
         return res.status(mapUpstreamPeerHttpStatus(snapRes.status)).json({
           success: false,
           peerAuthFailed: snapRes.status === 401 || snapRes.status === 403,
-          message: snapRes.error || 'خطا در دریافت اطلاعات از سرور مقابل برای مقایسه.',
+          message: formatUpstreamPeerError(snapRes, 'خطا در دریافت اطلاعات از سرور مقابل برای مقایسه.'),
         });
       }
       remoteDb = snapRes.data.data;

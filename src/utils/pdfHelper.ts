@@ -199,7 +199,7 @@ export const PDF_QUALITY_PRESETS: Record<PdfQualityPreset, PdfQualityProfile> = 
 };
 
 export interface PdfExportOptions {
-  pageSize?: 'a4' | 'a5';
+  pageSize?: 'a4' | 'a5' | 'thermal';
   orientation?: 'portrait' | 'landscape';
   documentType?: 'invoice' | 'exit_slip' | 'generic';
   quality?: PdfQualityPreset;
@@ -276,22 +276,29 @@ export function resolvePdfQuality(options?: PdfExportOptions): {
  */
 function getPaperCanvasMetrics(options?: PdfExportOptions, layout?: PrintLayoutSettings) {
   const effectiveLayout = layout || getEffectivePrintLayout(options);
-  const paperSize = options?.pageSize || effectiveLayout.defaultPageSize || 'a4';
-  const orientation = options?.orientation || effectiveLayout.defaultOrientation || 'portrait';
-  const isLandscape = orientation === 'landscape';
+  const rawPageSize = options?.pageSize || effectiveLayout.defaultPageSize || 'a4';
+  const isThermal = rawPageSize === 'thermal';
+  const paperSize: 'a4' | 'a5' | 'thermal' = isThermal ? 'thermal' : rawPageSize;
+  const orientation = isThermal ? 'portrait' : (options?.orientation || effectiveLayout.defaultOrientation || 'portrait');
+  const isLandscape = !isThermal && orientation === 'landscape';
   const isA5 = paperSize === 'a5';
 
-  const defaultMarginMm = isA5 ? 3.5 : 4.5;
+  const defaultMarginMm = isThermal ? 2 : (isA5 ? 3.5 : 4.5);
   const marginMm =
     options?.marginMm !== undefined
       ? options.marginMm
+      : isThermal
+      ? 2
       : effectiveLayout.pageMarginMm !== undefined
       ? Math.max(2, Math.min(20, effectiveLayout.pageMarginMm))
       : defaultMarginMm;
 
   let targetWidthPx: number;
   let targetMinHeightPx: number;
-  if (isA5) {
+  if (isThermal) {
+    targetWidthPx = 310;
+    targetMinHeightPx = 120;
+  } else if (isA5) {
     if (isLandscape) {
       targetWidthPx = 900;
       targetMinHeightPx = Math.round(900 * (141 / 203));
@@ -309,7 +316,7 @@ function getPaperCanvasMetrics(options?: PdfExportOptions, layout?: PrintLayoutS
     }
   }
 
-  return { paperSize, orientation, isLandscape, isA5, marginMm, targetWidthPx, targetMinHeightPx, layoutCfg: effectiveLayout };
+  return { paperSize, orientation, isLandscape, isA5, isThermal, marginMm, targetWidthPx, targetMinHeightPx, layoutCfg: effectiveLayout };
 }
 
 /**
@@ -325,10 +332,40 @@ export function buildPdfDocumentFromCanvas(
   options?: PdfExportOptions
 ): jsPDF {
   const layoutCfg = getEffectivePrintLayout(options);
-  const paperSize = options?.pageSize || layoutCfg.defaultPageSize || 'a4';
-  const orientation = options?.orientation || layoutCfg.defaultOrientation || 'portrait';
+  const rawPageSize = options?.pageSize || layoutCfg.defaultPageSize || 'a4';
+  const isThermal = rawPageSize === 'thermal';
+  const paperSize: 'a4' | 'a5' | 'thermal' = isThermal ? 'thermal' : rawPageSize;
+  const orientation = isThermal ? 'portrait' : (options?.orientation || layoutCfg.defaultOrientation || 'portrait');
   const isA5 = paperSize === 'a5';
-  const marginMm = options?.marginMm !== undefined ? options.marginMm : (isA5 ? 3.5 : 4.5);
+  const marginMm = options?.marginMm !== undefined ? options.marginMm : (isThermal ? 2 : isA5 ? 3.5 : 4.5);
+
+  if (isThermal) {
+    const thermalWidthMm = 80;
+    const usableThermalWidthMm = thermalWidthMm - marginMm * 2;
+    const naturalHeightMm = Math.max(40, (canvas.height * usableThermalWidthMm) / Math.max(1, canvas.width));
+    const pageHeightMm = Math.ceil(naturalHeightMm + marginMm * 2);
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: [thermalWidthMm, pageHeightMm],
+      compress: true,
+    });
+    try {
+      (pdf as any).setR2L?.(true);
+      pdf.setProperties({
+        title: options?.title || 'رسید حرارتی فروش',
+        author: options?.author || options?.creator || 'سامانه حسابداری سپهر',
+        creator: options?.creator || options?.author || 'سامانه حسابداری سپهر',
+        subject: '80mm Thermal Receipt',
+      });
+    } catch {}
+    pdf.setFillColor(255, 255, 255);
+    pdf.rect(0, 0, thermalWidthMm, pageHeightMm, 'F');
+    const { compression: jpegCompression } = resolvePdfQuality(options);
+    const imgData = canvas.toDataURL('image/jpeg', jpegCompression);
+    pdf.addImage(imgData, 'JPEG', marginMm, marginMm, usableThermalWidthMm, naturalHeightMm, undefined, 'FAST');
+    return pdf;
+  }
 
   const repeatHeader =
     options?.repeatHeaderOnMultipage ?? layoutCfg.pdfRepeatHeaderOnMultipage ?? true;
@@ -618,7 +655,10 @@ function setupClonedDocumentForPdfCapture(
   }
 
   const pageBg = layoutCfg.pageBgColor || '#ffffff';
-  const paperSize = isA5 ? 'a5' : 'a4';
+  const isThermal =
+    clonedElement.classList.contains('thermal-receipt-layout') ||
+    element.classList.contains('thermal-receipt-layout');
+  const paperSize: 'a4' | 'a5' = isA5 ? 'a5' : 'a4';
   const orientation = isLandscape ? 'landscape' : 'portrait';
   const isBorderless =
     clonedElement.id === 'invoices-slips-pdf-report-canvas' ||
@@ -632,7 +672,7 @@ function setupClonedDocumentForPdfCapture(
     element.id === 'printable-customer-statement-pdf' ||
     element.id === 'printable-public-customer-statement-pdf';
 
-  const effectiveBg = isBorderless || isCustomerStatementPdf ? '#ffffff' : pageBg;
+  const effectiveBg = isBorderless || isCustomerStatementPdf || isThermal ? '#ffffff' : pageBg;
 
   if (clonedDoc.documentElement) {
     clonedDoc.documentElement.classList.remove('dark');
@@ -646,7 +686,7 @@ function setupClonedDocumentForPdfCapture(
   }
 
   // Apply computed --print-* CSS custom properties on clonedElement (preserving any inline overrides on element)
-  if (!isBorderless && !isCustomerStatementPdf) {
+  if (!isBorderless && !isCustomerStatementPdf && !isThermal) {
     const cssVars = getPrintLayoutCssVariables(layoutCfg, paperSize, orientation) as Record<string, string>;
     Object.entries(cssVars).forEach(([prop, val]) => {
       if (prop.startsWith('--print-') && !element.style.getPropertyValue(prop)) {
@@ -780,7 +820,7 @@ function setupClonedDocumentForPdfCapture(
 
   // 5. Dimensions & single-page vs multi-page balancing
   const naturalHeight = element.scrollHeight;
-  const isSinglePageMode = naturalHeight <= targetMinHeightPx * 1.12;
+  const isSinglePageMode = !isThermal && naturalHeight <= targetMinHeightPx * 1.12;
 
   if (isSinglePageMode) {
     clonedElement.style.setProperty('min-height', `${targetMinHeightPx}px`, 'important');
@@ -791,7 +831,7 @@ function setupClonedDocumentForPdfCapture(
     clonedElement.style.setProperty('justify-content', 'space-between', 'important');
   } else {
     clonedElement.style.setProperty('height', 'auto', 'important');
-    clonedElement.style.setProperty('min-height', `${targetMinHeightPx}px`, 'important');
+    clonedElement.style.setProperty('min-height', isThermal ? 'auto' : `${targetMinHeightPx}px`, 'important');
     clonedElement.style.setProperty('display', 'flex', 'important');
     clonedElement.style.setProperty('flex-direction', 'column', 'important');
   }
@@ -942,8 +982,15 @@ function setupClonedDocumentForPdfCapture(
   const borderStyle = layoutCfg.tableBorderStyle || 'bordered';
   const headerBg = layoutCfg.tableHeaderBg || '#f1f5f9';
   const headerTextColor = layoutCfg.tableHeaderTextColor || '#0f172a';
+  const isInvoiceNoZebraLayout = Boolean(
+    clonedElement.classList.contains('store-standard-invoice-layout') ||
+      clonedElement.classList.contains('official-invoice-layout') ||
+      clonedElement.classList.contains('simple-invoice-layout') ||
+      clonedElement.querySelector('.store-standard-invoice-layout, .official-invoice-layout, .simple-invoice-layout')
+  );
   const bodyBg = layoutCfg.tableBodyBg || '#ffffff';
-  const zebraEnabled = layoutCfg.tableZebraStriping !== false || borderStyle === 'striped';
+  const zebraEnabled =
+    !isInvoiceNoZebraLayout && (layoutCfg.tableZebraStriping === true || borderStyle === 'striped');
   const zebraBg = zebraEnabled ? (layoutCfg.tableZebraBg || '#f8fafc') : bodyBg;
 
   const tables = clonedElement.querySelectorAll('table');
@@ -1161,6 +1208,11 @@ async function captureElementToPdfInstance(
   filename: string,
   options?: PdfExportOptions
 ): Promise<jsPDF> {
+  const isThermalElement = element.classList.contains('thermal-receipt-layout');
+  const effectiveOptions: PdfExportOptions | undefined = isThermalElement
+    ? { ...options, pageSize: 'thermal', orientation: 'portrait', marginMm: 2 }
+    : options;
+
   const {
     paperSize,
     orientation,
@@ -1170,7 +1222,7 @@ async function captureElementToPdfInstance(
     targetWidthPx,
     targetMinHeightPx,
     layoutCfg,
-  } = getPaperCanvasMetrics(options);
+  } = getPaperCanvasMetrics(effectiveOptions);
 
   const { scale: renderScale } = resolvePdfQuality(options);
 
@@ -1216,7 +1268,7 @@ async function captureElementToPdfInstance(
 
   try {
     return buildPdfDocumentFromCanvas(canvas, layoutMeta, {
-      ...options,
+      ...effectiveOptions,
       pageSize: paperSize,
       orientation,
       marginMm,
@@ -1305,6 +1357,9 @@ export const printElementDirectly = (
     }
   }
 
+  const isThermalElement = element.classList.contains('thermal-receipt-layout');
+  const effectiveMarginMm = isThermalElement ? 2 : marginMm;
+
   try {
     const existingStyle = document.getElementById('dynamic-direct-print-page-style');
     if (existingStyle) existingStyle.remove();
@@ -1312,7 +1367,7 @@ export const printElementDirectly = (
     const styleEl = document.createElement('style');
     styleEl.id = 'dynamic-direct-print-page-style';
     styleEl.textContent = `
-      ${getPrintLayoutCssRules('#' + elementId, layoutCfg)}
+      ${isThermalElement ? '' : getPrintLayoutCssRules('#' + elementId, layoutCfg)}
       @media print {
         body.printing-active-element #${elementId},
         body.printing-active-element #${elementId} * {
@@ -1322,15 +1377,15 @@ export const printElementDirectly = (
           position: absolute !important;
           left: 0 !important;
           top: 0 !important;
-          width: 100% !important;
-          max-width: 100% !important;
-          margin: 0 !important;
+          width: ${isThermalElement ? '76mm' : '100%'} !important;
+          max-width: ${isThermalElement ? '76mm' : '100%'} !important;
+          margin: 0 ${isThermalElement ? 'auto' : '0'} !important;
           border: none !important;
           box-shadow: none !important;
         }
         @page {
-          size: ${paperSize.toUpperCase()} ${orientation} !important;
-          margin: ${marginMm}mm !important;
+          size: ${isThermalElement ? '80mm auto' : `${paperSize.toUpperCase()} ${orientation}`} !important;
+          margin: ${effectiveMarginMm}mm !important;
         }
         thead {
           display: table-header-group !important;
@@ -1434,19 +1489,23 @@ export const printElementViaIframe = (
       .map((lnk) => lnk.outerHTML)
       .join('\n');
 
-    const cssVars = getPrintLayoutCssVariables(layoutCfg, paperSize, orientation) as Record<string, string>;
-    const varsStyleString = Object.entries(cssVars)
-      .map(([k, v]) => `${k}: ${v}`)
-      .join('; ');
+  const isThermalElement = element.classList.contains('thermal-receipt-layout');
+  const effectivePaperSize = isThermalElement ? 'thermal' : (paperSize === 'thermal' ? 'a4' : paperSize);
+  const effectiveOrientation = isThermalElement ? 'portrait' : orientation;
+  const effectiveMarginMm = isThermalElement ? 2 : marginMm;
+  const cssVars = getPrintLayoutCssVariables(layoutCfg, effectivePaperSize === 'thermal' ? 'a4' : effectivePaperSize, effectiveOrientation) as Record<string, string>;
+  const varsStyleString = Object.entries(cssVars)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('; ');
 
-    const clone = element.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('.no-print, .no-pdf, button, [data-html2canvas-ignore="true"]').forEach((el) => el.remove());
+  const clone = element.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('.no-print, .no-pdf, button, [data-html2canvas-ignore="true"]').forEach((el) => el.remove());
 
-    const safeTitle = String(title || 'چاپ سند').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const targetBg = layoutCfg.pageBgColor || '#ffffff';
+  const safeTitle = String(title || 'چاپ سند').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const targetBg = isThermalElement ? '#ffffff' : (layoutCfg.pageBgColor || '#ffffff');
 
-    iframeDoc.open();
-    iframeDoc.write(`<!DOCTYPE html>
+  iframeDoc.open();
+  iframeDoc.write(`<!DOCTYPE html>
 <html dir="rtl" lang="fa">
 <head>
   <meta charset="utf-8" />
@@ -1454,7 +1513,7 @@ export const printElementViaIframe = (
   ${localLinksHtml}
   <style>${extractedCss}</style>
   <style>
-    ${getPrintLayoutCssRules('.iframe-print-wrapper, #' + elementId, layoutCfg)}
+    ${isThermalElement ? '' : getPrintLayoutCssRules('.iframe-print-wrapper, #' + elementId, layoutCfg)}
     * {
       box-sizing: border-box;
       font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, sans-serif !important;
@@ -1470,9 +1529,9 @@ export const printElementViaIframe = (
       color: #0f172a;
     }
     .iframe-print-wrapper {
-      width: 100% !important;
-      max-width: 100% !important;
-      margin: 0 !important;
+      width: ${isThermalElement ? '76mm' : '100%'} !important;
+      max-width: ${isThermalElement ? '76mm' : '100%'} !important;
+      margin: ${isThermalElement ? '0 auto' : '0'} !important;
       padding: 0 !important;
       background: ${targetBg} !important;
       border: none !important;
@@ -1482,8 +1541,8 @@ export const printElementViaIframe = (
       display: none !important;
     }
     @page {
-      size: ${paperSize.toUpperCase()} ${orientation};
-      margin: ${marginMm}mm;
+      size: ${isThermalElement ? '80mm auto' : `${effectivePaperSize.toUpperCase()} ${effectiveOrientation}`};
+      margin: ${effectiveMarginMm}mm;
     }
     @media print {
       html, body {

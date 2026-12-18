@@ -40,7 +40,7 @@ export function getPrintLayoutCssVariables(
   const headerHeight = Math.max(24, Math.round(rowMinHeight * 1.08));
 
   const bodyBg = cfg.tableBodyBg || '#ffffff';
-  const zebraEnabled = cfg.tableZebraStriping !== false || cfg.tableBorderStyle === 'striped';
+  const zebraEnabled = cfg.tableZebraStriping === true || cfg.tableBorderStyle === 'striped';
   const zebraBg = zebraEnabled ? (cfg.tableZebraBg || '#f8fafc') : bodyBg;
 
   const borderWidthPx = Math.max(0.5, Math.min(3, cfg.tableBorderWidth ?? 1));
@@ -166,6 +166,7 @@ export function getPrintLayoutCssRules(
     }
     ${containerSelector} .invoice-meta,
     ${containerSelector} .invoice-customer-card,
+    ${containerSelector} .invoice-parties,
     ${containerSelector} .exit-slip-meta-grid {
       font-size: var(--print-header-meta-size, 11px) !important;
     }
@@ -202,6 +203,15 @@ export function getPrintLayoutCssRules(
       background-color: var(--print-zebra-bg, #f8fafc) !important;
       background: var(--print-zebra-bg, #f8fafc) !important;
     }
+    ${containerSelector} .store-standard-invoice-layout table:not(.no-pdf-border) tbody tr:nth-child(even),
+    ${containerSelector} .official-invoice-layout table:not(.no-pdf-border) tbody tr:nth-child(even),
+    ${containerSelector} .simple-invoice-layout table:not(.no-pdf-border) tbody tr:nth-child(even),
+    .store-standard-invoice-layout table:not(.no-pdf-border) tbody tr:nth-child(even),
+    .official-invoice-layout table:not(.no-pdf-border) tbody tr:nth-child(even),
+    .simple-invoice-layout table:not(.no-pdf-border) tbody tr:nth-child(even) {
+      background-color: var(--print-body-bg, #ffffff) !important;
+      background: var(--print-body-bg, #ffffff) !important;
+    }
     ${containerSelector} table:not(.no-pdf-border) tbody td:not(.no-pdf-border) {
       font-size: var(--print-table-body-size, 11px) !important;
       padding-top: var(--print-table-row-py, 6px) !important;
@@ -220,6 +230,14 @@ export function getPrintLayoutCssRules(
     ${containerSelector} .invoice-totals-box,
     ${containerSelector} .invoice-totals-box * {
       font-size: var(--print-totals-size, 13px) !important;
+    }
+    ${containerSelector} .invoice-totals-box .invoice-totals-meta,
+    ${containerSelector} .invoice-totals-box .invoice-totals-meta * {
+      font-size: max(9px, calc(var(--print-totals-size, 13px) - 2px)) !important;
+    }
+    ${containerSelector} .invoice-totals-box .invoice-payable-highlight,
+    ${containerSelector} .invoice-totals-box .invoice-payable-highlight * {
+      font-size: calc(var(--print-totals-size, 13px) + 1px) !important;
     }
     ${containerSelector} .invoice-notes,
     ${containerSelector} .invoice-footer-terms {

@@ -77,6 +77,8 @@ services:
       - SESSION_SECRET=${SESSION_SECRET:-}
       - SYNC_SECRET=${SYNC_SECRET:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-}
+      - INITIAL_USER_PASSWORD=${INITIAL_USER_PASSWORD:-}
       # اتصال به پایگاه‌داده PostgreSQL
       - DATABASE_URL=postgresql://${POSTGRES_USER:-mana_user}:${POSTGRES_PASSWORD:?لطفاً POSTGRES_PASSWORD را در فایل .env تنظیم کنید}@postgres:5432/${POSTGRES_DB:-mana_db}
       - PGDATABASE=${POSTGRES_DB:-mana_db}

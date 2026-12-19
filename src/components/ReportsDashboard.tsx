@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import * as XLSX from 'xlsx';
+import { createExcelWorkbook, appendSheet, downloadExcelWorkbook } from '../utils/excelWorkbook';
 import {
   Product,
   Invoice,
@@ -1236,7 +1236,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
 
   // Export only the Product-to-Customer Matrix Excel
   const handleExportMatrixExcel = () => {
-    const wb = XLSX.utils.book_new();
+    const wb = createExcelWorkbook();
     const rows = productCustomerMatrix.pairRows.map((r, idx) => ({
       'ردیف': idx + 1,
       'کد کالا / خدمت': r.productCode,
@@ -1257,7 +1257,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
     }));
 
     const ws = safeJsonToSheet(rows);
-    XLSX.utils.book_append_sheet(wb, ws, 'فروش کالا به اشخاص');
+    appendSheet(wb, ws, 'فروش کالا به اشخاص');
 
     const logRows = productCustomerMatrix.filteredRecords.map((rec, idx) => ({
       'ردیف': idx + 1,
@@ -1274,16 +1274,16 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
     }));
     if (logRows.length > 0) {
       const wsLog = safeJsonToSheet(logRows);
-      XLSX.utils.book_append_sheet(wb, wsLog, 'ریز فاکتورهای فروش کالا');
+      appendSheet(wb, wsLog, 'ریز فاکتورهای فروش کالا');
     }
 
     const dateStamp = toEnglishDigits(getCurrentJalaliDate()).replace(/\//g, '-');
-    XLSX.writeFile(wb, `گزارش_فروش_کالا_به_اشخاص_${dateStamp}.xlsx`);
+    downloadExcelWorkbook(wb, `گزارش_فروش_کالا_به_اشخاص_${dateStamp}.xlsx`);
   };
 
   // Export comprehensive Excel workbook
   const handleExportExcelReport = () => {
-    const wb = XLSX.utils.book_new();
+    const wb = createExcelWorkbook();
 
     // 1. Summary Sheet
     const summaryRows = [
@@ -1314,7 +1314,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         : []),
     ];
     const wsSummary = safeJsonToSheet(summaryRows);
-    XLSX.utils.book_append_sheet(wb, wsSummary, canViewBuyPrices ? 'خلاصه مالی و سود' : 'خلاصه مالی و انبار');
+    appendSheet(wb, wsSummary, canViewBuyPrices ? 'خلاصه مالی و سود' : 'خلاصه مالی و انبار');
 
     // 2. Product-to-Customer Matrix Sheet
     if (productCustomerMatrix.pairRows.length > 0) {
@@ -1334,7 +1334,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         'آخرین خرید': r.lastDate,
       }));
       const wsMatrix = safeJsonToSheet(matrixRows);
-      XLSX.utils.book_append_sheet(wb, wsMatrix, 'فروش هر کالا به اشخاص');
+      appendSheet(wb, wsMatrix, 'فروش هر کالا به اشخاص');
     }
 
     // 3. Item Profitability Sheet
@@ -1358,7 +1358,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
     }));
     if (itemRows.length > 0) {
       const wsItems = safeJsonToSheet(itemRows);
-      XLSX.utils.book_append_sheet(wb, wsItems, canViewBuyPrices ? 'سودآوری تفکیکی اقلام' : 'فروش تفکیکی اقلام');
+      appendSheet(wb, wsItems, canViewBuyPrices ? 'سودآوری تفکیکی اقلام' : 'فروش تفکیکی اقلام');
     }
 
     // 4. Warehouse Categories & Low Stock Sheet
@@ -1372,7 +1372,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
     }));
     if (warehouseRows.length > 0) {
       const wsWarehouse = safeJsonToSheet(warehouseRows);
-      XLSX.utils.book_append_sheet(wb, wsWarehouse, 'ارزش‌گذاری دسته‌بندی انبار');
+      appendSheet(wb, wsWarehouse, 'ارزش‌گذاری دسته‌بندی انبار');
     }
 
     if (warehouseAnalytics.lowStockList.length > 0) {
@@ -1386,7 +1386,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         'وضعیت': p.stock === 0 ? 'ناموجود (اتمام)' : 'کمتر از نقطه سفارش',
       }));
       const wsLow = safeJsonToSheet(lowRows);
-      XLSX.utils.book_append_sheet(wb, wsLow, 'کسری موجودی انبار');
+      appendSheet(wb, wsLow, 'کسری موجودی انبار');
     }
 
     // 5. Debtors & Creditors Sheet
@@ -1408,16 +1408,16 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         'آخرین فعالیت': p.lastActivityDate,
       }));
       const wsDc = safeJsonToSheet(dcRows);
-      XLSX.utils.book_append_sheet(wb, wsDc, 'لیست بدهکاران و بستانکاران');
+      appendSheet(wb, wsDc, 'لیست بدهکاران و بستانکاران');
     }
 
     const dateStamp = toEnglishDigits(getCurrentJalaliDate()).replace(/\//g, '-');
-    XLSX.writeFile(wb, `گزارش_مالی_و_تحلیل_انبار_${dateStamp}.xlsx`);
+    downloadExcelWorkbook(wb, `گزارش_مالی_و_تحلیل_انبار_${dateStamp}.xlsx`);
   };
 
   // Dedicated Excel export for Debtors & Creditors
   const handleExportDebtorsCreditorsExcel = () => {
-    const wb = XLSX.utils.book_new();
+    const wb = createExcelWorkbook();
 
     const debtorRows = debtorsCreditorsAnalytics.debtorsList.map((p, idx) => ({
       'رتبه': idx + 1,
@@ -1435,7 +1435,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         ? debtorRows
         : [{ پیام: 'هیچ شخص بدهکاری در این بازه زمانی وجود ندارد.' }]
     );
-    XLSX.utils.book_append_sheet(wb, wsDebtors, 'لیست بدهکاران (طلب ما)');
+    appendSheet(wb, wsDebtors, 'لیست بدهکاران (طلب ما)');
 
     const creditorRows = debtorsCreditorsAnalytics.creditorsList.map((p, idx) => ({
       'رتبه': idx + 1,
@@ -1453,7 +1453,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         ? creditorRows
         : [{ پیام: 'هیچ شخص یا تامین‌کننده بستانکاری در این بازه زمانی وجود ندارد.' }]
     );
-    XLSX.utils.book_append_sheet(wb, wsCreditors, 'لیست بستانکاران (بدهی ما)');
+    appendSheet(wb, wsCreditors, 'لیست بستانکاران (بدهی ما)');
 
     const allRows = debtorsCreditorsAnalytics.allParties.map((p, idx) => ({
       'ردیف': idx + 1,
@@ -1473,11 +1473,11 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
     }));
     if (allRows.length > 0) {
       const wsAll = safeJsonToSheet(allRows);
-      XLSX.utils.book_append_sheet(wb, wsAll, 'تراز کل طرف‌حساب‌ها');
+      appendSheet(wb, wsAll, 'تراز کل طرف‌حساب‌ها');
     }
 
     const dateStamp = toEnglishDigits(getCurrentJalaliDate()).replace(/\//g, '-');
-    XLSX.writeFile(wb, `لیست_بدهکاران_و_بستانکاران_${dateStamp}.xlsx`);
+    downloadExcelWorkbook(wb, `لیست_بدهکاران_و_بستانکاران_${dateStamp}.xlsx`);
   };
 
   const collectionRatePercent =

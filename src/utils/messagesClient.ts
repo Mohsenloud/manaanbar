@@ -62,6 +62,7 @@ export function getUnreadMessagesForUser(
 }
 
 export async function fetchUserMessages(): Promise<MessagesApiResult> {
+  const requestEpoch = StorageService.getSessionEpoch();
   try {
     const res = await apiFetch(`/api/messages?_t=${Date.now()}`, {
       cache: 'no-store',
@@ -71,6 +72,9 @@ export async function fetchUserMessages(): Promise<MessagesApiResult> {
       },
     });
     const json = await res.json().catch(() => null);
+    if (requestEpoch !== StorageService.getSessionEpoch()) {
+      return { success: false };
+    }
     if (!res.ok || !json?.success) {
       return {
         success: false,

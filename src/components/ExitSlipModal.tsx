@@ -559,9 +559,15 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
 
   const handleSendSms = () => {
     const text = encodeURIComponent(getExitSlipShareText());
-    const phone = invoice.customerPhone ? invoice.customerPhone.replace(/[^0-9]/g, '') : '';
+    const phone = invoice.customerPhone ? invoice.customerPhone.replace(/[^0-9+]/g, '') : '';
     const url = `sms:${phone}?body=${text}`;
-    window.location.href = url;
+    if (!url.startsWith('sms:')) return;
+    const link = document.createElement('a');
+    link.href = url;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   };
 
   return (

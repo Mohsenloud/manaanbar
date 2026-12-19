@@ -462,6 +462,7 @@ export interface StoreSettings {
   aiVoiceInboundEnabled?: boolean; // فعال بودن پردازش پیام‌های صوتی تلگرام و ثبت حواله ورود
   aiVoiceAutoMatchProducts?: boolean; // تطبیق هوشمند نام کالا در ویس با انبار موجود
   aiVoiceRequireAdminApproval?: boolean; // ثبت در وضعیت در انتظار تایید مدیر بدون افزایش آنی موجودی (پیش‌فرض: true)
+  aiPlateOcrEnabled?: boolean; // فعال بودن خواندن خودکار پلاک خودرو از روی عکس در پنجره تحویل بار (پیش‌فرض: true)
   aiCustomPrompt?: string; // دستورالعمل تکمیلی و واژگان اختصاصی کارگاه برای هوش مصنوعی
   aiVoiceAllowedChatIds?: string; // لیست چت‌آیدی‌های مجاز برای ارسال ویس ورود کالا (جداشده با ویرگول؛ خالی = همه مجاز)
   telegramWebhookSecret?: string; // توکن محرمانه اعتبارسنجی درخواست‌های Webhook تلگرام

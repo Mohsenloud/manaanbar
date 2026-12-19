@@ -81,12 +81,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     if (!selectedFile) return;
 
     // Check extension
-    const validExts = ['.xlsx', '.xls', '.csv'];
+    const validExts = ['.xlsx', '.csv'];
     const lowerName = selectedFile.name.toLowerCase();
     const isValid = validExts.some((ext) => lowerName.endsWith(ext));
 
     if (!isValid) {
-      setError('فرمت فایل نامعتبر است. لطفاً فقط فایل با فرمت .xlsx، .xls یا .csv انتخاب نمایید.');
+      setError('فرمت فایل نامعتبر است. لطفاً فقط فایل با فرمت .xlsx یا .csv انتخاب نمایید (فرمت قدیمی .xls را در اکسل با فرمت .xlsx ذخیره کنید).');
       return;
     }
 
@@ -233,7 +233,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx, .xls, .csv"
+                accept=".xlsx, .csv"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
                     handleFileSelect(e.target.files[0]);

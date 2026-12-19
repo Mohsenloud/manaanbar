@@ -1262,7 +1262,6 @@ export async function autoSendInvoiceReportToTelegram(
   if (invoice.isProforma) {
     const isProformaEnabled = settings.telegramAutoSendProforma ?? (settings.telegramAutoSendOnlyConfirmed === false);
     if (!isProformaEnabled) {
-      console.log('[Telegram Auto-Send] ارسال خودکار پیش‌فاکتور در تنظیمات غیرفعال است.');
       return false;
     }
   } else {
@@ -1270,7 +1269,6 @@ export async function autoSendInvoiceReportToTelegram(
       Boolean(settings.telegramAutoSendInvoice) ||
       (Boolean(options?.forceProformaConvert) && settings.telegramAutoSendOnProformaConvert !== false);
     if (!isInvoiceEnabled) {
-      console.log('[Telegram Auto-Send] ارسال خودکار فاکتور فروش در تنظیمات غیرفعال است.');
       return false;
     }
   }

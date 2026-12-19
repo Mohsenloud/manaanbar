@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Invoice, ExitSlipData, AppUser, StoreSettings, SavedVehicle } from '../types';
-import { getCurrentJalaliDate, getCurrentJalaliTime, toPersianDigits } from '../utils/jalali';
+import { getCurrentJalaliDate, getCurrentJalaliTime, toEnglishDigits, toPersianDigits } from '../utils/jalali';
 import { StorageService } from '../utils/storage';
+import { apiFetch } from '../utils/authClient';
 import { confirmAction } from '../utils/confirmDialog';
 import {
   Truck,
@@ -10,25 +11,21 @@ import {
   Clock,
   User,
   Phone,
-  Calendar,
   UserCheck,
   FileText,
   AlertCircle,
   PackageCheck,
-  Sparkles,
-  ArrowRight,
   Printer,
-  Warehouse,
-  MapPin,
   BookmarkPlus,
-  BookmarkCheck,
-  Save,
   Trash2,
   Search,
   ChevronDown,
   ChevronUp,
-  Check,
-  Send
+  Send,
+  Camera,
+  Loader2,
+  RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { IranPlatePicker, parseVehicleInfo } from './IranPlatePicker';
 import { VehicleFleetModal } from './VehicleFleetModal';
@@ -61,6 +58,65 @@ interface ExitSlipDeliveryModalProps {
   }) => void;
 }
 
+/**
+ * Compresses a selected/captured image inside the browser so plate OCR
+ * uploads quickly on mobile networks. Never persisted to disk or DB.
+ */
+function compressImageForOcr(file: File, maxDimension = 1280, quality = 0.78): Promise<{ dataUrl: string; base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('خواندن فایل تصویر ناموفق بود.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('فرمت تصویر قابل خواندن نیست.'));
+      img.onload = () => {
+        const { naturalWidth, naturalHeight } = img;
+        let targetW = naturalWidth;
+        let targetH = naturalHeight;
+        if (naturalWidth > maxDimension || naturalHeight > maxDimension) {
+          if (naturalWidth >= naturalHeight) {
+            targetW = maxDimension;
+            targetH = Math.round((naturalHeight * maxDimension) / naturalWidth);
+          } else {
+            targetH = maxDimension;
+            targetW = Math.round((naturalWidth * maxDimension) / naturalHeight);
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, targetW);
+        canvas.height = Math.max(1, targetH);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('مرورگر امکان فشرده‌سازی تصویر را ندارد.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const mimeType = 'image/jpeg';
+        const dataUrl = canvas.toDataURL(mimeType, quality);
+        const base64 = dataUrl.split(',')[1] || '';
+        resolve({ dataUrl, base64, mimeType });
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function normalizeLetterForMatch(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (s === 'ه' || s === 'ھ' || s === 'هـ') return 'هـ';
+  if (s === 'ا' || s === 'آ' || s === 'الف') return 'الف';
+  if (s === 'ي') return 'ی';
+  if (s === 'ك') return 'ک';
+  return s;
+}
+
+function getNowJalaliStamp(): string {
+  return `${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`;
+}
+
 export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   isOpen,
   invoice,
@@ -71,31 +127,38 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   onSave,
   onSaveAndPrint,
 }) => {
-  const originWarehouseName = settings?.originWarehouseName || 
-    settings?.warehouses?.find(w => w.id === settings?.defaultWarehouseId)?.name || 
-    'انبار مرکزی سپهر';
-  const [isDelivered, setIsDelivered] = useState<boolean>(slipLog.isDelivered ?? false);
+  const isPlateOcrEnabled = settings?.aiPlateOcrEnabled !== false;
+
+  const [isDelivered, setIsDelivered] = useState<boolean>(slipLog.isDelivered ?? true);
   const [receiverName, setReceiverName] = useState<string>(slipLog.receiverName || '');
   const [receiverPhone, setReceiverPhone] = useState<string>(slipLog.receiverPhone || '');
   const [vehicleInfo, setVehicleInfo] = useState<string>(slipLog.vehicleInfo || '');
-  const [deliveredAt, setDeliveredAt] = useState<string>(
-    slipLog.deliveredAt || `${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`
-  );
+  const [deliveredAt, setDeliveredAt] = useState<string>(slipLog.deliveredAt || getNowJalaliStamp());
   const [deliveredBy, setDeliveredBy] = useState<string>(
     slipLog.deliveredBy || currentUser?.fullName || 'انباردار'
   );
   const [deliveryNotes, setDeliveryNotes] = useState<string>(slipLog.deliveryNotes || '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // مشخصات ماشین‌های ثبت‌شده در ناوگان جهت تسریع ورود اطلاعات
-  const [savedVehicles, setSavedVehicles] = useState<Array<SavedVehicle & { sourceLabel?: string }>>(() => StorageService.getExitSlipVehicles());
+  // Temporary plate camera preview (NEVER saved to ExitSlipData or storage)
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const [tempPreviewUrl, setTempPreviewUrl] = useState<string | null>(null);
+  const [isScanningPlate, setIsScanningPlate] = useState<boolean>(false);
+  const [scanFeedback, setScanFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Advanced / secondary options accordion (closed by default for simplicity)
+  const [showMoreOptions, setShowMoreOptions] = useState<boolean>(false);
+
+  // Fleet helpers (kept inside «گزینه‌های بیشتر» plus quick driver chips)
+  const [savedVehicles, setSavedVehicles] = useState<Array<SavedVehicle & { sourceLabel?: string }>>(() =>
+    StorageService.getExitSlipVehicles()
+  );
   const [showSavedFleet, setShowSavedFleet] = useState<boolean>(false);
   const [isFleetModalOpen, setIsFleetModalOpen] = useState<boolean>(false);
   const [fleetSearchQuery, setFleetSearchQuery] = useState<string>('');
   const [vehicleFeedback, setVehicleFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [autoSaveToFleet, setAutoSaveToFleet] = useState<boolean>(true);
 
-  // اشتراک در تغییرات ذخیره‌سازی ماشین‌ها
   useEffect(() => {
     const unsub = StorageService.subscribe(() => {
       setSavedVehicles(StorageService.getExitSlipVehicles());
@@ -103,30 +166,31 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     return () => unsub();
   }, []);
 
-  // Keep track of which invoice has been loaded into form to prevent periodic background sync resets
-  const loadedInvoiceIdRef = React.useRef<string | null>(null);
+  const loadedInvoiceIdRef = useRef<string | null>(null);
 
-  // Sync state ONLY when modal is initially opened or target invoice changes
   useEffect(() => {
     if (isOpen && invoice) {
       if (loadedInvoiceIdRef.current !== invoice.id) {
         loadedInvoiceIdRef.current = invoice.id;
-        setIsDelivered(slipLog.isDelivered ?? false);
+        setIsDelivered(true);
         setReceiverName(slipLog.receiverName || invoice.customerName || '');
         setReceiverPhone(slipLog.receiverPhone || invoice.customerPhone || '');
         setVehicleInfo(slipLog.vehicleInfo || '');
-        setDeliveredAt(
-          slipLog.deliveredAt || `${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`
-        );
+        setDeliveredAt(slipLog.deliveredAt || getNowJalaliStamp());
         setDeliveredBy(slipLog.deliveredBy || currentUser?.fullName || 'انباردار');
         setDeliveryNotes(slipLog.deliveryNotes || '');
         setErrorMsg(null);
         setVehicleFeedback(null);
+        setScanFeedback(null);
+        setTempPreviewUrl(null);
         setShowSavedFleet(false);
+        setShowMoreOptions(false);
       }
     } else if (!isOpen) {
-      // Reset ref when modal is closed so next opening gets fresh data
       loadedInvoiceIdRef.current = null;
+      setTempPreviewUrl(null);
+      setScanFeedback(null);
+      setIsScanningPlate(false);
     }
   }, [isOpen, invoice?.id]);
 
@@ -135,24 +199,130 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   const totalUnits = (invoice.items || []).reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0);
 
   const handleRefreshTimestamp = () => {
-    setDeliveredAt(`${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`);
+    setDeliveredAt(getNowJalaliStamp());
   };
 
-  // ثبت دستی و سریع مشخصات ماشین فعلی در ناوگان ذخیره‌شده
+  const findSavedVehicleByPlate = (part1: string, letter: string, part2: string, iranCode: string) => {
+    const p1 = toEnglishDigits(part1).replace(/\D/g, '');
+    const p2 = toEnglishDigits(part2).replace(/\D/g, '');
+    const ic = toEnglishDigits(iranCode).replace(/\D/g, '');
+    const lt = normalizeLetterForMatch(letter);
+    if (p1.length !== 2 || p2.length !== 3 || !lt) return null;
+
+    return (
+      savedVehicles.find((v) => {
+        const parsed = parseVehicleInfo(v.vehicleInfo || v.plateNumber || '');
+        if (!parsed || parsed.isFreeText) return false;
+        const vp1 = toEnglishDigits(parsed.part1 || '').replace(/\D/g, '');
+        const vp2 = toEnglishDigits(parsed.part2 || '').replace(/\D/g, '');
+        const vic = toEnglishDigits(parsed.iranCode || '').replace(/\D/g, '');
+        const vlt = normalizeLetterForMatch(parsed.letter);
+        const coreMatches = vp1 === p1 && vp2 === p2 && vlt === lt;
+        if (!coreMatches) return false;
+        return !ic || !vic || vic === ic;
+      }) || null
+    );
+  };
+
+  const handlePlateFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Reset input value so the user can retake immediately with the same camera button
+    e.target.value = '';
+    if (!file) return;
+
+    setErrorMsg(null);
+    setScanFeedback(null);
+    setIsScanningPlate(true);
+
+    try {
+      const compressed = await compressImageForOcr(file, 1280, 0.78);
+      setTempPreviewUrl(compressed.dataUrl);
+
+      const response = await apiFetch('/api/ai/scan-plate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: compressed.base64,
+          mimeType: compressed.mimeType,
+        }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload?.success || !payload?.plate) {
+        setScanFeedback({
+          type: 'error',
+          message:
+            payload?.message ||
+            'پلاک واضح خوانده نشد. نزدیک‌تر و با نور بهتر دوباره عکس بگیرید یا دستی وارد کنید.',
+        });
+        return;
+      }
+
+      const detected = payload.plate;
+      const formattedVehicle = String(detected.formattedVehicleInfo || '').trim();
+      if (formattedVehicle) {
+        setVehicleInfo(formattedVehicle);
+      }
+
+      // Auto-mark as delivered and capture current timestamp upon successful plate scan
+      setIsDelivered(true);
+      setDeliveredAt(getNowJalaliStamp());
+
+      const matched = findSavedVehicleByPlate(
+        detected.part1,
+        detected.letter,
+        detected.part2,
+        detected.iranCode
+      );
+
+      if (matched) {
+        if (matched.driverName) setReceiverName(matched.driverName);
+        if (matched.driverPhone) setReceiverPhone(matched.driverPhone);
+        setScanFeedback({
+          type: 'success',
+          message: matched.driverName
+            ? `پلاک خوانده شد و نام راننده (${matched.driverName}) پر شد. لطفاً چک کنید.`
+            : 'پلاک خوانده شد و زمان تحویل ثبت شد. لطفاً چک کنید.',
+        });
+      } else {
+        setScanFeedback({
+          type: 'success',
+          message:
+            detected.confidence === 'low'
+              ? 'پلاک خوانده شد ولی کمی نامشخص بود. لطفاً عددها را چک کنید.'
+              : 'پلاک با موفقیت خوانده شد و زمان الان ثبت شد.',
+        });
+      }
+    } catch (err: any) {
+      setScanFeedback({
+        type: 'error',
+        message: err?.message || 'خطا در ارسال عکس. لطفاً دوباره امتحان کنید یا دستی وارد نمایید.',
+      });
+    } finally {
+      setIsScanningPlate(false);
+    }
+  };
+
+  const handleClearTempPreview = () => {
+    setTempPreviewUrl(null);
+    setScanFeedback(null);
+  };
+
   const handleRegisterVehicle = () => {
     if (!vehicleInfo.trim() && !receiverName.trim()) {
       setVehicleFeedback({
         type: 'error',
-        message: 'لطفاً ابتدا مشخصات یا پلاک ماشین را وارد فرمایید.',
+        message: 'ابتدا شماره پلاک یا نام راننده را وارد کنید.',
       });
       return;
     }
 
     const parsed = parseVehicleInfo(vehicleInfo);
-    const vehicleType = parsed?.vehicleType || 'وانت باربری';
-    const plateNumber = (!parsed?.isFreeText && parsed?.part1 && parsed?.part2)
-      ? `${parsed.part1} ${parsed.letter} ${parsed.part2} ایران ${parsed.iranCode}`
-      : '';
+    const vehicleType = parsed?.vehicleType || 'وانت نیسان';
+    const plateNumber =
+      !parsed?.isFreeText && parsed?.part1 && parsed?.part2
+        ? `${parsed.part1} ${parsed.letter} ${parsed.part2} ایران ${parsed.iranCode}`
+        : '';
 
     const saved = StorageService.addOrUpdateSavedVehicle({
       vehicleType,
@@ -166,44 +336,39 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     setSavedVehicles(StorageService.getExitSlipVehicles());
     setVehicleFeedback({
       type: 'success',
-      message: `مشخصات ماشین «${saved.vehicleType}${saved.driverName ? ` - ${saved.driverName}` : ''}» با موفقیت ذخیره شد و در دفعات بعد با یک کلیک در دسترس است.`,
+      message: `خودرو «${saved.driverName || saved.vehicleType}» ذخیره شد.`,
     });
-    setTimeout(() => setVehicleFeedback(null), 5000);
+    setTimeout(() => setVehicleFeedback(null), 4000);
   };
 
-  // انتخاب یک ماشین از لیست ذخیره‌شده و پرکردن آنی فیلدهای فرم
   const handleSelectSavedVehicle = (veh: SavedVehicle) => {
     setVehicleInfo(veh.vehicleInfo);
-    if (veh.driverName) {
-      setReceiverName(veh.driverName);
-    }
-    if (veh.driverPhone) {
-      setReceiverPhone(veh.driverPhone);
-    }
+    if (veh.driverName) setReceiverName(veh.driverName);
+    if (veh.driverPhone) setReceiverPhone(veh.driverPhone);
     setShowSavedFleet(false);
+    setErrorMsg(null);
     setVehicleFeedback({
       type: 'success',
-      message: `اطلاعات «${veh.vehicleType}${veh.driverName ? ` (راننده: ${veh.driverName})` : ''}» در فرم جای‌گذاری شد.`,
+      message: `مشخصات ${veh.driverName || veh.vehicleType} جای‌گذاری شد.`,
     });
-    setTimeout(() => setVehicleFeedback(null), 3500);
+    setTimeout(() => setVehicleFeedback(null), 3000);
   };
 
-  // حذف ماشین از لیست ذخیره‌شده‌ها
-  const handleDeleteSavedVehicle = async (id: string, vehicleInfo?: string, e?: React.MouseEvent) => {
+  const handleDeleteSavedVehicle = async (id: string, vehInfo?: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    const confirmed = await confirmAction('آیا از حذف این مشخصات ماشین از لیست ذخیره‌شده‌ها اطمینان دارید؟', {
-      title: 'حذف خودرو از ناوگان',
+    const confirmed = await confirmAction('آیا از حذف این خودرو از لیست اطمینان دارید؟', {
+      title: 'حذف خودرو',
       confirmLabel: 'بله، حذف شود',
       variant: 'danger',
     });
     if (confirmed) {
-      StorageService.deleteSavedVehicle(id, vehicleInfo);
+      StorageService.deleteSavedVehicle(id, vehInfo);
       setSavedVehicles(StorageService.getExitSlipVehicles());
       setVehicleFeedback({
         type: 'success',
-        message: 'مشخصات ماشین با موفقیت از ناوگان حذف شد.',
+        message: 'خودرو حذف شد.',
       });
-      setTimeout(() => setVehicleFeedback(null), 3500);
+      setTimeout(() => setVehicleFeedback(null), 3000);
     }
   };
 
@@ -219,14 +384,26 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     );
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isDelivered && !receiverName.trim()) {
-      setErrorMsg('لطفاً نام تحویل‌گیرنده یا راننده را مشخص فرمایید.');
-      return;
-    }
+  // Up to 4 quick-tap drivers for effortless selection on mobile
+  const quickDriverChips = savedVehicles
+    .filter((v) => Boolean(v.driverName && v.driverName.trim()))
+    .slice(0, 4);
 
-    // ذخیره خودکار در ناوگان در صورت فعال بودن تیک
+  const buildPayload = () => ({
+    isDelivered,
+    deliveredAt: isDelivered ? deliveredAt || getNowJalaliStamp() : '',
+    deliveredBy: isDelivered ? deliveredBy.trim() || 'انباردار' : '',
+    receiverName: receiverName.trim(),
+    receiverPhone: receiverPhone.trim(),
+    vehicleInfo: vehicleInfo.trim(),
+    deliveryNotes: deliveryNotes.trim(),
+  });
+
+  const validateAndPersistFleet = (): boolean => {
+    if (isDelivered && !receiverName.trim()) {
+      setErrorMsg('لطفاً نام راننده یا تحویل‌گیرنده را بنویسید.');
+      return false;
+    }
     if (autoSaveToFleet && vehicleInfo.trim()) {
       StorageService.addOrUpdateSavedVehicle({
         vehicleInfo: vehicleInfo.trim(),
@@ -234,459 +411,539 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
         driverPhone: receiverPhone.trim(),
       });
     }
+    return true;
+  };
 
-    onSave({
-      isDelivered,
-      deliveredAt: isDelivered ? deliveredAt : '',
-      deliveredBy: isDelivered ? (deliveredBy.trim() || 'انباردار') : '',
-      receiverName: receiverName.trim(),
-      receiverPhone: receiverPhone.trim(),
-      vehicleInfo: vehicleInfo.trim(),
-      deliveryNotes: deliveryNotes.trim(),
-    });
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateAndPersistFleet()) return;
+    // Temporary photo preview is explicitly discarded and never passed to onSave
+    setTempPreviewUrl(null);
+    onSave(buildPayload());
     onClose();
   };
 
+  const handleSavePrintClick = () => {
+    if (!onSaveAndPrint) return;
+    if (!validateAndPersistFleet()) return;
+    setTempPreviewUrl(null);
+    onSaveAndPrint(buildPayload());
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/65 backdrop-blur-xs">
-      <div 
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/70 backdrop-blur-xs">
+      <div
         id="exit-slip-delivery-modal"
-        className="bg-white dark:bg-slate-900 w-full max-w-xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80 animate-scaleUp flex flex-col max-h-[92vh]"
+        className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80 animate-scaleUp flex flex-col max-h-[94vh]"
       >
-        {/* Modal Header */}
-        <div className="bg-slate-900 dark:bg-slate-800 text-white px-5 py-4 flex items-center justify-between shrink-0 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-600/30 border border-blue-400/30 flex items-center justify-center text-blue-400 shrink-0">
+        {/* Minimal Header */}
+        <div className="bg-slate-900 dark:bg-slate-800 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0 border-b border-slate-800">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center text-emerald-300 shrink-0">
               <Truck className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-bold text-sm sm:text-base">
-                ثبت مشخصات بارگیری و تایید تحویل بار
-              </h3>
-              <p className="text-xs text-slate-300 mt-0.5 flex flex-wrap items-center gap-1.5">
-                <span>حواله خروج شماره <strong className="text-blue-300 font-['Vazirmatn']">{toPersianDigits(invoice.invoiceNumber)}</strong></span>
-                <span>•</span>
-                <span>تحویل به <strong className="text-white">{invoice.customerName}</strong></span>
-                {originWarehouseName && (
-                  <>
-                    <span>•</span>
-                    <span className="text-amber-300 font-medium flex items-center gap-1">
-                      <Warehouse className="w-3 h-3 text-amber-400" />
-                      انبار مبدأ: {originWarehouseName}
-                    </span>
-                  </>
-                )}
+            <div className="min-w-0">
+              <h3 className="font-bold text-base leading-tight">ثبت تحویل بار</h3>
+              <p className="text-xs text-slate-300 mt-0.5 truncate">
+                حواله <strong className="text-white">{toPersianDigits(invoice.invoiceNumber)}</strong>
+                {' • '}
+                <span>{invoice.customerName}</span>
+                {' • '}
+                <span className="text-emerald-300">{toPersianDigits(totalUnits)} عدد</span>
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-            title="بستن پنجره"
+            className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors cursor-pointer shrink-0"
+            title="بستن"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 overflow-y-auto space-y-3.5 text-xs">
-          
-          {/* Top Status Switcher Strip (Clean & Compact) */}
-          <div className={`p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 transition-all ${
-            isDelivered 
-              ? 'bg-emerald-50/80 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 shadow-2xs' 
-              : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700/80'
-          }`}>
-            <div className="flex items-center gap-2">
-              <span className={`w-2.5 h-2.5 rounded-full ${isDelivered ? 'bg-emerald-500 ring-2 ring-emerald-300' : 'bg-amber-400'}`} />
-              <span className="font-bold text-xs text-slate-800 dark:text-slate-100">وضعیت تحویل:</span>
-              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
-                isDelivered 
-                  ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/80' 
-                  : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/80'
-              }`}>
-                {isDelivered ? 'بار تحویل گردید (خروج قطعی)' : 'در انتظار تحویل و بارگیری'}
-              </span>
-            </div>
-
-            {/* Delivery Toggle Button */}
-            <button
-              type="button"
-              id="toggle-delivery-status-btn"
-              onClick={() => {
-                const next = !isDelivered;
-                setIsDelivered(next);
-                if (next && !slipLog.deliveredAt) {
-                  setDeliveredAt(`${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`);
-                }
-              }}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all shadow-2xs cursor-pointer flex items-center gap-1.5 select-none ${
-                isDelivered
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600'
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{isDelivered ? 'تایید شده (خروج قطعی)' : 'تغییر به تحویل شد'}</span>
-            </button>
-          </div>
-
-          {/* Quick Invoice Goods Summary Strip */}
-          <div className="bg-slate-100/70 dark:bg-slate-800/70 rounded-lg px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 border border-slate-200/60 dark:border-slate-700/60">
-            <div className="flex items-center gap-1.5">
-              <PackageCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>اقلام: <strong className="text-slate-800 dark:text-slate-100 font-['Vazirmatn']">{toPersianDigits((invoice.items || []).length)} قلم</strong> ({toPersianDigits(totalUnits)} عدد)</span>
-            </div>
-            <div className="flex items-center gap-1 text-slate-600 dark:text-slate-300">
-              <Warehouse className="w-3 h-3 text-slate-400 shrink-0" />
-              <span>انبار: <strong className="text-slate-700 dark:text-slate-200">{originWarehouseName}</strong></span>
-              {settings?.originWarehouseCode && (
-                <span className="text-[10px] text-slate-400 font-mono">[{toPersianDigits(settings.originWarehouseCode)}]</span>
-              )}
-            </div>
-          </div>
-
-          {/* Error Message */}
+        {/* Body */}
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 overflow-y-auto space-y-4">
+          {/* Error Banner */}
           {errorMsg && (
-            <div className="p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 rounded-xl flex items-center gap-2 text-xs">
-              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200 rounded-xl flex items-center gap-2 text-sm font-medium">
+              <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* Fields Container */}
-          <div className="space-y-3">
-            {/* 1 & 2. Receiver Name and Phone */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-                    <User className="w-3.5 h-3.5 text-slate-400" />
-                    <span>تحویل‌گیرنده / راننده</span>
-                    <span className="text-rose-500">*</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setReceiverName(invoice.customerName)}
-                    className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200 hover:underline cursor-pointer flex items-center gap-0.5"
-                  >
-                    <Sparkles className="w-2.5 h-2.5 text-blue-500" />
-                    <span>نام خریدار</span>
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  id="receiver-name-input"
-                  placeholder="نام راننده یا مشتری"
-                  value={receiverName}
-                  onChange={(e) => {
-                    setReceiverName(e.target.value);
-                    if (errorMsg) setErrorMsg(null);
-                  }}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500 transition-all text-xs font-medium text-slate-900 dark:text-slate-100"
-                />
-              </div>
+          {/* 1. Primary Camera Button: Scan License Plate */}
+          {isPlateOcrEnabled && (
+            <div className="space-y-2.5">
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePlateFileSelected}
+                className="hidden"
+                aria-label="عکس از پلاک ماشین"
+              />
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-                    <Phone className="w-3.5 h-3.5 text-slate-400" />
-                    <span>شماره تماس راننده</span>
-                  </label>
-                  {invoice.customerPhone && (
-                    <button
-                      type="button"
-                      onClick={() => setReceiverPhone(invoice.customerPhone || '')}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-200 hover:underline cursor-pointer"
-                    >
-                      تلفن خریدار ({toPersianDigits(invoice.customerPhone)})
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  id="receiver-phone-input"
-                  dir="ltr"
-                  placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-                  value={receiverPhone}
-                  onChange={(e) => setReceiverPhone(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500 transition-all text-xs font-['Vazirmatn'] text-left text-slate-900 dark:text-slate-100"
-                />
-              </div>
-            </div>
+              <button
+                type="button"
+                id="scan-plate-camera-btn"
+                disabled={isScanningPlate}
+                onClick={() => cameraInputRef.current?.click()}
+                className="w-full py-4 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-base shadow-md transition-all cursor-pointer flex items-center justify-center gap-3 disabled:opacity-75 disabled:cursor-wait"
+              >
+                {isScanningPlate ? (
+                  <>
+                    <Loader2 className="w-6 h-6 animate-spin shrink-0" />
+                    <span>در حال خواندن شماره پلاک...</span>
+                  </>
+                ) : (
+                  <>
+                    <Camera className="w-6 h-6 shrink-0" />
+                    <span>{tempPreviewUrl ? 'عکس دوباره از پلاک' : 'عکس از پلاک ماشین'}</span>
+                  </>
+                )}
+              </button>
 
-            {/* 3. مشخصات ماشین، پلاک ملی و ثبت در ناوگان */}
-            <div className="bg-slate-50/70 dark:bg-slate-800/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-2">
-              <div className="flex items-center justify-between flex-wrap gap-1.5">
-                <label className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                  <Truck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>مشخصات خودرو و پلاک ملی:</span>
-                </label>
-
-                {/* دکمه‌های ناوبری سریع ناوگان */}
-                <div className="flex items-center gap-1 flex-wrap">
-                  <button
-                    type="button"
-                    id="register-vehicle-btn"
-                    onClick={handleRegisterVehicle}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white shadow-2xs transition-all cursor-pointer"
-                    title="ذخیره مشخصات این خودرو در ناوگان"
-                  >
-                    <BookmarkPlus className="w-3 h-3" />
-                    <span>ثبت خودرو</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="exit-slip-manage-fleet-btn"
-                    onClick={() => setIsFleetModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-700 dark:text-slate-200 hover:text-rose-700 dark:hover:text-rose-300 border border-slate-300 dark:border-slate-600 hover:border-rose-300 dark:hover:border-rose-700 shadow-2xs transition-all cursor-pointer"
-                    title="مدیریت جامع و حذف خودروهای ثبت‌شده در ناوگان"
-                  >
-                    <Trash2 className="w-3 h-3 text-rose-500" />
-                    <span>مدیریت و حذف خودروها</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="toggle-saved-fleet-btn"
-                    onClick={() => setShowSavedFleet(!showSavedFleet)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border ${
-                      showSavedFleet
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                    }`}
-                    title="مشاهده فهرست خودروهای ثبت‌شده"
-                  >
-                    <Truck className="w-3 h-3" />
-                    <span>ناوگان ({toPersianDigits(savedVehicles.length)})</span>
-                    {showSavedFleet ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* پیام بازخورد عملیات ثبت ماشین */}
-              {vehicleFeedback && (
+              {/* Temporary preview only while modal is open — never persisted */}
+              {(tempPreviewUrl || scanFeedback) && (
                 <div
-                  className={`p-2 rounded-lg text-[11px] flex items-center justify-between animate-fadeIn ${
-                    vehicleFeedback.type === 'success'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
-                      : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
+                  className={`p-2.5 rounded-xl border flex items-center gap-3 ${
+                    scanFeedback?.type === 'success'
+                      ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70'
+                      : scanFeedback?.type === 'error'
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/70'
+                        : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-center gap-1.5">
-                    {vehicleFeedback.type === 'success' ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
-                    )}
-                    <span>{vehicleFeedback.message}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setVehicleFeedback(null)}
-                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
-
-              {/* پنل بازشونده مدیریت ناوگان */}
-              {showSavedFleet && (
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-blue-800/70 p-2.5 shadow-xs space-y-2 animate-fadeIn">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-1.5">
-                    <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">فهرست ماشین‌های ثبت‌شده:</span>
-                    <div className="relative w-44 sm:w-52">
-                      <Search className="w-3 h-3 text-slate-400 absolute right-2 top-1.5" />
-                      <input
-                        type="text"
-                        placeholder="جستجوی پلاک یا راننده..."
-                        value={fleetSearchQuery}
-                        onChange={(e) => setFleetSearchQuery(e.target.value)}
-                        className="w-full pr-7 pl-2 py-0.5 text-[11px] bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-md focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+                  {tempPreviewUrl && (
+                    <div className="relative w-20 h-14 rounded-lg overflow-hidden border border-slate-300 dark:border-slate-600 shrink-0 bg-slate-200">
+                      <img
+                        src={tempPreviewUrl}
+                        alt="پیش‌نمایش موقت پلاک"
+                        className="w-full h-full object-cover"
                       />
-                    </div>
-                  </div>
-
-                  {filteredSavedVehicles.length === 0 ? (
-                    <div className="text-center py-2 text-[11px] text-slate-400">
-                      {fleetSearchQuery ? 'موردی یافت نشد.' : 'هنوز خودرویی ثبت نشده است.'}
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-0.5">
-                      {filteredSavedVehicles.map((veh) => (
-                        <div
-                          key={veh.id}
-                          onClick={() => handleSelectSavedVehicle(veh)}
-                          className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 hover:border-blue-400 dark:hover:border-blue-600 hover:bg-blue-50/40 transition-all cursor-pointer flex items-center justify-between gap-1 text-[11px]"
-                        >
-                          <div className="truncate">
-                            <div className="flex items-center gap-1 truncate">
-                              <span className="font-bold text-slate-800 dark:text-slate-100 truncate">{veh.vehicleType}</span>
-                              {veh.driverName && <span className="text-slate-500 dark:text-slate-400 truncate">({veh.driverName})</span>}
-                            </div>
-                            {veh.plateNumber && (
-                              <div className="font-mono text-[9.5px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
-                                {toPersianDigits(veh.plateNumber)}
-                              </div>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteSavedVehicle(veh.id, veh.vehicleInfo, e)}
-                            className="text-slate-300 hover:text-rose-600 p-1 shrink-0"
-                            title="حذف"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
+                      <button
+                        type="button"
+                        onClick={handleClearTempPreview}
+                        className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-rose-600 cursor-pointer"
+                        title="حذف پیش‌نمایش"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
                     </div>
                   )}
+                  <div className="min-w-0 flex-1 text-xs leading-relaxed">
+                    {scanFeedback ? (
+                      <p
+                        className={`font-bold ${
+                          scanFeedback.type === 'success'
+                            ? 'text-emerald-800 dark:text-emerald-200'
+                            : 'text-amber-800 dark:text-amber-200'
+                        }`}
+                      >
+                        {scanFeedback.message}
+                      </p>
+                    ) : (
+                      <p className="font-medium text-slate-600 dark:text-slate-300">
+                        در حال بررسی تصویر...
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      عکس فقط برای خواندن پلاک است و در حواله ذخیره نمی‌شود.
+                    </p>
+                  </div>
                 </div>
               )}
+            </div>
+          )}
 
-              {/* پلاک‌خوان و فرم ساخت پلاک */}
-              <IranPlatePicker
-                value={vehicleInfo}
-                onChange={(formatted) => setVehicleInfo(formatted)}
-                customerName={invoice.customerName}
-              />
+          {/* 2. Iranian Plate Display / Manual Correction */}
+          <div className="bg-slate-50/80 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>پلاک ماشین</span>
+              </span>
 
-              {/* تنظیم ذخیره خودکار در ناوگان */}
-              <label className="flex items-center gap-1.5 cursor-pointer select-none pt-0.5">
-                <input
-                  type="checkbox"
-                  checked={autoSaveToFleet}
-                  onChange={(e) => setAutoSaveToFleet(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded text-blue-600 dark:text-blue-400 focus:ring-blue-500 border-slate-300 dark:border-slate-600"
-                />
-                <span className="text-[11px] text-slate-600 dark:text-slate-300">
-                  ذخیره خودکار مشخصات خودرو و راننده در ناوگان برای مراجعات بعد
-                </span>
-              </label>
+              <button
+                type="button"
+                onClick={handleRefreshTimestamp}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                title="بروزرسانی زمان به همین لحظه"
+              >
+                <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="font-['Vazirmatn']">{toPersianDigits(deliveredAt)}</span>
+                <RotateCcw className="w-3 h-3 text-slate-400" />
+              </button>
             </div>
 
-            {/* 4. تاریخ و زمان تحویل و متصدی انبار (طراحی فشرده، سریع و کم‌جا) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-start">
-              <DeliveryDateTimePicker
-                value={deliveredAt}
-                onChange={(val) => setDeliveredAt(val)}
-              />
+            <IranPlatePicker
+              value={vehicleInfo}
+              onChange={(formatted) => setVehicleInfo(formatted)}
+              customerName={invoice.customerName}
+            />
+          </div>
 
-              {/* متصدی انبار تاییدکننده خروج بار */}
-              <div>
-                <label className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 mb-1 text-xs">
-                  <UserCheck className="w-3.5 h-3.5 text-slate-400" />
-                  <span>انباردار تاییدکننده</span>
+          {/* 3. Simple Big Fields: Driver Name & Phone */}
+          <div className="space-y-3.5">
+            {/* Driver Name */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="receiver-name-input"
+                  className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5"
+                >
+                  <User className="w-4 h-4 text-slate-500" />
+                  <span>نام راننده / تحویل‌گیرنده</span>
+                  <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="text"
-                  id="delivered-by-input"
-                  placeholder="نام انباردار یا متصدی"
-                  value={deliveredBy}
-                  onChange={(e) => setDeliveredBy(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500 transition-all text-slate-800 dark:text-slate-100 text-xs font-medium"
-                />
-              </div>
-            </div>
 
-            {/* 5. بارنامه / یادداشت */}
-            <div>
-              <label className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 mb-1 text-xs">
-                <FileText className="w-3.5 h-3.5 text-slate-400" />
-                <span>شماره بارنامه یا توضیحات خروج</span>
-              </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiverName(invoice.customerName);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  نام خریدار
+                </button>
+              </div>
+
               <input
                 type="text"
-                id="delivery-notes-input"
-                placeholder="شماره بارنامه، بیجک یا توضیحات خروج..."
-                value={deliveryNotes}
-                onChange={(e) => setDeliveryNotes(e.target.value)}
-                className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500 transition-all text-slate-800 dark:text-slate-100 text-xs"
+                id="receiver-name-input"
+                placeholder="مثال: آقای رضایی"
+                value={receiverName}
+                onChange={(e) => {
+                  setReceiverName(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-sm font-bold text-slate-900 dark:text-slate-100"
+              />
+
+              {/* One-tap recent drivers */}
+              {quickDriverChips.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {quickDriverChips.map((veh) => (
+                    <button
+                      key={veh.id}
+                      type="button"
+                      onClick={() => handleSelectSavedVehicle(veh)}
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/60 text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-300 border border-slate-200 dark:border-slate-700 cursor-pointer transition-colors"
+                    >
+                      {veh.driverName}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Driver Phone */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="receiver-phone-input"
+                  className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5"
+                >
+                  <Phone className="w-4 h-4 text-slate-500" />
+                  <span>شماره موبایل راننده</span>
+                </label>
+
+                {invoice.customerPhone && (
+                  <button
+                    type="button"
+                    onClick={() => setReceiverPhone(invoice.customerPhone || '')}
+                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    شماره خریدار
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="tel"
+                inputMode="tel"
+                id="receiver-phone-input"
+                dir="ltr"
+                placeholder="09123456789"
+                value={receiverPhone}
+                onChange={(e) => setReceiverPhone(e.target.value)}
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-xl focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-sm font-bold font-['Vazirmatn'] text-left text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
 
-          {/* Modal Actions */}
-          <div className="pt-2.5 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-center justify-between gap-2">
-            {/* Telegram Auto-Send Indicator */}
-            {isDelivered && settings?.telegramBotEnabled && (settings?.telegramAutoSendExitSlipConfirm ?? Boolean(settings?.telegramAutoSendExitSlip)) && (
-              <div className="w-full sm:w-auto flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 text-[#1C8AC2] text-[11px] font-bold">
-                <Send className="w-3.5 h-3.5 text-[#229ED9]" />
-                <span>ارسال خودکار به تلگرام ({settings.telegramChatId || 'کانال'})</span>
+          {/* 4. Closed-by-default Advanced Options Accordion */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden">
+            <button
+              type="button"
+              id="toggle-more-delivery-options-btn"
+              onClick={() => setShowMoreOptions((prev) => !prev)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-slate-500" />
+                <span>گزینه‌های بیشتر (زمان، انباردار، بارنامه، ناوگان)</span>
+              </span>
+              {showMoreOptions ? (
+                <ChevronUp className="w-4 h-4 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-500" />
+              )}
+            </button>
+
+            {showMoreOptions && (
+              <div className="p-3.5 space-y-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700/80 text-xs">
+                {/* Status Switch */}
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">وضعیت تحویل:</span>
+                  <button
+                    type="button"
+                    id="toggle-delivery-status-btn"
+                    onClick={() => {
+                      const next = !isDelivered;
+                      setIsDelivered(next);
+                      if (next && !deliveredAt) {
+                        setDeliveredAt(getNowJalaliStamp());
+                      }
+                    }}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5 ${
+                      isDelivered
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{isDelivered ? 'تحویل قطعی شده' : 'در انتظار تحویل'}</span>
+                  </button>
+                </div>
+
+                {/* Manual Date/Time & Warehouse Keeper */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                  <DeliveryDateTimePicker
+                    value={deliveredAt}
+                    onChange={(val) => setDeliveredAt(val)}
+                  />
+
+                  <div>
+                    <label
+                      htmlFor="delivered-by-input"
+                      className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 mb-1 text-xs"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+                      <span>انباردار تاییدکننده</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="delivered-by-input"
+                      placeholder="نام انباردار"
+                      value={deliveredBy}
+                      onChange={(e) => setDeliveredBy(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-slate-100 text-xs font-medium"
+                    />
+                  </div>
+                </div>
+
+                {/* Delivery Notes / Waybill */}
+                <div>
+                  <label
+                    htmlFor="delivery-notes-input"
+                    className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 mb-1 text-xs"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-slate-400" />
+                    <span>شماره بارنامه یا توضیحات</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="delivery-notes-input"
+                    placeholder="شماره بارنامه، بیجک یا یادداشت..."
+                    value={deliveryNotes}
+                    onChange={(e) => setDeliveryNotes(e.target.value)}
+                    className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-lg focus:bg-white dark:focus:bg-slate-900 focus:outline-hidden focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-slate-100 text-xs"
+                  />
+                </div>
+
+                {/* Fleet Management Tools */}
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="register-vehicle-btn"
+                      onClick={handleRegisterVehicle}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      <span>ثبت در ناوگان</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="toggle-saved-fleet-btn"
+                      onClick={() => setShowSavedFleet((prev) => !prev)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                        showSavedFleet
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      <Search className="w-3 h-3" />
+                      <span>جستجوی ناوگان ({toPersianDigits(savedVehicles.length)})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="exit-slip-manage-fleet-btn"
+                      onClick={() => setIsFleetModalOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-rose-700 border border-slate-300 dark:border-slate-600 hover:border-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3 text-rose-500" />
+                      <span>مدیریت ناوگان</span>
+                    </button>
+                  </div>
+
+                  {vehicleFeedback && (
+                    <div
+                      className={`p-2 rounded-lg text-[11px] font-medium flex items-center justify-between ${
+                        vehicleFeedback.type === 'success'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
+                          : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
+                      }`}
+                    >
+                      <span>{vehicleFeedback.message}</span>
+                      <button
+                        type="button"
+                        onClick={() => setVehicleFeedback(null)}
+                        className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  {showSavedFleet && (
+                    <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-2" />
+                        <input
+                          type="text"
+                          placeholder="جستجوی پلاک یا نام راننده..."
+                          value={fleetSearchQuery}
+                          onChange={(e) => setFleetSearchQuery(e.target.value)}
+                          className="w-full pr-8 pl-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-hidden focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      {filteredSavedVehicles.length === 0 ? (
+                        <div className="text-center py-2 text-[11px] text-slate-400">
+                          {fleetSearchQuery ? 'موردی یافت نشد.' : 'هنوز خودرویی ثبت نشده است.'}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
+                          {filteredSavedVehicles.map((veh) => (
+                            <div
+                              key={veh.id}
+                              onClick={() => handleSelectSavedVehicle(veh)}
+                              className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-blue-400 cursor-pointer flex items-center justify-between gap-1 text-[11px]"
+                            >
+                              <div className="truncate">
+                                <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                                  {veh.driverName || veh.vehicleType}
+                                </div>
+                                {veh.plateNumber && (
+                                  <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                    {toPersianDigits(veh.plateNumber)}
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteSavedVehicle(veh.id, veh.vehicleInfo, e)}
+                                className="text-slate-300 hover:text-rose-600 p-1 shrink-0 cursor-pointer"
+                                title="حذف"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoSaveToFleet}
+                      onChange={(e) => setAutoSaveToFleet(e.target.checked)}
+                      className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-slate-300"
+                    />
+                    <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                      ذخیره خودکار راننده و پلاک برای دفعات بعد
+                    </span>
+                  </label>
+                </div>
+
+                {/* Telegram Indicator (subtle inside details) */}
+                {isDelivered &&
+                  settings?.telegramBotEnabled &&
+                  (settings?.telegramAutoSendExitSlipConfirm ?? Boolean(settings?.telegramAutoSendExitSlip)) && (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 text-[#1C8AC2] text-[11px] font-bold">
+                      <Send className="w-3.5 h-3.5 text-[#229ED9]" />
+                      <span>ارسال خودکار حواله به تلگرام ({settings.telegramChatId || 'کانال'})</span>
+                    </div>
+                  )}
               </div>
             )}
+          </div>
 
-            <div className="w-full sm:w-auto flex items-center justify-end gap-2 mr-auto sm:mr-0">
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full sm:w-auto px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-all cursor-pointer text-center text-xs"
-              >
-                انصراف
-              </button>
-
-            {onSaveAndPrint && (
-              <button
-                type="button"
-                id="save-and-print-delivery-btn"
-                onClick={() => {
-                  if (isDelivered && !receiverName.trim()) {
-                    setErrorMsg('لطفاً نام تحویل‌گیرنده یا راننده را مشخص فرمایید.');
-                    return;
-                  }
-                  if (autoSaveToFleet && vehicleInfo.trim()) {
-                    StorageService.addOrUpdateSavedVehicle({
-                      vehicleInfo: vehicleInfo.trim(),
-                      driverName: receiverName.trim(),
-                      driverPhone: receiverPhone.trim(),
-                    });
-                  }
-                  onSaveAndPrint({
-                    isDelivered,
-                    deliveredAt: isDelivered ? deliveredAt : '',
-                    deliveredBy: isDelivered ? (deliveredBy.trim() || 'انباردار') : '',
-                    receiverName: receiverName.trim(),
-                    receiverPhone: receiverPhone.trim(),
-                    vehicleInfo: vehicleInfo.trim(),
-                    deliveryNotes: deliveryNotes.trim(),
-                  });
-                }}
-                className="w-full sm:w-auto px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all shadow-xs active:scale-98 cursor-pointer flex items-center justify-center gap-1.5 text-xs"
-                title="ذخیره اطلاعات و چاپ برگه خروج"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>ذخیره و چاپ حواله</span>
-              </button>
-            )}
-
+          {/* 5. Big Touch-Friendly Submit Actions */}
+          <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 space-y-2">
             <button
               type="submit"
               id="save-delivery-details-btn"
-              className="w-full sm:w-auto px-5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition-all shadow-xs active:scale-98 cursor-pointer flex items-center justify-center gap-1.5 text-xs"
+              className="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>
-                {isDelivered
-                  ? 'ثبت و تایید قطعی تحویل'
-                  : 'ذخیره مشخصات'}
-              </span>
+              {isDelivered ? (
+                <PackageCheck className="w-5 h-5 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5 shrink-0" />
+              )}
+              <span>{isDelivered ? 'ثبت تحویل بار' : 'ذخیره مشخصات (در انتظار)'}</span>
             </button>
+
+            <div className="flex items-center gap-2">
+              {onSaveAndPrint && (
+                <button
+                  type="button"
+                  id="save-and-print-delivery-btn"
+                  onClick={handleSavePrintClick}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/70 font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>ذخیره و چاپ حواله</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onClose}
+                className={`${onSaveAndPrint ? 'px-5' : 'w-full'} py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs transition-all cursor-pointer`}
+              >
+                انصراف
+              </button>
             </div>
           </div>
         </form>
       </div>
 
-      {/* مودال جامع مدیریت و حذف خودروهای ثبت‌شده در ناوگان */}
       <VehicleFleetModal
         isOpen={isFleetModalOpen}
         onClose={() => setIsFleetModalOpen(false)}
-        onSelectVehicle={(veh) => {
-          handleSelectSavedVehicle(veh);
-        }}
+        onSelectVehicle={(veh) => handleSelectSavedVehicle(veh)}
       />
     </div>
   );

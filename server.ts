@@ -196,6 +196,10 @@ if (!fs.existsSync(BACKUPS_DIR)) {
   }
 }
 
+// Bootstrap passwords for brand-new database initialization (override via .env in production)
+const INITIAL_ADMIN_PASSWORD = (process.env.INITIAL_ADMIN_PASSWORD || '').trim();
+const INITIAL_USER_PASSWORD = (process.env.INITIAL_USER_PASSWORD || '').trim();
+
 // Initial default database structure
 const DEFAULT_INITIAL_DATA = {
   version: 1,
@@ -430,6 +434,7 @@ const DEFAULT_INITIAL_DATA = {
     aiVoiceInboundEnabled: true,
     aiVoiceAutoMatchProducts: true,
     aiVoiceRequireAdminApproval: true,
+    aiPlateOcrEnabled: true,
     aiCustomPrompt: '',
     aiVoiceAllowedChatIds: '',
     telegramWebhookSecret: '',
@@ -459,8 +464,8 @@ const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'emerald',
       phone: '۰۹۱۲۰۰۰۰۰۰۰',
-      pin: '1234',
-      password: '1234',
+      pin: INITIAL_ADMIN_PASSWORD || '1234',
+      password: INITIAL_ADMIN_PASSWORD || '1234',
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -487,8 +492,8 @@ const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'teal',
       phone: '۰۹۱۲۳۳۳۴۴۵۵',
-      pin: '1234',
-      password: '1234',
+      pin: INITIAL_USER_PASSWORD || '1234',
+      password: INITIAL_USER_PASSWORD || '1234',
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -515,8 +520,8 @@ const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'blue',
       phone: '۰۹۱۲۱۱۱۲۲۳۳',
-      pin: '1234',
-      password: '1234',
+      pin: INITIAL_USER_PASSWORD || '1234',
+      password: INITIAL_USER_PASSWORD || '1234',
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -543,8 +548,8 @@ const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'amber',
       phone: '۰۹۱۲۵۵۵۶۶۷۷',
-      pin: '1234',
-      password: '1234',
+      pin: INITIAL_USER_PASSWORD || '1234',
+      password: INITIAL_USER_PASSWORD || '1234',
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -571,8 +576,8 @@ const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'purple',
       phone: '۰۹۱۲۸۸۸۹۹۰۰',
-      pin: '1234',
-      password: '1234',
+      pin: INITIAL_USER_PASSWORD || '1234',
+      password: INITIAL_USER_PASSWORD || '1234',
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
   ],
@@ -1554,13 +1559,15 @@ function reconcileServerExitSlips(
 function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
   if (!data || typeof data !== 'object') return data;
   const isAdmin = isAdminUser(authUser);
+  const isWarehouse = authUser?.role === 'warehouse';
   const canManageUsers = isAdmin || Boolean(authUser?.permissions?.canManageUsers);
   const canViewLogs = isAdmin || canManageUsers;
-  const canViewBuyPrices = isAdmin || Boolean(authUser?.permissions?.canViewBuyPrices);
+  const canViewBuyPrices = !isWarehouse && (isAdmin || Boolean(authUser?.permissions?.canViewBuyPrices));
   const canManageShareLinks =
-    isAdmin ||
-    Boolean(authUser?.permissions?.canCreateInvoice) ||
-    Boolean(authUser?.permissions?.canManageCustomers);
+    !isWarehouse &&
+    (isAdmin ||
+      Boolean(authUser?.permissions?.canCreateInvoice) ||
+      Boolean(authUser?.permissions?.canManageCustomers));
   const canViewPurchases =
     isAdmin ||
     Boolean(authUser?.permissions?.canViewPurchaseInvoices) ||
@@ -1611,7 +1618,7 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
     deletedInvIds
   );
 
-  const safeProducts = canViewBuyPrices
+  const safeProducts = canViewBuyPrices && !isWarehouse
     ? data.products
     : (Array.isArray(data.products) ? data.products : []).map((prod: any) => {
         if (!prod || typeof prod !== 'object') return prod;
@@ -1619,11 +1626,14 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
           ...prod,
           buyPrice: 0,
           purchasePrice: 0,
+          ...(isWarehouse ? { sellPrice: 0 } : {}),
           priceHistory: [],
           ...(Array.isArray(prod.variants)
             ? {
                 variants: prod.variants.map((v: any) =>
-                  v && typeof v === 'object' ? { ...v, buyPrice: 0 } : v
+                  v && typeof v === 'object'
+                    ? { ...v, buyPrice: 0, ...(isWarehouse ? { sellPrice: 0 } : {}) }
+                    : v
                 ),
               }
             : {}),
@@ -1633,11 +1643,52 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
   const safeInvoices = (Array.isArray(reconciled.invoices) ? reconciled.invoices : []).map((inv: any) => {
     if (!inv || typeof inv !== 'object') return inv;
     const sanitizedItems =
-      canViewBuyPrices || !Array.isArray(inv.items)
+      !Array.isArray(inv.items)
         ? inv.items
-        : inv.items.map((it: any) =>
-            it && typeof it === 'object' ? { ...it, buyPrice: 0 } : it
-          );
+        : isWarehouse
+          ? inv.items.map((it: any) =>
+              it && typeof it === 'object'
+                ? {
+                    ...it,
+                    buyPrice: 0,
+                    unitPrice: 0,
+                    price: 0,
+                    sellPrice: 0,
+                    discount: 0,
+                    total: 0,
+                    tax: 0,
+                    vatAmount: 0,
+                  }
+                : it
+            )
+          : canViewBuyPrices
+            ? inv.items
+            : inv.items.map((it: any) =>
+                it && typeof it === 'object' ? { ...it, buyPrice: 0 } : it
+              );
+    if (isWarehouse) {
+      return {
+        ...inv,
+        subtotal: 0,
+        totalDiscount: 0,
+        taxAmount: 0,
+        shippingCost: 0,
+        finalTotal: 0,
+        paidAmount: 0,
+        discount: 0,
+        tax: 0,
+        vatAmount: 0,
+        vatPercent: 0,
+        taxRate: 0,
+        payments: [],
+        chequeNumber: '',
+        chequeDueDate: '',
+        chequeName: '',
+        chequeDetails: undefined,
+        ...(sanitizedItems ? { items: sanitizedItems } : {}),
+        ...(inv.shareLink ? { shareLink: undefined } : {}),
+      };
+    }
     return {
       ...inv,
       ...(sanitizedItems ? { items: sanitizedItems } : {}),
@@ -1645,13 +1696,36 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
     };
   });
 
-  const safeCustomers = (Array.isArray(data.customers) ? data.customers : []).map((c: any) => {
-    if (!c || typeof c !== 'object' || !c.shareLink) return c;
-    return {
-      ...c,
-      shareLink: sanitizeShareLinkForClient(c.shareLink, canManageShareLinks),
-    };
-  });
+  const safeCustomers = isWarehouse
+    ? (Array.isArray(data.customers) ? data.customers : []).map((c: any) => {
+        if (!c || typeof c !== 'object') return c;
+        return {
+          id: c.id,
+          name: c.name,
+          code: c.code || '',
+          phone: '',
+          mobile: '',
+          nationalId: '',
+          economicCode: '',
+          postalCode: '',
+          address: '',
+          balance: 0,
+          debt: 0,
+          creditLimit: 0,
+          createdAt: c.createdAt || '',
+        };
+      })
+    : (Array.isArray(data.customers) ? data.customers : []).map((c: any) => {
+        if (!c || typeof c !== 'object' || !c.shareLink) return c;
+        return {
+          ...c,
+          shareLink: sanitizeShareLinkForClient(c.shareLink, canManageShareLinks),
+        };
+      });
+
+  const safeCustomerTransactions = isWarehouse
+    ? []
+    : (Array.isArray(data.customerTransactions) ? data.customerTransactions : []);
 
   const safeInboundReceipts = canViewBuyPrices
     ? data.inboundReceipts
@@ -1660,7 +1734,7 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
         return {
           ...r,
           items: r.items.map((it: any) =>
-            it && typeof it === 'object' ? { ...it, buyPrice: 0 } : it
+            it && typeof it === 'object' ? { ...it, buyPrice: 0, ...(isWarehouse ? { total: 0, unitPrice: 0, sellPrice: 0 } : {}) } : it
           ),
         };
       });
@@ -1698,6 +1772,7 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
     products: safeProducts,
     invoices: safeInvoices,
     customers: safeCustomers,
+    customerTransactions: safeCustomerTransactions,
     inboundReceipts: safeInboundReceipts,
     purchaseInvoices: safePurchaseInvoices,
     exitSlipLogs: reconciled.exitSlipLogs,
@@ -1830,7 +1905,11 @@ function extractAuthToken(req: express.Request): string | null {
 }
 
 function setSessionCookie(req: express.Request, res: express.Response, token: string) {
-  const isSecure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const isSecure = Boolean(req.secure || forwardedProto === 'https');
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
@@ -1846,7 +1925,13 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
 }
 
 function clearSessionCookie(res: express.Response, req?: express.Request) {
-  const isSecure = Boolean(req && (req.secure || req.headers['x-forwarded-proto'] === 'https'));
+  const forwardedProto = req
+    ? String(req.headers['x-forwarded-proto'] || '')
+        .split(',')[0]
+        .trim()
+        .toLowerCase()
+    : '';
+  const isSecure = Boolean(req && (req.secure || forwardedProto === 'https'));
   const attrs = [
     `${SESSION_COOKIE_NAME}=`,
     'Path=/',
@@ -2736,6 +2821,7 @@ app.post('/api/auth/login', authLoginLimiter, async (req, res) => {
 
 // 1.0.2 Public Logout Endpoint (logs authenticated user logout cleanly before clearing cookie)
 app.post('/api/auth/logout', async (req, res) => {
+  setNoCacheHeaders(res);
   try {
     const token = extractAuthToken(req);
     const payload = verifySessionToken(token);
@@ -2760,7 +2846,17 @@ app.post('/api/auth/logout', async (req, res) => {
   } catch {
     // Do not block logout if logging fails
   }
-  clearSessionCookie(res);
+  // Guard against a delayed logout request clearing a newer session cookie issued by a subsequent login
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
+  if (!bearerToken || !cookieToken || bearerToken === cookieToken) {
+    clearSessionCookie(res, req);
+  }
   res.json({ success: true });
 });
 
@@ -2834,7 +2930,7 @@ const authGuardMiddleware: express.RequestHandler = async (req, res, next) => {
     const liveUser = usersList.find((u: any) => u?.id === payload.userId);
 
     if (!liveUser || liveUser.isActive === false) {
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       return res.status(401).json({
         success: false,
         code: 'UNAUTHORIZED',
@@ -2844,7 +2940,7 @@ const authGuardMiddleware: express.RequestHandler = async (req, res, next) => {
 
     // Revoke session immediately when the user's password/PIN was changed
     if (payload.pwSig && payload.pwSig !== computeSessionFingerprint(liveUser)) {
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       return res.status(401).json({
         success: false,
         code: 'SESSION_REVOKED',
@@ -2955,7 +3051,7 @@ app.get('/api/auth/me', async (req, res) => {
     const { data: dbData } = await getRequestConvergedDatabase(req);
     const liveUser = (dbData?.users || []).find((u: any) => u.id === authUser.userId);
     if (!liveUser || liveUser.isActive === false) {
-      clearSessionCookie(res);
+      clearSessionCookie(res, req);
       return res.status(401).json({
         success: false,
         code: 'UNAUTHORIZED',
@@ -3178,9 +3274,36 @@ app.all('/api/database/export-sql', requireAdmin, handleSecureDatabaseDump);
 // 1.5 Import SQL Script or Raw Data directly into PostgreSQL mana_db
 app.post('/api/database/import-sql', requireAdmin, express.text({ type: ['application/sql', 'text/plain'], limit: '50mb' }), async (req, res) => {
   try {
+    if (String(req.headers['x-confirm-sql-import'] || '').toLowerCase() !== 'true') {
+      return res.status(400).json({
+        success: false,
+        message: 'برای اجرای فایل SQL تایید صریح مدیر الزامی است.',
+      });
+    }
+
     const rawSql = typeof req.body === 'string' ? req.body : req.body?.sql;
     if (!rawSql || typeof rawSql !== 'string' || rawSql.trim().length === 0) {
       return res.status(400).json({ success: false, message: 'محتوای فایل SQL ارسال نشده است.' });
+    }
+
+    const forbiddenSqlPatterns: Array<{ pattern: RegExp; label: string }> = [
+      { pattern: /\bALTER\s+SYSTEM\b/i, label: 'ALTER SYSTEM' },
+      { pattern: /\b(?:CREATE|ALTER|DROP)\s+(?:ROLE|USER)\b/i, label: 'مدیریت نقش یا کاربر پایگاه‌داده' },
+      { pattern: /\b(?:CREATE|DROP)\s+DATABASE\b/i, label: 'ایجاد یا حذف پایگاه‌داده' },
+      { pattern: /\bCOPY\b[\s\S]*?\bPROGRAM\b/i, label: 'COPY PROGRAM' },
+      { pattern: /\bpg_execute_server_program\b/i, label: 'pg_execute_server_program' },
+      { pattern: /\bpg_read_(?:server_)?file\b/i, label: 'pg_read_file' },
+      { pattern: /\bpg_write_file\b/i, label: 'pg_write_file' },
+      { pattern: /\blo_import\b|\blo_export\b/i, label: 'lo_import / lo_export' },
+      { pattern: /(^|\n)\s*\\!/, label: 'دستور سیستمی psql' },
+    ];
+    for (const rule of forbiddenSqlPatterns) {
+      if (rule.pattern.test(rawSql)) {
+        return res.status(400).json({
+          success: false,
+          message: `عملیات مسدود شد: فایل SQL حاوی دستور غیرمجاز (${rule.label}) است.`,
+        });
+      }
     }
 
     const pgStatus = getPostgresStatus();
@@ -8909,11 +9032,306 @@ app.get('/api/ai/status', requireAdmin, async (_req, res) => {
       isAiReady: provider === 'gemini' ? (hasServerGeminiKey || hasSettingsKey) : (provider === 'custom' || hasSettingsKey),
       webhookSecretActive: Boolean((settings?.telegramWebhookSecret || '').trim()),
       voiceInboundEnabled: settings?.aiVoiceInboundEnabled !== false,
+      plateOcrEnabled: settings?.aiPlateOcrEnabled !== false,
       catalogProductsCount: Array.isArray(dbData?.products) ? dbData.products.length : 0,
       recentLogs: recentAiVoiceLogs.slice(0, 10),
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت وضعیت هوش مصنوعی' });
+  }
+});
+
+// 12.4.0b Iranian License Plate OCR from temporary photo (never stored on exit slip or DB)
+const PLATE_ALLOWED_LETTERS = new Set([
+  'ع', 'ب', 'ج', 'د', 'س', 'ص', 'ط', 'ق', 'ل', 'م', 'ن', 'و', 'هـ', 'ه', 'ی', 'ت', 'الف', 'پ', 'ث', 'ز', 'ش', 'ف', 'ک', 'گ', 'D', 'S'
+]);
+
+const PLATE_ALLOWED_VEHICLE_TYPES = [
+  'وانت نیسان',
+  'خاور / ایسوزو',
+  'وانت پراید',
+  'وانت آریسان',
+  'وانت مزدا / پیکان',
+  'کامیون ۶ چرخ (تک)',
+  'کامیون ۱۰ چرخ (جفت)',
+  'تریلی / کفی',
+  'سواری شخصی مشتری',
+  'پیک موتوری',
+  'سایر / دستی',
+];
+
+const PLATE_OCR_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    detected: {
+      type: 'boolean',
+      description: 'Whether an Iranian vehicle license plate was clearly found in the image',
+    },
+    part1: {
+      type: 'string',
+      description: 'First 2 digits on the left side of the Iranian plate (ASCII digits only, e.g. "24")',
+    },
+    letter: {
+      type: 'string',
+      description: 'Middle Persian letter on the plate (e.g. "ع", "ب", "ج", "د", "س", "ص", "ط", "ق", "ل", "م", "ن", "و", "هـ", "ی", "ت", "الف")',
+    },
+    part2: {
+      type: 'string',
+      description: 'Three middle digits on the plate (ASCII digits only, e.g. "567")',
+    },
+    iranCode: {
+      type: 'string',
+      description: 'Right-side 2-digit city code under IRAN (ASCII digits only, e.g. "68")',
+    },
+    vehicleType: {
+      type: 'string',
+      description: 'Approximate vehicle type in Persian if visible (prefer one of: وانت نیسان, خاور / ایسوزو, وانت پراید, وانت آریسان, وانت مزدا / پیکان, کامیون ۶ چرخ (تک), کامیون ۱۰ چرخ (جفت), تریلی / کفی, سواری شخصی مشتری, پیک موتوری, سایر / دستی), otherwise empty string',
+    },
+    colorDesc: {
+      type: 'string',
+      description: 'Approximate vehicle color in Persian if clearly visible (e.g. آبی, سفید, مشکی, نقره‌ای, کرم, زرد, قرمز), otherwise empty string',
+    },
+    confidence: {
+      type: 'string',
+      enum: ['high', 'medium', 'low'],
+      description: 'Confidence in the extracted plate digits and letter',
+    },
+  },
+  required: ['detected', 'part1', 'letter', 'part2', 'iranCode', 'vehicleType', 'colorDesc', 'confidence'],
+};
+
+function toPersianPlateDigits(input: string): string {
+  const persianMap = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+  return String(input || '').replace(/[0-9]/g, (d) => persianMap[Number(d)]);
+}
+
+function normalizeIranPlateLetter(raw: string): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed === 'ه' || trimmed === 'هـ' || trimmed === 'ھ') return 'هـ';
+  if (trimmed === 'ا' || trimmed === 'آ' || trimmed === 'الف') return 'الف';
+  if (trimmed === 'ي') return 'ی';
+  if (trimmed === 'ك') return 'ک';
+  if (PLATE_ALLOWED_LETTERS.has(trimmed)) return trimmed;
+  return trimmed.slice(0, 3);
+}
+
+app.post('/api/ai/scan-plate', async (req, res) => {
+  try {
+    setNoCacheHeaders(res);
+    const authUser = (req as AuthenticatedRequest).authUser;
+    if (!authUser) {
+      return res.status(401).json({ success: false, message: 'احراز هویت الزامی است.' });
+    }
+    if (isReadOnlyRoleUser(authUser)) {
+      return res.status(403).json({
+        success: false,
+        message: 'کاربر با دسترسی فقط‌خواندنی مجاز به استفاده از اسکن پلاک نیست.',
+      });
+    }
+
+    const { data: dbData } = await getLatestConvergedDatabase();
+    const settings = dbData?.settings || {};
+    if (settings?.aiPlateOcrEnabled === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'قابلیت خواندن خودکار پلاک در تنظیمات پنل مدیریت غیرفعال است.',
+      });
+    }
+
+    const rawImageBase64 = String(req.body?.imageBase64 || '').trim();
+    let mimeType = String(req.body?.mimeType || 'image/jpeg').trim().toLowerCase();
+    if (!rawImageBase64) {
+      return res.status(400).json({ success: false, message: 'تصویر پلاک ارسال نشده است.' });
+    }
+
+    // Strip optional data URI prefix if passed
+    let base64Data = rawImageBase64;
+    const dataUriMatch = rawImageBase64.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,(.+)$/i);
+    if (dataUriMatch) {
+      mimeType = dataUriMatch[1].toLowerCase();
+      base64Data = dataUriMatch[2].trim();
+    }
+    if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+      return res.status(400).json({
+        success: false,
+        message: 'فرمت تصویر پشتیبانی نمی‌شود. فقط JPG، PNG یا WebP مجاز است.',
+      });
+    }
+
+    // Reject oversized payloads (> ~5MB decoded)
+    const estimatedBytes = Math.floor((base64Data.length * 3) / 4);
+    if (estimatedBytes < 500 || estimatedBytes > 5 * 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        message: 'حجم تصویر نامعتبر است. لطفاً دوباره عکس بگیرید.',
+      });
+    }
+
+    const provider = String(settings?.aiProvider || 'gemini').toLowerCase();
+    const baseUrl = String(settings?.aiBaseUrl || '').trim();
+    const apiKey =
+      String(settings?.aiApiKey || '').trim() ||
+      (provider === 'gemini' ? String(process.env.GEMINI_API_KEY || '').trim() : '');
+
+    if (provider === 'gemini' && !apiKey) {
+      return res.status(503).json({
+        success: false,
+        message: 'کلید هوش مصنوعی در پنل مدیریت تنظیم نشده است.',
+      });
+    }
+    if (provider === 'openai' && !apiKey && !baseUrl) {
+      return res.status(503).json({
+        success: false,
+        message: 'کلید API هوش مصنوعی در پنل مدیریت تنظیم نشده است.',
+      });
+    }
+
+    const systemInstruction =
+      'شما متخصص دقیق خواندن پلاک خودروهای ایران هستید. از روی تصویر ارسالی فقط اطلاعات قابل مشاهده را استخراج کنید و هیچ عددی را حدس نزنید.\n' +
+      'ساختار پلاک ملی ایران از چپ به راست: [2 رقم: part1] [حرف فارسی: letter] [3 رقم: part2] [کد 2 رقمی ایران: iranCode].\n' +
+      'اگر پلاک خوانا نیست یا در تصویر پلاکی وجود ندارد، detected را false بگذارید.\n' +
+      'همه اعداد را فقط با ارقام انگلیسی (0-9) برگردانید.\n' +
+      'نوع خودرو را در صورت دیده شدن از این گزینه‌ها انتخاب کنید: ' +
+      PLATE_ALLOWED_VEHICLE_TYPES.join('، ') +
+      '.';
+
+    let parsed: any = null;
+
+    if (provider === 'gemini') {
+      const aiClient = createGeminiClient(apiKey);
+      const visionModel = resolveGeminiExtractionModel(settings?.aiModel);
+      const interaction = await withAiRetry(() =>
+        aiClient.interactions.create({
+          model: visionModel,
+          store: false,
+          system_instruction: systemInstruction,
+          input: [
+            {
+              type: 'image',
+              data: base64Data,
+              mime_type: mimeType as 'image/jpeg' | 'image/png' | 'image/webp',
+            },
+            {
+              type: 'text',
+              text: 'شماره پلاک ایران، نوع احتمالی خودرو و رنگ آن را از تصویر استخراج کن.',
+            },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: PLATE_OCR_JSON_SCHEMA,
+          },
+          ...(supportsThinkingConfig(visionModel)
+            ? { generation_config: { thinking_level: 'low' as any } }
+            : {}),
+        })
+      );
+      parsed = parseJsonSafely((interaction as any)?.output_text || '{}');
+    } else if (provider === 'openai' || provider === 'custom') {
+      const chatModel = String(settings?.aiModel || 'gpt-4o-mini').trim();
+      const chatUrl = await assertSafeOutboundUrlResolved(
+        baseUrl ? `${baseUrl.replace(/\/$/, '')}/chat/completions` : 'https://api.openai.com/v1/chat/completions',
+        { allowLocalProxy: false }
+      );
+      const chatRes = await withAiRetry(() =>
+        fetch(chatUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+          },
+          body: JSON.stringify({
+            model: chatModel,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  systemInstruction +
+                  '\n\nفقط و فقط یک آبجکت JSON خالص با کلیدهای detected (boolean), part1, letter, part2, iranCode, vehicleType, colorDesc, confidence ("high"|"medium"|"low") برگردان.',
+              },
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'text',
+                    text: 'پلاک خودرو، نوع احتمالی و رنگ آن را از این عکس بخوان.',
+                  },
+                  {
+                    type: 'image_url',
+                    image_url: {
+                      url: `data:${mimeType};base64,${base64Data}`,
+                    },
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'json_object' },
+          }),
+          signal: AbortSignal.timeout(30000),
+        })
+      );
+      const chatData = await chatRes.json().catch(() => ({}));
+      if (!chatRes.ok) {
+        throw new Error(chatData?.error?.message || `خطای سرویس هوش مصنوعی (${chatRes.status})`);
+      }
+      parsed = parseJsonSafely(chatData?.choices?.[0]?.message?.content || '{}');
+    } else {
+      return res.status(400).json({
+        success: false,
+        message: `ارائه‌دهنده هوش مصنوعی «${provider}» پشتیبانی نمی‌شود.`,
+      });
+    }
+
+    const part1 = toAsciiDigits(String(parsed?.part1 || '')).replace(/\D/g, '').slice(0, 2);
+    const letter = normalizeIranPlateLetter(String(parsed?.letter || ''));
+    const part2 = toAsciiDigits(String(parsed?.part2 || '')).replace(/\D/g, '').slice(0, 3);
+    const iranCode = toAsciiDigits(String(parsed?.iranCode || '')).replace(/\D/g, '').slice(0, 2);
+    const rawVehicleType = String(parsed?.vehicleType || '').trim();
+    const vehicleType = PLATE_ALLOWED_VEHICLE_TYPES.includes(rawVehicleType) ? rawVehicleType : '';
+    const colorDesc = String(parsed?.colorDesc || '').trim().slice(0, 24);
+    const confidence = ['high', 'medium', 'low'].includes(String(parsed?.confidence || ''))
+      ? String(parsed.confidence)
+      : 'medium';
+
+    const hasValidPlate = Boolean(parsed?.detected !== false && part1.length === 2 && part2.length === 3 && letter);
+    if (!hasValidPlate) {
+      return res.status(200).json({
+        success: false,
+        message: 'پلاک واضحی در عکس پیدا نشد. نزدیک‌تر و با نور بهتر دوباره عکس بگیرید یا دستی وارد کنید.',
+      });
+    }
+
+    const plateParts = `پلاک: ${toPersianPlateDigits(part1)} ${letter} ${toPersianPlateDigits(part2)} ایران ${iranCode ? toPersianPlateDigits(iranCode) : '••'}`;
+    const formattedVehicleInfo = [
+      vehicleType && vehicleType !== 'سایر / دستی' ? vehicleType : '',
+      colorDesc ? `(${colorDesc})` : '',
+      plateParts,
+    ]
+      .filter(Boolean)
+      .join(' - ');
+
+    return res.json({
+      success: true,
+      plate: {
+        part1,
+        letter,
+        part2,
+        iranCode,
+        vehicleType,
+        colorDesc,
+        confidence,
+        formattedPlate: `${part1} ${letter} ${part2}${iranCode ? ` ایران ${iranCode}` : ''}`,
+        formattedVehicleInfo,
+      },
+    });
+  } catch (err: any) {
+    console.error('[AI Plate OCR] Error:', err?.message || err);
+    return res.status(502).json({
+      success: false,
+      message: 'خطا در خواندن پلاک با هوش مصنوعی. لطفاً دوباره امتحان کنید یا دستی وارد نمایید.',
+    });
   }
 });
 
@@ -11167,6 +11585,9 @@ async function startServer() {
               await saveStateToPostgres(current).catch(() => {});
             }
             console.log('[Security] Migrated legacy plaintext user passwords to scrypt hashes.');
+            if (process.env.NODE_ENV === 'production' && !INITIAL_ADMIN_PASSWORD) {
+              console.warn('[Security] Default bootstrap passwords detected in production. Change user passwords immediately or set INITIAL_ADMIN_PASSWORD / INITIAL_USER_PASSWORD in .env.');
+            }
           }
           const existingBackups = getBackupsList();
           if (existingBackups.length === 0) {

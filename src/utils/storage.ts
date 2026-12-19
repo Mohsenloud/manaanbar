@@ -49,6 +49,11 @@ import {
 } from './codeGenerator';
 import { apiFetch, hasAuthToken, waitForSessionReady } from './authClient';
 import { normalizeSearchText } from './searchHelper';
+import { hasPhysicalGoods, isPureServiceInvoice } from './serviceHelper';
+
+function isReadOnlyRole(role?: string): boolean {
+  return role === 'accountant' || role === 'warehouse';
+}
 
 function safeLocalStorageSet(key: string, value: string): boolean {
   try {
@@ -80,7 +85,6 @@ function safeLocalStorageSet(key: string, value: string): boolean {
     return false;
   }
 }
-import { hasPhysicalGoods, isPureServiceInvoice } from './serviceHelper';
 
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   cheque: 'چک (شماره، تاریخ و نام چک)',
@@ -757,6 +761,7 @@ const initialSettings: StoreSettings = {
   aiVoiceInboundEnabled: true,
   aiVoiceAutoMatchProducts: true,
   aiVoiceRequireAdminApproval: true,
+  aiPlateOcrEnabled: true,
   aiCustomPrompt: '',
   aiVoiceAllowedChatIds: '',
   telegramWebhookSecret: '',
@@ -933,12 +938,17 @@ export const StorageService = {
   _listeners: [] as Array<() => void>,
   _lastServerRevision: 0,
   _lastServerChecksum: '',
+  _sessionEpoch: 0,
   _lastLocalSettingsSaveTime: 0,
   _lastLocalExitSlipSaveTime: 0,
   _inFlightPushCount: 0,
   _pushChain: Promise.resolve(true) as Promise<boolean>,
   _pendingPushPayload: {} as Record<string, any>,
   _pushTimer: null as any,
+
+  getSessionEpoch(): number {
+    return this._sessionEpoch;
+  },
 
   subscribe(fn: () => void) {
     this._listeners.push(fn);
@@ -1033,7 +1043,7 @@ export const StorageService = {
         categories: 'category',
       };
 
-      if (this.getCurrentUser()?.role === 'accountant') {
+      if (isReadOnlyRole(this.getCurrentUser()?.role)) {
         return;
       }
 
@@ -1240,8 +1250,8 @@ export const StorageService = {
         return false;
       }
     }
-    // Read-only accountant role must never push mutations to the server
-    if (this.getCurrentUser()?.role === 'accountant') {
+    // Read-only accountant & warehouse roles must never push mutations to the server
+    if (isReadOnlyRole(this.getCurrentUser()?.role)) {
       return false;
     }
 
@@ -1308,9 +1318,10 @@ export const StorageService = {
 
   // Fetch updated records from server and sync into local storage with Zero-Loss Protection & Cache Busting
   async syncFromServer(force: boolean = false, isRestore: boolean = false): Promise<boolean> {
+    const requestEpoch = this._sessionEpoch;
     if (!hasAuthToken()) {
       const ready = await waitForSessionReady();
-      if (!ready) {
+      if (!ready || requestEpoch !== this._sessionEpoch) {
         return false;
       }
     }
@@ -1336,8 +1347,9 @@ export const StorageService = {
           'Pragma': 'no-cache',
         },
       });
-      if (!res.ok) return false;
+      if (!res.ok || requestEpoch !== this._sessionEpoch) return false;
       const json = await res.json();
+      if (requestEpoch !== this._sessionEpoch) return false;
       if (json && json.success && json.unchanged) {
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('sepehr-server-sync-success'));
@@ -1895,7 +1907,10 @@ export const StorageService = {
 
       const res = await apiFetch('/api/database/import-sql', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/sql' },
+        headers: {
+          'Content-Type': 'application/sql',
+          'x-confirm-sql-import': 'true',
+        },
         body: sqlContent,
       });
       const data = await res.json();
@@ -3475,14 +3490,16 @@ export const StorageService = {
     let token = prevLink?.token;
 
     if (!token || options?.regenerateToken) {
-      try {
-        const bytes = new Uint8Array(12);
-        crypto.getRandomValues(bytes);
-        const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-        token = `inv_${hex}`;
-      } catch {
-        token = `inv_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 11)}`;
+      if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+        return {
+          success: false,
+          message: 'مرورگر شما از تولید توکن امن پشتیبانی نمی‌کند. لطفاً با مرورگر به‌روز و روی اتصال امن (HTTPS) مجدداً تلاش کنید.',
+        };
       }
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      token = `inv_${hex}`;
     }
 
     const defaultExpiryHours = Number(settings.webInvoiceDefaultExpiryHours) || 0;
@@ -4457,7 +4474,9 @@ export const StorageService = {
         .filter((u) => !userDelSet.has(u.id))
         .map(({ password: _p, pin: _pin, ...u }) => ({ ...u, hasPassword: true }));
 
+    const hasActiveUserSession = Boolean(localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID));
     if (!data) {
+      if (!hasActiveUserSession) return [];
       const clean = sanitizeInitial();
       safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(clean));
       return clean;
@@ -4465,6 +4484,7 @@ export const StorageService = {
     try {
       const users: AppUser[] = JSON.parse(data);
       if (!Array.isArray(users) || users.length === 0) {
+        if (!hasActiveUserSession) return [];
         const clean = sanitizeInitial();
         safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(clean));
         return clean;
@@ -4543,10 +4563,9 @@ export const StorageService = {
       const found = users.find((u) => u.id === activeUserId && u.isActive);
       if (found) return found;
     }
-    // Default to first active admin or first active user
+    // Default fallback without mutating CURRENT_USER_ID (never force a session on read)
     const admin = users.find((u) => u.role === 'admin' && u.isActive) || users.find((u) => u.isActive) || users[0];
     if (admin) {
-      localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, admin.id);
       return admin;
     }
     return initialUsers[0];
@@ -4596,9 +4615,17 @@ export const StorageService = {
   },
 
   logout(): void {
+    this._sessionEpoch += 1;
     this._lastServerRevision = 0;
     this._lastServerChecksum = '';
+    if (this._pushTimer) {
+      clearTimeout(this._pushTimer);
+      this._pushTimer = null;
+    }
+    this._pendingPushPayload = {};
     localStorage.removeItem(STORAGE_KEYS.CURRENT_USER_ID);
+    localStorage.removeItem(STORAGE_KEYS.USERS);
+    localStorage.removeItem(STORAGE_KEYS.ACTIVITY_LOGS);
     localStorage.removeItem(STORAGE_KEYS.USER_MESSAGES);
     localStorage.removeItem(STORAGE_KEYS.MESSAGE_RECIPIENTS);
     localStorage.removeItem(STORAGE_KEYS.PURCHASE_INVOICES);
@@ -4620,9 +4647,14 @@ export const StorageService = {
     const users = this.getUsers();
     const found = users.find((u) => u.id === userId && u.isActive);
     if (found) {
+      const prevActiveId = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
+      if (prevActiveId !== found.id) {
+        this._sessionEpoch += 1;
+      }
       localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, found.id);
       return found;
     }
+    // Never silently fall back to a stale previous user ID
     return this.getActiveUser();
   },
 
@@ -4631,8 +4663,33 @@ export const StorageService = {
   },
 
   setCurrentUser(userOrId: AppUser | string): AppUser {
-    const id = typeof userOrId === 'string' ? userOrId : userOrId.id;
-    return this.setActiveUserId(id);
+    if (typeof userOrId === 'string') {
+      return this.setActiveUserId(userOrId);
+    }
+    const { password: _rawPass, pin: _rawPin, ...safeUser } = userOrId;
+    const sanitizedUser: AppUser = {
+      ...safeUser,
+      fullName: safeUser.fullName || safeUser.name || safeUser.username,
+      name: safeUser.fullName || safeUser.name || safeUser.username,
+      hasPassword: Boolean(safeUser.hasPassword || _rawPass || _rawPin),
+      permissions: normalizeUserPermissions(safeUser.role, safeUser.permissions),
+    };
+    const prevActiveId = localStorage.getItem(STORAGE_KEYS.CURRENT_USER_ID);
+    if (prevActiveId !== sanitizedUser.id) {
+      this._sessionEpoch += 1;
+      // When switching to a different user, replace cached USERS so no stale previous-user entry remains
+      safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify([sanitizedUser]));
+    } else {
+      const existingUsers = this.getUsers();
+      const idx = existingUsers.findIndex((u) => u.id === sanitizedUser.id);
+      const nextUsers =
+        idx >= 0
+          ? existingUsers.map((u, i) => (i === idx ? sanitizedUser : u))
+          : [...existingUsers, sanitizedUser];
+      safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(nextUsers));
+    }
+    localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, sanitizedUser.id);
+    return sanitizedUser;
   },
 
   addUser(userData: Omit<AppUser, 'id' | 'createdAt'>): AppUser {
@@ -5187,7 +5244,7 @@ export const StorageService = {
 
   clearInvoices() {
     const caller = this.getLoggedInUser();
-    if (caller && (caller.role === 'accountant' || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
+    if (caller && (isReadOnlyRole(caller.role) || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
       return;
     }
     const currentInvoices = this.getInvoices();
@@ -5221,7 +5278,7 @@ export const StorageService = {
 
   clearAllData() {
     const caller = this.getLoggedInUser();
-    if (caller && (caller.role === 'accountant' || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
+    if (caller && (isReadOnlyRole(caller.role) || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
       return;
     }
     const counts = {
@@ -5400,8 +5457,8 @@ export const StorageService = {
         ...(params.metadata ? { metadata: params.metadata } : {}),
       };
 
-      // Strictly respect read-only accountant rule
-      if (activeUser?.role === 'accountant') {
+      // Strictly respect read-only accountant & warehouse roles
+      if (isReadOnlyRole(activeUser?.role)) {
         return newLog;
       }
 
@@ -5995,7 +6052,7 @@ export const StorageService = {
 
   importAllData(jsonString: string, selectedModules?: string[]): boolean {
     const caller = this.getLoggedInUser();
-    if (caller && (caller.role === 'accountant' || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
+    if (caller && (isReadOnlyRole(caller.role) || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
       return false;
     }
     try {
@@ -6190,7 +6247,7 @@ export const StorageService = {
 
   resetToDefaults() {
     const caller = this.getLoggedInUser();
-    if (caller && (caller.role === 'accountant' || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
+    if (caller && (isReadOnlyRole(caller.role) || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
       return;
     }
     const emptyTombstones: AppTombstones = {

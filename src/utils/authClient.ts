@@ -6,6 +6,8 @@ export const AUTH_EXPIRED_EVENT = 'factor-auth-expired';
 // Hold Bearer session token strictly in JS memory; HttpOnly cookie restores sessions across reloads via /api/auth/me
 let inMemoryAuthToken: string | null = null;
 let inFlightSessionVerification: Promise<{ valid: boolean; user?: AppUser; networkError?: boolean }> | null = null;
+let pendingLogoutPromise: Promise<void> | null = null;
+let sessionEpoch = 0;
 let bootstrapSettled = false;
 
 export function markSessionBootstrapSettled() {
@@ -80,10 +82,10 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     return globalThis.fetch(input, init);
   }
 
-  const token = getAuthToken();
+  const requestToken = getAuthToken();
   const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
-  if (token && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${token}`);
+  if (requestToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${requestToken}`);
   }
 
   const response = await globalThis.fetch(input, {
@@ -100,7 +102,9 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       urlStr.includes('/api/auth/switch-user') ||
       urlStr.includes('/api/public/');
 
-    if (!isPublicOrAuthEndpoint && getAuthToken()) {
+    // Only expire the session if this 401 belongs to the currently active token
+    if (!isPublicOrAuthEndpoint && requestToken && getAuthToken() === requestToken) {
+      sessionEpoch += 1;
       setAuthToken(null);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
@@ -225,16 +229,28 @@ export interface ServerAuthResult {
 
 export async function loginWithServer(username: string, password: string): Promise<ServerAuthResult> {
   try {
+    // Wait for any in-flight logout to finish so it cannot clear the cookie issued by this login
+    if (pendingLogoutPromise) {
+      await pendingLogoutPromise;
+    }
+    const epochBefore = sessionEpoch;
     const res = await apiFetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify({ username, password }),
     });
     const data = await res.json().catch(() => ({}));
+    if (epochBefore !== sessionEpoch) {
+      return {
+        success: false,
+        message: 'نشست تغییر کرده است. لطفاً مجدداً تلاش کنید.',
+      };
+    }
     if (res.ok && data?.success && data?.user) {
-      if (data.token) {
-        setAuthToken(data.token);
-      }
+      sessionEpoch += 1;
+      inFlightSessionVerification = null;
+      setAuthToken(data.token || null);
       bootstrapSettled = true;
       return {
         success: true,
@@ -264,16 +280,27 @@ export async function switchUserWithServer(payload: {
   directAdminSwitch?: boolean;
 }): Promise<ServerAuthResult> {
   try {
+    if (pendingLogoutPromise) {
+      await pendingLogoutPromise;
+    }
+    const epochBefore = sessionEpoch;
     const res = await apiFetch('/api/auth/switch-user', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
+    if (epochBefore !== sessionEpoch) {
+      return {
+        success: false,
+        message: 'نشست تغییر کرده است. لطفاً مجدداً تلاش کنید.',
+      };
+    }
     if (res.ok && data?.success && data?.user) {
-      if (data.token) {
-        setAuthToken(data.token);
-      }
+      sessionEpoch += 1;
+      inFlightSessionVerification = null;
+      setAuthToken(data.token || null);
       bootstrapSettled = true;
       return {
         success: true,
@@ -300,9 +327,13 @@ export async function verifySessionWithServer(): Promise<{ valid: boolean; user?
   if (inFlightSessionVerification) {
     return inFlightSessionVerification;
   }
-  inFlightSessionVerification = (async () => {
+  const verifyEpoch = sessionEpoch;
+  const currentPromise = (async () => {
     try {
       const res = await apiFetch('/api/auth/me', { cache: 'no-store' });
+      if (verifyEpoch !== sessionEpoch) {
+        return { valid: false };
+      }
       if (res.status === 401) {
         setAuthToken(null);
         return { valid: false };
@@ -311,6 +342,9 @@ export async function verifySessionWithServer(): Promise<{ valid: boolean; user?
         return { valid: false };
       }
       const data = await res.json();
+      if (verifyEpoch !== sessionEpoch) {
+        return { valid: false };
+      }
       if (data?.success && data?.user) {
         if (data.token) {
           setAuthToken(data.token);
@@ -321,20 +355,47 @@ export async function verifySessionWithServer(): Promise<{ valid: boolean; user?
     } catch {
       return { valid: false, networkError: true };
     } finally {
-      bootstrapSettled = true;
-      inFlightSessionVerification = null;
+      if (verifyEpoch === sessionEpoch) {
+        bootstrapSettled = true;
+      }
+      if (inFlightSessionVerification === currentPromise) {
+        inFlightSessionVerification = null;
+      }
     }
   })();
-  return inFlightSessionVerification;
+  inFlightSessionVerification = currentPromise;
+  return currentPromise;
 }
 
 export async function logoutFromServer(): Promise<void> {
-  try {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
-  } catch {
-    // ignore network failure on logout
-  } finally {
-    setAuthToken(null);
-    bootstrapSettled = true;
-  }
+  const outgoingToken = getAuthToken();
+  // Synchronously invalidate client auth state before awaiting network logout
+  sessionEpoch += 1;
+  inFlightSessionVerification = null;
+  setAuthToken(null);
+  bootstrapSettled = true;
+
+  const logoutTask = (async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (outgoingToken) {
+        headers['Authorization'] = `Bearer ${outgoingToken}`;
+      }
+      await globalThis.fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers,
+      });
+    } catch {
+      // ignore network failure on logout
+    } finally {
+      if (pendingLogoutPromise === logoutTask) {
+        pendingLogoutPromise = null;
+      }
+    }
+  })();
+
+  pendingLogoutPromise = logoutTask;
+  return logoutTask;
 }

@@ -1013,6 +1013,7 @@ export async function executeRawSql(sqlContent: string): Promise<{ success: bool
   try {
     client = await currentPool.connect();
     await client.query('BEGIN');
+    await client.query("SET LOCAL statement_timeout = '30s'");
     await client.query(sqlContent);
     await client.query('COMMIT');
     return { success: true, message: 'اسکریپت پایگاه داده با موفقیت بر روی mana_db اجرا شد.' };

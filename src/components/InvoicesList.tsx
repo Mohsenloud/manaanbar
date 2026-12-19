@@ -174,6 +174,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
   const [conversionNewNumber, setConversionNewNumber] = useState<string>('');
 
   const isReadOnly = isReadOnlyUser(currentUser);
+  const isWarehouse = currentUser?.role === 'warehouse';
   const canManageShareLinks =
     !isReadOnly &&
     Boolean(
@@ -630,7 +631,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
 
                 <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
 
-                {/* 3. خلاصه آمار مالی */}
+                {/* 3. خلاصه آمار */}
                 <button
                   type="button"
                   id="invoices-toggle-stats-btn"
@@ -644,7 +645,11 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <BarChart3 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
-                    <span>{showStats ? 'پنهان‌سازی آمار مالی' : 'نمایش خلاصه آمار مالی'}</span>
+                    <span>
+                      {isWarehouse
+                        ? showStats ? 'پنهان‌سازی خلاصه تعداد' : 'نمایش خلاصه تعداد اسناد'
+                        : showStats ? 'پنهان‌سازی آمار مالی' : 'نمایش خلاصه آمار مالی'}
+                    </span>
                   </div>
                   <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${showStats ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}>
                     {showStats ? 'روشن' : 'خاموش'}
@@ -766,8 +771,48 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
         </div>
       )}
 
-      {/* 2. Collapsible Slim Financial Stats Strip */}
+      {/* 2. Collapsible Slim Stats Strip */}
       {showStats && (
+        isWarehouse ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 animate-in fade-in duration-150">
+            <div
+              onClick={() => {
+                setStatusFilter('all');
+                setDocTypeFilter('all');
+              }}
+              className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xs hover:border-slate-300 transition-all cursor-pointer flex items-center justify-between"
+            >
+              <div>
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">تعداد کل اسناد</div>
+                <div className="text-base font-black text-slate-900 dark:text-slate-100 mt-0.5 font-mono">
+                  {toPersianDigits(invoices.length)} سند
+                </div>
+              </div>
+            </div>
+            <div
+              onClick={() => setDocTypeFilter('regular')}
+              className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xs hover:border-emerald-300 dark:hover:border-emerald-700 transition-all cursor-pointer flex items-center justify-between"
+            >
+              <div>
+                <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">فاکتورهای تایید شده</div>
+                <div className="text-base font-black text-emerald-700 dark:text-emerald-300 mt-0.5 font-mono">
+                  {toPersianDigits(regularInvoicesCount)} فاکتور
+                </div>
+              </div>
+            </div>
+            <div
+              onClick={() => setDocTypeFilter('proforma')}
+              className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xs hover:border-indigo-300 dark:hover:border-indigo-700 transition-all cursor-pointer flex items-center justify-between"
+            >
+              <div>
+                <div className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300">پیش‌فاکتورها</div>
+                <div className="text-base font-black text-indigo-700 dark:text-indigo-300 mt-0.5 font-mono">
+                  {toPersianDigits(proformaInvoicesCount)} پیش‌فاکتور
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 animate-in fade-in duration-150">
           <div 
             onClick={() => {
@@ -817,6 +862,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
             </span>
           </div>
         </div>
+        )
       )}
 
       {/* 3. Main Data Container */}
@@ -946,7 +992,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               )}
             </div>
 
-            {/* 2. Status Dropdown */}
+            {/* 2. Status Dropdown (Hidden for non-financial warehouse role) */}
+            {!isWarehouse && (
             <div className="relative min-w-0 sm:shrink-0" ref={statusDropdownRef}>
               <button
                 type="button"
@@ -1066,6 +1113,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 </div>
               )}
             </div>
+            )}
 
             {/* 3. Creator Filter Dropdown */}
             {availableCreators.length > 0 && (
@@ -1151,9 +1199,9 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               >
                 <option value="date-desc">جدیدترین تاریخ</option>
                 <option value="date-asc">قدیمی‌ترین تاریخ</option>
-                <option value="total-desc">بیشترین مبلغ</option>
-                <option value="total-asc">کمترین مبلغ</option>
-                <option value="debt-desc">بیشترین مانده طلب</option>
+                {!isWarehouse && <option value="total-desc">بیشترین مبلغ</option>}
+                {!isWarehouse && <option value="total-asc">کمترین مبلغ</option>}
+                {!isWarehouse && <option value="debt-desc">بیشترین مانده طلب</option>}
                 <option value="customer-asc">نام خریدار</option>
               </select>
               <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1276,6 +1324,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                       </span>
                     </div>
 
+                    {!isWarehouse && (
                     <span
                       className={`px-2 py-0.5 rounded-full font-bold text-[10px] flex items-center gap-1 border shrink-0 whitespace-nowrap ${
                         isPaid
@@ -1287,23 +1336,30 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                     >
                       {isPaid ? 'تسویه کامل' : isPartial ? 'بیعانه' : 'نسیه'}
                     </span>
+                    )}
                   </div>
 
-                  {/* Row 2: Full-width Customer Name & Wrapped Amounts */}
+                  {/* Row 2: Full-width Customer Name & Wrapped Amounts (or Item Count for Warehouse) */}
                   <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1.5 min-w-0">
                     <div className="font-bold text-slate-900 dark:text-slate-100 text-[13px] leading-snug break-words" title={inv.customerName}>
                       {inv.customerName}
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums">
-                      <span className="font-black font-mono text-slate-800 dark:text-slate-100 whitespace-nowrap">
-                        {formatPrice(inv.finalTotal, settings.currency)}
-                      </span>
-                      {!isPaid && (
-                        <span className="text-[10.5px] text-rose-600 dark:text-rose-400 font-bold font-mono whitespace-nowrap">
-                          مانده: {formatPrice(remainingDebt, settings.currency)}
+                    {isWarehouse ? (
+                      <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        <span>{toPersianDigits(inv.items?.length || 0)} ردیف کالا</span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                        <span className="font-black font-mono text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                          {formatPrice(inv.finalTotal, settings.currency)}
                         </span>
-                      )}
-                    </div>
+                        {!isPaid && (
+                          <span className="text-[10.5px] text-rose-600 dark:text-rose-400 font-bold font-mono whitespace-nowrap">
+                            مانده: {formatPrice(remainingDebt, settings.currency)}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Row 3: Dedicated Non-Overlapping Actions Bar */}
@@ -1356,7 +1412,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 <th className="py-3 px-3 font-bold">خریدار / مشتری</th>
                 <th className="py-3 px-3 font-bold">ثبت‌کننده</th>
                 <th className="py-3 px-3 font-bold">تاریخ</th>
-                <th className="py-3 px-3 font-bold text-left">مبلغ کل و وضعیت</th>
+                <th className="py-3 px-3 font-bold text-left">{isWarehouse ? 'تعداد اقلام' : 'مبلغ کل و وضعیت'}</th>
                 <th className="py-3 px-3 font-bold text-center w-36">عملیات</th>
               </tr>
             </thead>
@@ -1458,8 +1514,13 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                         {toPersianDigits(inv.date)}
                       </td>
 
-                      {/* Amount & Status */}
+                      {/* Amount & Status (or Item Count for Warehouse) */}
                       <td className="py-3 px-3 text-left whitespace-nowrap font-['Vazirmatn']">
+                        {isWarehouse ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-[11px] font-mono">
+                            {toPersianDigits(inv.items?.length || 0)} ردیف
+                          </span>
+                        ) : (
                         <div className="flex items-center justify-end gap-2">
                           <div className="text-left">
                             <span className="font-black text-slate-900 dark:text-slate-100 text-xs font-mono block">
@@ -1483,6 +1544,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                             {isPaid ? 'تسویه' : isPartial ? 'بیعانه' : 'نسیه'}
                           </span>
                         </div>
+                        )}
                       </td>
 
                       {/* Actions */}
@@ -1549,22 +1611,28 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               <span>
                 تعداد کل: <strong className="text-slate-900 dark:text-slate-100 font-mono">{toPersianDigits(filteredInvoices.length)}</strong> فقره سند
               </span>
-              <span className="hidden sm:inline text-slate-300">|</span>
-              <span className="hidden sm:inline">
-                جمع وصول شده: <strong className="text-emerald-700 dark:text-emerald-300 font-bold">{formatPrice(filteredSummary.totalCollected, settings.currency)}</strong>
-              </span>
+              {!isWarehouse && (
+                <>
+                  <span className="hidden sm:inline text-slate-300">|</span>
+                  <span className="hidden sm:inline">
+                    جمع وصول شده: <strong className="text-emerald-700 dark:text-emerald-300 font-bold">{formatPrice(filteredSummary.totalCollected, settings.currency)}</strong>
+                  </span>
+                </>
+              )}
             </div>
 
-            <div className="flex items-center gap-3">
-              {filteredSummary.totalDebt > 0 && (
-                <span className="text-amber-800 dark:text-amber-300 font-bold">
-                  مانده طلب فیلترشده: {formatPrice(filteredSummary.totalDebt, settings.currency)}
-                </span>
-              )}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 px-3 py-1.5 rounded-xl font-bold text-slate-900 dark:text-slate-100 shadow-2xs">
-                جمع کل مبلغ فیلترشده: <span className="font-black text-emerald-800 dark:text-emerald-300 font-mono">{formatPrice(filteredSummary.totalAmount, settings.currency)}</span>
+            {!isWarehouse && (
+              <div className="flex items-center gap-3">
+                {filteredSummary.totalDebt > 0 && (
+                  <span className="text-amber-800 dark:text-amber-300 font-bold">
+                    مانده طلب فیلترشده: {formatPrice(filteredSummary.totalDebt, settings.currency)}
+                  </span>
+                )}
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 px-3 py-1.5 rounded-xl font-bold text-slate-900 dark:text-slate-100 shadow-2xs">
+                  جمع کل مبلغ فیلترشده: <span className="font-black text-emerald-800 dark:text-emerald-300 font-mono">{formatPrice(filteredSummary.totalAmount, settings.currency)}</span>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
       </div>

@@ -1513,7 +1513,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                             fontSize: `${liveTableHeaderFontSize}px`
                           }}
                         >
-                          قیمت واحد ({settings.currency})
+                          قیمت واحد ({activeSettings.currency})
                         </th>
                         {currentPrintLayout.showItemDiscountCol !== false && (
                           <th 
@@ -1545,7 +1545,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                             fontSize: `${liveTableHeaderFontSize}px`
                           }}
                         >
-                          {isOfficial ? `قیمت کل (${settings.currency})` : `مبلغ کل (${settings.currency})`}
+                          {isOfficial ? `قیمت کل (${activeSettings.currency})` : `مبلغ کل (${activeSettings.currency})`}
                         </th>
                       </tr>
                     </thead>

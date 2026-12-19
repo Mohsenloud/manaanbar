@@ -238,6 +238,10 @@ export function getPrintLayoutCssRules(
     ${containerSelector} .invoice-totals-box .invoice-payable-highlight,
     ${containerSelector} .invoice-totals-box .invoice-payable-highlight * {
       font-size: calc(var(--print-totals-size, 13px) + 1px) !important;
+      background-color: #ffffff !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      font-weight: 900 !important;
     }
     ${containerSelector} .invoice-notes,
     ${containerSelector} .invoice-footer-terms {

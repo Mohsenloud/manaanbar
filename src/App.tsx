@@ -216,11 +216,16 @@ export default function App() {
     setUsers(loadedUsers);
 
     if (preserveCurrentUser) {
-      setCurrentUser((prev) => {
-        const target = prev || StorageService.getLoggedInUser();
-        if (!target) return null;
-        return loadedUsers.find((u) => u.id === target.id && u.isActive) || null;
-      });
+      const activeId = localStorage.getItem('factor_app_current_user_id_v1');
+      if (!activeId) {
+        setCurrentUser(null);
+      } else {
+        setCurrentUser((prev) => {
+          const target = prev && prev.id === activeId ? prev : StorageService.getLoggedInUser();
+          if (!target) return null;
+          return loadedUsers.find((u) => u.id === target.id && u.isActive) || null;
+        });
+      }
     }
   };
 
@@ -282,6 +287,12 @@ export default function App() {
       setIsLoginMessagesModalOpen(false);
       setUserMessages([]);
       setMessageRecipients([]);
+      setComposeMessageRequest(null);
+      setUsers([]);
+      setViewingInvoice(null);
+      setEditingInvoice(null);
+      setIsSettingsOpen(false);
+      setIsMobileSidebarOpen(false);
       setCurrentUser(null);
       setIsLoginModalOpen(false);
       setLoginTargetUser(null);
@@ -309,15 +320,23 @@ export default function App() {
     // Verify existing session with server (or load public branding for login screen)
     const cachedUser = StorageService.getLoggedInUser();
     if (cachedUser) {
+      const mountEpoch = StorageService.getSessionEpoch();
       verifySessionWithServer().then((res) => {
+        if (StorageService.getSessionEpoch() !== mountEpoch) return;
         if (res.valid && res.user) {
-          setCurrentUser(res.user);
-          StorageService.setCurrentUser(res.user);
-          StorageService.syncFromServer(true).then(() => loadData(true));
+          const normalized = StorageService.setCurrentUser(res.user);
+          setCurrentUser(normalized);
+          const verifySyncEpoch = StorageService.getSessionEpoch();
+          StorageService.syncFromServer(true).then(() => {
+            if (StorageService.getSessionEpoch() === verifySyncEpoch) {
+              loadData(true);
+            }
+          });
           fetchUserMessages().catch(() => {});
         } else if (!res.networkError) {
           // Stale or pre-hardening localStorage session without valid server token
           StorageService.logout();
+          setUsers([]);
           setCurrentUser(null);
           fetchAuthBootstrap().then((branding) => {
             if (branding) {
@@ -2757,26 +2776,37 @@ export default function App() {
   };
 
   const handleLoginSuccess = (user: AppUser) => {
-    lastPopupUserIdRef.current = user.id;
+    const normalizedUser = StorageService.setCurrentUser(user);
+    const loginEpoch = StorageService.getSessionEpoch();
+
+    lastPopupUserIdRef.current = normalizedUser.id;
     lastAutoPopupMessageIdsRef.current = new Set();
     setIsLoginMessagesModalOpen(false);
-
-    setCurrentUser(user);
-    StorageService.setCurrentUser(user);
+    setUserMessages([]);
+    setMessageRecipients([]);
+    setComposeMessageRequest(null);
+    setViewingInvoice(null);
+    setEditingInvoice(null);
+    setIsSettingsOpen(false);
+    setIsMobileSidebarOpen(false);
+    setUsers([normalizedUser]);
+    setCurrentUser(normalizedUser);
     setIsLoginModalOpen(false);
     setLoginTargetUser(null);
 
     // Pull authoritative server state (including server-recorded login audit entry & user messages) right after login
     StorageService.syncFromServer(true).then(() => {
-      loadData(true);
+      if (StorageService.getSessionEpoch() === loginEpoch) {
+        loadData(true);
+      }
     });
     fetchUserMessages().catch(() => {});
 
     // Intelligently route user to the primary view matching their granted permissions
-    const landingTab = getDefaultTabForUser(user, settings);
+    const landingTab = getDefaultTabForUser(normalizedUser, settings);
     setActiveTab(landingTab);
 
-    showToast(`ورود موفقیت‌آمیز بود. خوش آمدید «${user.fullName}» (${user.roleTitle || user.role}).`);
+    showToast(`ورود موفقیت‌آمیز بود. خوش آمدید «${normalizedUser.fullName}» (${normalizedUser.roleTitle || normalizedUser.role}).`);
   };
 
   const handleLogout = () => {
@@ -2788,6 +2818,11 @@ export default function App() {
     setUserMessages([]);
     setMessageRecipients([]);
     setComposeMessageRequest(null);
+    setUsers([]);
+    setViewingInvoice(null);
+    setEditingInvoice(null);
+    setIsSettingsOpen(false);
+    setIsMobileSidebarOpen(false);
     setCurrentUser(null);
     setLoginTargetUser(null);
     setIsLoginModalOpen(false);

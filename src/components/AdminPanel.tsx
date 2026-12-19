@@ -6094,6 +6094,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">در صورت غیرفعال کردن، اقلام تطبیق‌یافته بلافاصله موجودی را افزایش می‌دهند</span>
                     </div>
                   </label>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 cursor-pointer text-xs text-slate-700 dark:text-slate-200 md:col-span-2">
+                    <input
+                      type="checkbox"
+                      id="ai-plate-ocr-enabled-checkbox"
+                      checked={formData.aiPlateOcrEnabled !== false}
+                      onChange={(e) => setFormData(prev => ({ ...prev, aiPlateOcrEnabled: e.target.checked }))}
+                      className="w-4 h-4 mt-0.5 rounded text-emerald-600 dark:text-emerald-400 focus:ring-emerald-500 border-slate-300 dark:border-slate-600"
+                    />
+                    <div>
+                      <span className="font-bold text-slate-900 dark:text-slate-100 block">خواندن خودکار پلاک با عکس در پنجره تحویل بار</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">از همین تنظیمات هوش مصنوعی برای تشخیص شماره پلاک، نوع و رنگ خودرو استفاده می‌شود (تصویر پلاک در حواله ذخیره نمی‌شود)</span>
+                    </div>
+                  </label>
                 </div>
               </div>
 

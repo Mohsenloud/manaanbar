@@ -158,12 +158,14 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     };
   }, [currentUser]);
 
-  const isReadOnly = currentUser?.role === 'accountant';
-  const canReports = Boolean(userPerms.canViewReports && settings.enableReports !== false);
+  const isWarehouse = currentUser?.role === 'warehouse';
+  const isReadOnly = currentUser?.role === 'accountant' || isWarehouse;
+  const canReports = Boolean(!isWarehouse && userPerms.canViewReports && settings.enableReports !== false);
   const canInvoice = Boolean(!isReadOnly && userPerms.canCreateInvoice);
   const canInvoicesList = Boolean(userPerms.canViewInvoices);
   const canInventory = Boolean(!isReadOnly && userPerms.canManageInventory && settings.enableInventory !== false);
-  const canCustomers = Boolean(userPerms.canManageCustomers && settings.enableCustomers !== false);
+  const canViewInventoryTab = Boolean(isTabPermitted('inventory', currentUser, settings));
+  const canCustomers = Boolean(!isWarehouse && userPerms.canManageCustomers && settings.enableCustomers !== false);
   const canRecordCustomerDeposit = Boolean(!isReadOnly && (canCustomers || canInvoice || userPerms.canAccessAdmin));
   const canAdmin = Boolean(!isReadOnly && (userPerms.canAccessAdmin || userPerms.canManageUsers));
   const canCreatePurchase = Boolean(
@@ -252,18 +254,20 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     return invoices.filter((inv) => isCancelledInvoiceNote(inv.notes));
   }, [invoices]);
 
-  // Financial Metrics for Charts tab
+  // Financial Metrics for Charts tab (skipped completely for warehouse role)
   const totalRevenue = useMemo(() => {
+    if (isWarehouse) return 0;
     return invoices
       .filter((inv) => !inv.isProforma)
       .reduce((sum, inv) => sum + (inv.finalTotal || 0), 0);
-  }, [invoices]);
+  }, [invoices, isWarehouse]);
 
   const todayRevenue = useMemo(() => {
+    if (isWarehouse) return 0;
     return invoices
       .filter((inv) => inv.date === currentDate && !inv.isProforma)
       .reduce((sum, inv) => sum + (inv.finalTotal || 0), 0);
-  }, [invoices, currentDate]);
+  }, [invoices, currentDate, isWarehouse]);
 
   const todayInvoices = useMemo(() => {
     return invoices.filter((inv) => inv.date === currentDate && !inv.isProforma);
@@ -283,8 +287,15 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     return recentInvoices.slice(0, 5);
   }, [invoices, recentInvoices, recentInvoicesFilter]);
 
-  // Customer Receivables (مطالبات و بدهی مشتریان)
+  // Customer Receivables (مطالبات و بدهی مشتریان - skipped completely for warehouse role)
   const { totalCustomerReceivables, debtorCustomersCount, topDebtors } = useMemo(() => {
+    if (isWarehouse) {
+      return {
+        totalCustomerReceivables: 0,
+        debtorCustomersCount: 0,
+        topDebtors: [] as Array<{ customer: Customer; balance: number }>,
+      };
+    }
     const allTxns = transactions ?? StorageService.getCustomerTransactions();
     let totalReceivables = 0;
     let debtorCount = 0;
@@ -306,16 +317,33 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
       debtorCustomersCount: debtorCount,
       topDebtors: debtorList.slice(0, 5),
     };
-  }, [customers, invoices, transactions]);
+  }, [customers, invoices, transactions, isWarehouse]);
 
-  // Warehouse inventory valuation (ارزش ریالی انبار با محاسبه دقیق تنوع‌ها)
+  // Warehouse inventory valuation (ارزش ریالی انبار - skipped completely for warehouse role)
   const totalInventoryValuation = useMemo(() => {
+    if (isWarehouse) return 0;
     return products.reduce((sum, p) => sum + getProductBuyValuation(p), 0);
-  }, [products]);
+  }, [products, isWarehouse]);
 
   const lowStockProducts = useMemo(() => {
     return products.filter((p) => isProductLowStock(p));
   }, [products]);
+
+  const outOfStockProducts = useMemo(() => {
+    return products.filter((p) => getProductEffectiveStock(p) <= 0);
+  }, [products]);
+
+  const totalPhysicalUnits = useMemo(() => {
+    return products.reduce((sum, p) => sum + Math.max(0, getProductEffectiveStock(p)), 0);
+  }, [products]);
+
+  const pendingInboundReceiptsCount = useMemo(() => {
+    return inboundReceipts.filter((r) => r.status === 'pending_verification').length;
+  }, [inboundReceipts]);
+
+  const confirmedInboundReceiptsCount = useMemo(() => {
+    return inboundReceipts.filter((r) => r.status === 'confirmed').length;
+  }, [inboundReceipts]);
 
   // Stock audit adjustments local state
   const [auditQuantities, setAuditQuantities] = useState<Record<string, number>>({});
@@ -760,6 +788,304 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     setAuditSuccessMsg(`موجودی «${label}» به ${toPersianDigits(count)} اصلاح شد.`);
     auditTimerRef.current = setTimeout(() => setAuditSuccessMsg(''), 3000);
   };
+
+  // Dedicated ultra-concise, strictly non-financial dashboard for Warehouse role
+  if (isWarehouse) {
+    return (
+      <div className="w-full max-w-6xl mx-auto flex flex-col space-y-4 select-none pb-8">
+        {/* Compact Header */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70 flex items-center justify-center shrink-0">
+              <Warehouse className="w-5 h-5 stroke-[2.2]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
+                خلاصه وضعیت انبار
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                {defaultWarehouse?.name || 'انبار مرکزی'} · {toPersianDigits(currentDate)}
+              </p>
+            </div>
+          </div>
+
+          {canViewInventoryTab && (
+            <button
+              type="button"
+              id="warehouse-dashboard-open-inventory"
+              onClick={() => onNavigate('inventory')}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+            >
+              <Boxes className="w-4 h-4" />
+              <span>مشاهده موجودی انبار</span>
+            </button>
+          )}
+        </div>
+
+        {/* 4 Concise Quantity-Only KPI Cards (ZERO Financial Data) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div
+            onClick={() => canViewInventoryTab && onNavigate('inventory')}
+            className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-colors ${
+              canViewInventoryTab ? 'cursor-pointer hover:border-amber-300 dark:hover:border-amber-700' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">اقلام ثبت‌شده</span>
+              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
+                <Package className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="text-xl font-black text-slate-900 dark:text-slate-100 font-mono tabular-nums">
+                {toPersianDigits(products.length)} <span className="text-xs font-bold text-slate-400">قلم</span>
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                مجموع موجودی: {formatNumber(totalPhysicalUnits)} واحد
+              </div>
+            </div>
+          </div>
+
+          <div
+            onClick={() => canViewInventoryTab && onNavigate('inventory')}
+            className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs p-4 flex flex-col justify-between transition-colors ${
+              lowStockProducts.length > 0
+                ? 'border-amber-300 dark:border-amber-800/80'
+                : 'border-slate-200/90 dark:border-slate-700/80'
+            } ${canViewInventoryTab ? 'cursor-pointer hover:border-amber-400 dark:hover:border-amber-700' : ''}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">کسری موجودی</span>
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  lowStockProducts.length > 0
+                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
+                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {lowStockProducts.length > 0 ? (
+                  <AlertTriangle className="w-4 h-4" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+              </div>
+            </div>
+            <div className="mt-3">
+              <div
+                className={`text-xl font-black font-mono tabular-nums ${
+                  lowStockProducts.length > 0
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {toPersianDigits(lowStockProducts.length)} <span className="text-xs font-bold text-slate-400">قلم</span>
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                {lowStockProducts.length > 0 ? 'رسیده به حداقل نقطه سفارش' : 'همه اقلام در وضعیت مناسب'}
+              </div>
+            </div>
+          </div>
+
+          <div
+            onClick={() => canViewInventoryTab && onNavigate('inventory')}
+            className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs p-4 flex flex-col justify-between transition-colors ${
+              outOfStockProducts.length > 0
+                ? 'border-rose-300 dark:border-rose-800/80'
+                : 'border-slate-200/90 dark:border-slate-700/80'
+            } ${canViewInventoryTab ? 'cursor-pointer hover:border-rose-400 dark:hover:border-rose-700' : ''}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">اقلام ناموجود</span>
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                  outOfStockProducts.length > 0
+                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Boxes className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-3">
+              <div
+                className={`text-xl font-black font-mono tabular-nums ${
+                  outOfStockProducts.length > 0
+                    ? 'text-rose-700 dark:text-rose-300'
+                    : 'text-slate-900 dark:text-slate-100'
+                }`}
+              >
+                {toPersianDigits(outOfStockProducts.length)} <span className="text-xs font-bold text-slate-400">قلم</span>
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                کالاهای با موجودی صفر
+              </div>
+            </div>
+          </div>
+
+          <div
+            onClick={() => canPurchases && onNavigate('purchases')}
+            className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-colors ${
+              canPurchases ? 'cursor-pointer hover:border-teal-300 dark:hover:border-teal-700' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">حواله‌های ورود</span>
+              <div className="w-8 h-8 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                <Truck className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="text-xl font-black text-teal-700 dark:text-teal-300 font-mono tabular-nums">
+                {toPersianDigits(pendingInboundReceiptsCount)} <span className="text-xs font-bold text-slate-400">منتظر</span>
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                تأییدشده: {toPersianDigits(confirmedInboundReceiptsCount)} حواله
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 2-Column Compact Body: Alerts & Quick Access */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Low-Stock Operational Alerts (Quantities Only) */}
+          <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 space-y-3">
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 ${
+                    lowStockProducts.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                />
+                <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                  اقلام نزدیک به اتمام ({toPersianDigits(lowStockProducts.length)})
+                </h3>
+              </div>
+              {canViewInventoryTab && lowStockProducts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('inventory')}
+                  className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                >
+                  مشاهده همه
+                </button>
+              )}
+            </div>
+
+            {lowStockProducts.length === 0 ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/35 rounded-xl border border-emerald-200/70 dark:border-emerald-800/60">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>وضعیت موجودی اقلام مطلوب است؛ هیچ کالایی در نقطه بحرانی نیست.</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {lowStockProducts.slice(0, 6).map((p) => {
+                  const qty = getProductEffectiveStock(p);
+                  return (
+                    <div
+                      key={`wh-low-${p.id}`}
+                      className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-800 dark:text-slate-100 block truncate">
+                          {p.name}
+                        </span>
+                        {p.code && (
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            کد: {toPersianDigits(p.code)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-left shrink-0">
+                        <span
+                          className={`font-black font-mono tabular-nums ${
+                            qty <= 0
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {formatNumber(qty)} {p.unit}
+                        </span>
+                        <span className="block text-[10px] text-slate-400 font-medium">
+                          حداقل: {toPersianDigits(p.minStockAlert)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Quick Warehouse Navigation (No Financial Text or Links) */}
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 space-y-2.5">
+            <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+              دسترسی سریع
+            </h3>
+
+            {canViewInventoryTab && (
+              <button
+                type="button"
+                onClick={() => onNavigate('inventory')}
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-amber-300 dark:hover:border-amber-700 hover:bg-amber-50/50 dark:hover:bg-amber-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Boxes className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>انبار و موجودی کالاها</span>
+                </span>
+                <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+            )}
+
+            {canViewInventoryTab && settings?.enableDirectTransfers !== false && (
+              <button
+                type="button"
+                onClick={() => onNavigate('direct-transfers')}
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-teal-300 dark:hover:border-teal-700 hover:bg-teal-50/50 dark:hover:bg-teal-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <ArrowLeftRight className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <span>خروج و ورود بدون فاکتور</span>
+                </span>
+                <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+            )}
+
+            {canPurchases && (
+              <button
+                type="button"
+                onClick={() => onNavigate('purchases')}
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-sky-300 dark:hover:border-sky-700 hover:bg-sky-50/50 dark:hover:bg-sky-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Truck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                  <span>اسناد ورود کالا</span>
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {toPersianDigits(inboundReceipts.length)}
+                </span>
+              </button>
+            )}
+
+            {canInvoicesList && (
+              <button
+                type="button"
+                onClick={() => onNavigate('invoices')}
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <span>سفارشات و حواله‌های خروج</span>
+                </span>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {toPersianDigits(confirmedInvoices.length)}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col space-y-4 sm:space-y-6 select-none pb-8">

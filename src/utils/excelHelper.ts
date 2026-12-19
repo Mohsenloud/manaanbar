@@ -1,4 +1,11 @@
-import * as XLSX from 'xlsx';
+import {
+  ExcelWorkSheet,
+  createExcelWorkbook,
+  createSheetFromObjects,
+  appendSheet,
+  downloadExcelWorkbook,
+  readSpreadsheetRows,
+} from './excelWorkbook';
 import { Product, ProductVariant, Customer, Invoice, ExitSlipData, CustomerTransaction, CustomerLedgerEntry, StoreSettings, DirectTransfer } from '../types';
 import { getCurrentJalaliDate } from './jalali';
 import { generateNextProductCode } from './codeGenerator';
@@ -90,15 +97,15 @@ export function sanitizeExcelRow<T extends Record<string, any>>(row: T): T {
   return out as T;
 }
 
-export function safeJsonToSheet(rows: Record<string, any>[]): XLSX.WorkSheet {
-  return XLSX.utils.json_to_sheet((rows || []).map(sanitizeExcelRow));
+export function safeJsonToSheet(rows: Record<string, any>[]): ExcelWorkSheet {
+  return createSheetFromObjects((rows || []).map(sanitizeExcelRow));
 }
 
 /**
  * GENERATE SAMPLE EXCEL TEMPLATE FOR PRODUCTS (with variants example)
  */
 export function generateProductExcelTemplate(currency = 'تومان'): void {
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const unitLabel = currency || 'تومان';
   const buyKey = `قیمت خرید (${unitLabel})`;
   const sellKey = `قیمت فروش (${unitLabel})`;
@@ -189,17 +196,17 @@ export function generateProductExcelTemplate(currency = 'تومان'): void {
     { wch: 35 }, // توضیحات
   ];
 
-  XLSX.utils.book_append_sheet(wb, ws, 'لیست_کالاها');
+  appendSheet(wb, ws, 'لیست_کالاها');
 
   // Download file
-  XLSX.writeFile(wb, 'قالب_اکسل_ورود_کالاها_با_تنوع.xlsx');
+  downloadExcelWorkbook(wb, 'قالب_اکسل_ورود_کالاها_با_تنوع.xlsx');
 }
 
 /**
  * GENERATE SAMPLE EXCEL TEMPLATE FOR CUSTOMERS
  */
 export function generateCustomerExcelTemplate(): void {
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
 
   const customerData = [
     {
@@ -235,8 +242,8 @@ export function generateCustomerExcelTemplate(): void {
     { wch: 35 }, // یادداشت
   ];
 
-  XLSX.utils.book_append_sheet(wb, ws, 'مشتریان');
-  XLSX.writeFile(wb, 'قالب_اکسل_ورود_مشتریان.xlsx');
+  appendSheet(wb, ws, 'مشتریان');
+  downloadExcelWorkbook(wb, 'قالب_اکسل_ورود_مشتریان.xlsx');
 }
 
 /**
@@ -290,7 +297,7 @@ export function exportProductsToExcel(products: Product[], includeBuyPrice = tru
     }
   });
 
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const ws = safeJsonToSheet(rows);
   ws['!cols'] = [
     { wch: 28 },
@@ -306,8 +313,8 @@ export function exportProductsToExcel(products: Product[], includeBuyPrice = tru
     { wch: 14 },
     { wch: 35 },
   ];
-  XLSX.utils.book_append_sheet(wb, ws, 'موجودی_کالاها');
-  XLSX.writeFile(wb, `لیست_کالاها_${getCurrentJalaliDate().replace(/\//g, '-')}.xlsx`);
+  appendSheet(wb, ws, 'موجودی_کالاها');
+  downloadExcelWorkbook(wb, `لیست_کالاها_${getCurrentJalaliDate().replace(/\//g, '-')}.xlsx`);
 }
 
 /**
@@ -323,7 +330,7 @@ export function exportCustomersToExcel(customers: Customer[]): void {
     'تاریخ عضویت': c.createdAt || '',
   }));
 
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const ws = safeJsonToSheet(rows);
   ws['!cols'] = [
     { wch: 30 },
@@ -333,8 +340,8 @@ export function exportCustomersToExcel(customers: Customer[]): void {
     { wch: 35 },
     { wch: 15 },
   ];
-  XLSX.utils.book_append_sheet(wb, ws, 'مشتریان');
-  XLSX.writeFile(wb, `لیست_مشتریان_${getCurrentJalaliDate().replace(/\//g, '-')}.xlsx`);
+  appendSheet(wb, ws, 'مشتریان');
+  downloadExcelWorkbook(wb, `لیست_مشتریان_${getCurrentJalaliDate().replace(/\//g, '-')}.xlsx`);
 }
 
 /**
@@ -454,7 +461,7 @@ export function exportPersonInvoicesAndExitSlipsToExcel(options: ExportPersonOpt
     });
   });
 
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
 
   const itemTypeLabel = options.itemType === 'products'
     ? 'فقط کالاهای فیزیکی'
@@ -500,7 +507,7 @@ export function exportPersonInvoicesAndExitSlipsToExcel(options: ExportPersonOpt
   const wsSummary = safeJsonToSheet(summaryRows);
   wsSummary['!cols'] = [{ wch: 38 }, { wch: 45 }];
   wsSummary['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'خلاصه_پرونده_و_حساب');
+  appendSheet(wb, wsSummary, 'خلاصه_پرونده_و_حساب');
 
   // ----------------------------------------------------
   // Sheet 2: ریز اقلام فاکتورها و حواله‌ها (با ستون‌های درخواستی: تاریخ، شماره فاکتور، شماره حواله، نوع و مقدار جنس)
@@ -614,7 +621,7 @@ export function exportPersonInvoicesAndExitSlipsToExcel(options: ExportPersonOpt
     { wch: 30 }, // توضیحات فاکتور
   ];
   wsItems['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsItems, 'ریز_اقلام_فاکتورها_و_حواله_ها');
+  appendSheet(wb, wsItems, 'ریز_اقلام_فاکتورها_و_حواله_ها');
 
   // ----------------------------------------------------
   // Sheet 3: حواله‌های خروج انبار با جزییات تحویل و لجستیک
@@ -716,7 +723,7 @@ export function exportPersonInvoicesAndExitSlipsToExcel(options: ExportPersonOpt
     { wch: 20 }, // آخرین زمان چاپ
   ];
   wsSlips['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsSlips, 'حواله_های_خروج_انبار');
+  appendSheet(wb, wsSlips, 'حواله_های_خروج_انبار');
 
   // ----------------------------------------------------
   // Sheet 4: سرجمع فاکتورها (سطح فاکتور)
@@ -784,14 +791,14 @@ export function exportPersonInvoicesAndExitSlipsToExcel(options: ExportPersonOpt
     { wch: 30 }, // توضیحات
   ];
   wsOverview['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsOverview, 'لیست_کلی_فاکتورها');
+  appendSheet(wb, wsOverview, 'لیست_کلی_فاکتورها');
 
   // Generate File Name
   const safeName = isAllCustomers ? 'کلیه_اسناد_و_حواله_ها' : (customer?.name.replace(/[/\\:*?"<>|]/g, '_').trim() || 'شخص');
   const safeDate = getCurrentJalaliDate().replace(/\//g, '-');
   const fileName = `فاکتورها_و_حواله_های_${safeName}_${safeDate}.xlsx`;
 
-  XLSX.writeFile(wb, fileName);
+  downloadExcelWorkbook(wb, fileName);
 
   return {
     success: true,
@@ -815,7 +822,7 @@ export function exportExitSlipsListToExcel(
     products?: Product[];
   }
 ): { success: boolean; count: number; fileName: string } {
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const currency = settings.currency || 'تومان';
   const today = getCurrentJalaliDate();
   const products = options?.products;
@@ -929,11 +936,11 @@ export function exportExitSlipsListToExcel(
     { wch: 25 }, // بارنامه
   ];
   ws['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, ws, 'حواله_های_خروج_انبار');
+  appendSheet(wb, ws, 'حواله_های_خروج_انبار');
 
   const safeDate = today.replace(/\//g, '-');
   const fileName = `گزارش_حواله_های_خروج_انبار_${safeDate}.xlsx`;
-  XLSX.writeFile(wb, fileName);
+  downloadExcelWorkbook(wb, fileName);
 
   return { success: true, count: rows.length, fileName };
 }
@@ -947,7 +954,7 @@ export function exportInvoicesListToExcel(
   exitSlipLogs?: Record<string, ExitSlipData>,
   filenamePrefix = 'گزارش_فاکتورها'
 ): { success: boolean; count: number; fileName: string } {
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const currency = settings.currency || 'تومان';
   const today = getCurrentJalaliDate();
   const slips = exitSlipLogs || StorageService.getExitSlipLogs();
@@ -1035,7 +1042,7 @@ export function exportInvoicesListToExcel(
     { wch: 30 }, // توضیحات
   ];
   wsItems['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsItems, 'ریز_اقلام_فاکتورها_و_حواله_ها');
+  appendSheet(wb, wsItems, 'ریز_اقلام_فاکتورها_و_حواله_ها');
 
   // Sheet 2: Invoices Overview
   const invoiceOverviewRows = invoices.map((inv, idx) => {
@@ -1086,11 +1093,11 @@ export function exportInvoicesListToExcel(
     { wch: 30 }, // توضیحات
   ];
   wsOverview['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsOverview, 'سرجمع_فاکتورها');
+  appendSheet(wb, wsOverview, 'سرجمع_فاکتورها');
 
   const safeDate = today.replace(/\//g, '-');
   const fileName = `${filenamePrefix}_${safeDate}.xlsx`;
-  XLSX.writeFile(wb, fileName);
+  downloadExcelWorkbook(wb, fileName);
 
   return { success: true, count: invoices.length, fileName };
 }
@@ -1113,32 +1120,7 @@ export async function parseProductsExcel(file: File): Promise<ProductImportResul
   if (file.size > MAX_EXCEL_IMPORT_BYTES) {
     throw new Error('حجم فایل اکسل نباید بیشتر از ۱۰ مگابایت باشد.');
   }
-  const data = await file.arrayBuffer();
-  const workbook = XLSX.read(data, { type: 'array' });
-
-  // Find sheet with data
-  let worksheet: XLSX.WorkSheet | null = null;
-  for (const name of workbook.SheetNames) {
-    const ws = workbook.Sheets[name];
-    if (ws && ws['!ref']) {
-      const testRows: any[] = XLSX.utils.sheet_to_json(ws, { header: 1 });
-      if (testRows && testRows.length >= 2) {
-        worksheet = ws;
-        break;
-      }
-    }
-  }
-
-  if (!worksheet) {
-    const firstSheetName = workbook.SheetNames[0];
-    worksheet = workbook.Sheets[firstSheetName];
-  }
-
-  if (!worksheet) {
-    throw new Error('فایل اکسل انتخاب شده خالی است یا شیت معتبری ندارد.');
-  }
-
-  const rawRows: any[] = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+  const rawRows: any[] = await readSpreadsheetRows(file);
   if (rawRows.length > MAX_EXCEL_IMPORT_ROWS) {
     throw new Error('تعداد ردیف‌های فایل اکسل بیش از حد مجاز (۲۵٬۰۰۰ ردیف) است.');
   }
@@ -1301,32 +1283,7 @@ export async function parseCustomersExcel(file: File): Promise<CustomerImportRes
   if (file.size > MAX_EXCEL_IMPORT_BYTES) {
     throw new Error('حجم فایل اکسل نباید بیشتر از ۱۰ مگابایت باشد.');
   }
-  const data = await file.arrayBuffer();
-  const workbook = XLSX.read(data, { type: 'array' });
-
-  // Find sheet with data
-  let worksheet: XLSX.WorkSheet | null = null;
-  for (const name of workbook.SheetNames) {
-    const ws = workbook.Sheets[name];
-    if (ws && ws['!ref']) {
-      const testRows: any[] = XLSX.utils.sheet_to_json(ws, { header: 1 });
-      if (testRows && testRows.length >= 2) {
-        worksheet = ws;
-        break;
-      }
-    }
-  }
-
-  if (!worksheet) {
-    const firstSheetName = workbook.SheetNames[0];
-    worksheet = workbook.Sheets[firstSheetName];
-  }
-
-  if (!worksheet) {
-    throw new Error('فایل اکسل انتخاب شده خالی است یا شیت معتبری ندارد.');
-  }
-
-  const rawRows: any[] = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+  const rawRows: any[] = await readSpreadsheetRows(file);
   if (rawRows.length > MAX_EXCEL_IMPORT_ROWS) {
     throw new Error('تعداد ردیف‌های فایل اکسل بیش از حد مجاز (۲۵٬۰۰۰ ردیف) است.');
   }
@@ -1503,7 +1460,7 @@ export function exportCustomerStatementToExcel(
   },
   settings: StoreSettings
 ): void {
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const currency = settings.currency || 'تومان';
   const today = getCurrentJalaliDate();
 
@@ -1560,7 +1517,7 @@ export function exportCustomerStatementToExcel(
     { wch: 30 }, // توضیحات
   ];
   wsLedger['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsLedger, 'گردش_حساب_و_ریز_صورتحساب');
+  appendSheet(wb, wsLedger, 'گردش_حساب_و_ریز_صورتحساب');
 
   // Sheet 2: Account Overview & Metadata
   const overviewRows = [
@@ -1590,11 +1547,11 @@ export function exportCustomerStatementToExcel(
   const wsOverview = safeJsonToSheet(overviewRows);
   wsOverview['!cols'] = [{ wch: 35 }, { wch: 45 }];
   wsOverview['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsOverview, 'خلاصه_مشخصات_و_مانده');
+  appendSheet(wb, wsOverview, 'خلاصه_مشخصات_و_مانده');
 
   const safeName = customer.name.replace(/[\/\\?%*:|"<>]/g, '_').trim();
   const filename = `صورتحساب_${safeName}_${today.replace(/\//g, '-')}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  downloadExcelWorkbook(wb, filename);
 }
 
 /**
@@ -1606,7 +1563,7 @@ export function exportAllCustomerStatementsToExcel(
   transactions: CustomerTransaction[],
   settings: StoreSettings
 ): void {
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
   const currency = settings.currency || 'تومان';
   const today = getCurrentJalaliDate();
 
@@ -1685,10 +1642,10 @@ export function exportAllCustomerStatementsToExcel(
     { wch: 18 }, // آخرین فعالیت
   ];
   ws['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, ws, 'گزارش_جامع_صورتحساب_مشتریان');
+  appendSheet(wb, ws, 'گزارش_جامع_صورتحساب_مشتریان');
 
   const filename = `گزارش_صورتحساب_مشتریان_${today.replace(/\//g, '-')}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  downloadExcelWorkbook(wb, filename);
 }
 
 /**
@@ -1696,7 +1653,7 @@ export function exportAllCustomerStatementsToExcel(
  */
 export function exportDirectTransfersToExcel(transfers: DirectTransfer[], currency = 'تومان'): void {
   const today = getCurrentJalaliDate();
-  const wb = XLSX.utils.book_new();
+  const wb = createExcelWorkbook();
 
   const getTypeLabel = (type: string) => {
     switch (type) {
@@ -1761,7 +1718,7 @@ export function exportDirectTransfersToExcel(transfers: DirectTransfer[], curren
     { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 20 }, { wch: 25 }, { wch: 30 },
   ];
   wsSummary['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'لیست_امانی_و_تعمیرات');
+  appendSheet(wb, wsSummary, 'لیست_امانی_و_تعمیرات');
 
   // Sheet 2: ریز اقلام و دستگاه‌ها
   const itemRows: any[] = [];
@@ -1800,8 +1757,8 @@ export function exportDirectTransfersToExcel(transfers: DirectTransfer[], curren
     { wch: 18 }, { wch: 14 }, { wch: 30 },
   ];
   wsItems['!views'] = [{ rightToLeft: true }];
-  XLSX.utils.book_append_sheet(wb, wsItems, 'ریز_اقلام_امانی_تعمیرات');
+  appendSheet(wb, wsItems, 'ریز_اقلام_امانی_تعمیرات');
 
-  XLSX.writeFile(wb, `گزارش_امانی_و_تعمیرات_${today.replace(/\//g, '-')}.xlsx`);
+  downloadExcelWorkbook(wb, `گزارش_امانی_و_تعمیرات_${today.replace(/\//g, '-')}.xlsx`);
 }
 

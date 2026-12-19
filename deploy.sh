@@ -192,12 +192,18 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
 
     RAND_DB_PASS=$(generate_random_hex 20)
     RAND_SESSION_SECRET=$(generate_random_hex 32)
+    RAND_ADMIN_PASS=$(generate_random_hex 8)
+    RAND_USER_PASS=$(generate_random_hex 8)
 
     set_env_var_in_file ".env" "POSTGRES_PASSWORD" "$RAND_DB_PASS"
     set_env_var_in_file ".env" "DATABASE_URL" "postgresql://mana_user:${RAND_DB_PASS}@localhost:5432/mana_db"
     set_env_var_in_file ".env" "SESSION_SECRET" "$RAND_SESSION_SECRET"
+    set_env_var_in_file ".env" "INITIAL_ADMIN_PASSWORD" "$RAND_ADMIN_PASS"
+    set_env_var_in_file ".env" "INITIAL_USER_PASSWORD" "$RAND_USER_PASS"
     chmod 600 .env
-    echo "✅ فایل .env امن ساخته شد (مجوز 600). در صورت نیاز APP_URL و BIND_IP را در .env ویرایش کنید."
+    echo "✅ فایل .env امن ساخته شد (مجوز 600)."
+    echo "🔑 رمزهای اولیه کاربران به‌صورت تصادفی در فایل .env ذخیره شدند (برای مشاهده: grep '^INITIAL_' .env)."
+    echo "💡 در صورت نیاز مقادیر APP_URL و BIND_IP را نیز در .env ویرایش کنید."
   else
     RECOVERED_PG_PASS=""
     RECOVERED_PG_USER=""
@@ -240,6 +246,14 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
         exit 1
       fi
     fi
+  fi
+fi
+
+if [ -f ".env" ]; then
+  chmod 600 .env 2>/dev/null || true
+  if [ -z "$(read_env_var "SESSION_SECRET" "")" ] && [ ! -f "./data/.session_secret" ]; then
+    set_env_var_in_file ".env" "SESSION_SECRET" "$(generate_random_hex 32)"
+    echo "🔐 مقدار SESSION_SECRET در فایل .env به‌صورت تصادفی تنظیم شد."
   fi
 fi
 

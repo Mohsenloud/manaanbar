@@ -171,20 +171,20 @@ export const PDF_QUALITY_PRESETS: Record<PdfQualityPreset, PdfQualityProfile> = 
   },
   standard: {
     preset: 'standard',
-    scale: 1.9,
-    compression: 0.87,
+    scale: 2.1,
+    compression: 0.93,
     label: 'استاندارد متعادل (پیشنهادی)',
     badge: 'تعادل هوشمند',
-    approxSize: '~۱۲۰ تا ۱۸۵ کیلوبایت',
+    approxSize: '~۱۴۰ تا ۲۲۰ کیلوبایت',
     description: 'تعادل هوشمند بین وضوح عالی نوشته‌ها و بارکدها با حجم بهینه برای بایگانی و اشتراک‌گذاری',
   },
   high: {
     preset: 'high',
-    scale: 2.35,
-    compression: 0.94,
+    scale: 2.5,
+    compression: 0.96,
     label: 'کیفیت بالا (شفاف و شارپ)',
     badge: 'تفکیک بالا',
-    approxSize: '~۲۵۰ تا ۴۰۰ کیلوبایت',
+    approxSize: '~۲۸۰ تا ۴۵۰ کیلوبایت',
     description: 'تفکیک تصویر بسیار بالا و فونت‌های شفاف و دقیق، مناسب نمایش در مانیتور و کامپیوتر مشتری',
   },
   ultra: {
@@ -296,7 +296,7 @@ function getPaperCanvasMetrics(options?: PdfExportOptions, layout?: PrintLayoutS
   let targetWidthPx: number;
   let targetMinHeightPx: number;
   if (isThermal) {
-    targetWidthPx = 310;
+    targetWidthPx = 320;
     targetMinHeightPx = 120;
   } else if (isA5) {
     if (isLandscape) {
@@ -701,11 +701,21 @@ function setupClonedDocumentForPdfCapture(
   // 1. Clean single-pass stylesheet injection (no redundant duplicates, no remote font waits)
   injectDocumentStylesCleanly(clonedDoc.head);
 
+  const isPreviewInvoiceElement =
+    clonedElement.id === 'printable-invoice' || element.id === 'printable-invoice';
+  const isInvoiceNoZebraLayout = Boolean(
+    clonedElement.classList.contains('store-standard-invoice-layout') ||
+      clonedElement.classList.contains('official-invoice-layout') ||
+      clonedElement.classList.contains('simple-invoice-layout') ||
+      clonedElement.querySelector('.store-standard-invoice-layout, .official-invoice-layout, .simple-invoice-layout')
+  );
+
   // 2. Scoped PDF print rules honoring user layout customization
+  // For #printable-invoice, InvoiceViewModal already injects its exact live <style> rules inside the cloned tree.
   const pdfFixStyle = clonedDoc.createElement('style');
   pdfFixStyle.id = 'pdf-cloned-fix-styles-bulletproof';
   pdfFixStyle.textContent = `
-    ${getPrintLayoutCssRules(undefined, layoutCfg)}
+    ${isPreviewInvoiceElement ? '' : getPrintLayoutCssRules(undefined, layoutCfg)}
 
     html, body {
       background-color: #ffffff !important;
@@ -769,15 +779,16 @@ function setupClonedDocumentForPdfCapture(
       opacity: 1 !important;
       visibility: visible !important;
       letter-spacing: normal !important;
+      font-variant-ligatures: normal !important;
       font-feature-settings: "liga" 1, "calt" 1 !important;
-      text-rendering: optimizeLegibility !important;
+      text-rendering: geometricPrecision !important;
     }
 
     .item-description, [data-item-description="true"], .product-description {
       letter-spacing: normal !important;
       word-spacing: normal !important;
       font-feature-settings: "liga" 1, "calt" 1 !important;
-      text-rendering: optimizeLegibility !important;
+      text-rendering: geometricPrecision !important;
       direction: rtl !important;
       text-align: right !important;
       font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
@@ -818,24 +829,39 @@ function setupClonedDocumentForPdfCapture(
     (el as HTMLElement).style.setProperty('visibility', 'hidden', 'important');
   });
 
-  // 5. Dimensions & single-page vs multi-page balancing
-  const naturalHeight = element.scrollHeight;
-  const isSinglePageMode = !isThermal && naturalHeight <= targetMinHeightPx * 1.12;
-
-  if (isSinglePageMode) {
-    clonedElement.style.setProperty('min-height', `${targetMinHeightPx}px`, 'important');
-    clonedElement.style.setProperty('height', `${targetMinHeightPx}px`, 'important');
-    clonedElement.style.setProperty('max-height', `${targetMinHeightPx}px`, 'important');
-    clonedElement.style.setProperty('display', 'flex', 'important');
-    clonedElement.style.setProperty('flex-direction', 'column', 'important');
-    clonedElement.style.setProperty('justify-content', 'space-between', 'important');
-  } else {
-    clonedElement.style.setProperty('height', 'auto', 'important');
-    clonedElement.style.setProperty('min-height', isThermal ? 'auto' : `${targetMinHeightPx}px`, 'important');
-    clonedElement.style.setProperty('display', 'flex', 'important');
-    clonedElement.style.setProperty('flex-direction', 'column', 'important');
+  // 5. Unconstrain ancestor & scroll containers (preserving .overflow-hidden on rounded cards/tables)
+  let cur: HTMLElement | null = clonedElement.parentElement;
+  while (cur && cur !== clonedDoc.body) {
+    cur.style.setProperty('overflow', 'visible', 'important');
+    cur.style.setProperty('max-height', 'none', 'important');
+    cur.style.setProperty('height', 'auto', 'important');
+    cur.style.setProperty('position', 'static', 'important');
+    cur.style.setProperty('transform', 'none', 'important');
+    cur = cur.parentElement;
   }
 
+  if (clonedDoc.body) {
+    clonedDoc.body.style.setProperty('overflow', 'visible', 'important');
+    clonedDoc.body.style.setProperty('max-height', 'none', 'important');
+    clonedDoc.body.style.setProperty('height', 'auto', 'important');
+    clonedDoc.body.style.setProperty('position', 'static', 'important');
+    clonedDoc.body.style.setProperty('margin', '0', 'important');
+    clonedDoc.body.style.setProperty('padding', '0', 'important');
+  }
+  if (clonedDoc.documentElement) {
+    clonedDoc.documentElement.style.setProperty('overflow', 'visible', 'important');
+    clonedDoc.documentElement.style.setProperty('max-height', 'none', 'important');
+    clonedDoc.documentElement.style.setProperty('height', 'auto', 'important');
+  }
+
+  const scrollContainers = clonedElement.querySelectorAll('.overflow-x-auto, .overflow-y-auto, .overflow-auto');
+  scrollContainers.forEach((el) => {
+    (el as HTMLElement).style.setProperty('overflow', 'visible', 'important');
+    (el as HTMLElement).style.setProperty('max-height', 'none', 'important');
+    (el as HTMLElement).style.setProperty('height', 'auto', 'important');
+  });
+
+  // 6. Apply exact target width & typography first so scrollHeight is measured accurately regardless of mobile viewport
   clonedElement.style.setProperty('align-self', 'flex-start', 'important');
   clonedElement.style.setProperty('position', 'relative', 'important');
   clonedElement.style.setProperty('left', '0px', 'important');
@@ -848,6 +874,12 @@ function setupClonedDocumentForPdfCapture(
   clonedElement.style.setProperty('width', `${targetWidthPx}px`, 'important');
   clonedElement.style.setProperty('max-width', `${targetWidthPx}px`, 'important');
   clonedElement.style.setProperty('min-width', `${targetWidthPx}px`, 'important');
+  clonedElement.style.setProperty('min-height', isThermal ? 'auto' : `${targetMinHeightPx}px`, 'important');
+  clonedElement.style.setProperty('height', 'auto', 'important');
+  clonedElement.style.setProperty('max-height', 'none', 'important');
+  clonedElement.style.setProperty('display', 'flex', 'important');
+  clonedElement.style.setProperty('flex-direction', 'column', 'important');
+  clonedElement.style.setProperty('justify-content', 'space-between', 'important');
   clonedElement.style.setProperty('box-sizing', 'border-box', 'important');
   clonedElement.style.setProperty('box-shadow', 'none', 'important');
   clonedElement.style.setProperty('background-color', effectiveBg, 'important');
@@ -857,13 +889,15 @@ function setupClonedDocumentForPdfCapture(
   clonedElement.style.setProperty('font-family', "'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", 'important');
   clonedElement.style.setProperty('letter-spacing', 'normal', 'important');
   clonedElement.style.setProperty('word-spacing', 'normal', 'important');
+  clonedElement.style.setProperty('font-variant-ligatures', 'normal', 'important');
   clonedElement.style.setProperty('font-feature-settings', "'liga' 1, 'calt' 1", 'important');
-  clonedElement.style.setProperty('text-rendering', 'optimizeLegibility', 'important');
+  clonedElement.style.setProperty('text-rendering', 'geometricPrecision', 'important');
 
   const allTextElements = clonedElement.querySelectorAll('*');
   allTextElements.forEach((node) => {
     const el = node as HTMLElement;
     el.style.setProperty('letter-spacing', 'normal', 'important');
+    el.style.setProperty('font-variant-ligatures', 'normal', 'important');
     el.style.setProperty('font-feature-settings', "'liga' 1, 'calt' 1", 'important');
     if (!el.classList.contains('font-mono') && !el.classList.contains('font-plate')) {
       el.style.setProperty('font-family', "'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", 'important');
@@ -878,13 +912,21 @@ function setupClonedDocumentForPdfCapture(
   );
   rootLayouts.forEach((rl) => {
     const rlel = rl as HTMLElement;
-    rlel.style.setProperty('height', '100%', 'important');
+    rlel.style.setProperty('flex', '1 1 auto', 'important');
     rlel.style.setProperty('min-height', '100%', 'important');
     rlel.style.setProperty('display', 'flex', 'important');
     rlel.style.setProperty('flex-direction', 'column', 'important');
     rlel.style.setProperty('justify-content', 'space-between', 'important');
     rlel.style.setProperty('width', '100%', 'important');
   });
+
+  // Measure height AFTER clonedElement is laid out at targetWidthPx (never clamp max-height)
+  const measuredClonedHeight = Math.ceil(clonedElement.scrollHeight || element.scrollHeight);
+  const isSinglePageMode = !isThermal && measuredClonedHeight <= targetMinHeightPx * 1.12;
+
+  if (!isThermal && measuredClonedHeight <= targetMinHeightPx) {
+    clonedElement.style.setProperty('height', `${targetMinHeightPx}px`, 'important');
+  }
 
   if (isSinglePageMode) {
     const tableBoxes = clonedElement.querySelectorAll(
@@ -924,39 +966,6 @@ function setupClonedDocumentForPdfCapture(
     (metaGrid as HTMLElement).style.setProperty('gap', '4px 10px', 'important');
   }
 
-  // Unconstrain overflow containers
-  let cur: HTMLElement | null = clonedElement.parentElement;
-  while (cur && cur !== clonedDoc.body) {
-    cur.style.setProperty('overflow', 'visible', 'important');
-    cur.style.setProperty('max-height', 'none', 'important');
-    cur.style.setProperty('height', 'auto', 'important');
-    cur.style.setProperty('position', 'static', 'important');
-    cur.style.setProperty('transform', 'none', 'important');
-    cur = cur.parentElement;
-  }
-
-  if (clonedDoc.body) {
-    clonedDoc.body.style.setProperty('overflow', 'visible', 'important');
-    clonedDoc.body.style.setProperty('max-height', 'none', 'important');
-    clonedDoc.body.style.setProperty('height', 'auto', 'important');
-    clonedDoc.body.style.setProperty('position', 'static', 'important');
-    clonedDoc.body.style.setProperty('margin', '0', 'important');
-    clonedDoc.body.style.setProperty('padding', '0', 'important');
-  }
-  if (clonedDoc.documentElement) {
-    clonedDoc.documentElement.style.setProperty('overflow', 'visible', 'important');
-    clonedDoc.documentElement.style.setProperty('max-height', 'none', 'important');
-    clonedDoc.documentElement.style.setProperty('height', 'auto', 'important');
-  }
-
-  const scrollContainers = clonedElement.querySelectorAll('.overflow-x-auto, .overflow-y-auto, [class*="overflow"]');
-  scrollContainers.forEach((el) => {
-    (el as HTMLElement).style.setProperty('overflow', 'visible', 'important');
-    (el as HTMLElement).style.setProperty('max-height', 'none', 'important');
-    (el as HTMLElement).style.setProperty('height', 'auto', 'important');
-  });
-
-  // 6. Apply table styling respecting PrintLayoutSettings OR special report flags
   if (isBorderless || isCustomerStatementPdf) {
     clonedElement.style.setProperty('border', 'none', 'important');
     clonedElement.style.setProperty('border-width', '0', 'important');
@@ -982,12 +991,6 @@ function setupClonedDocumentForPdfCapture(
   const borderStyle = layoutCfg.tableBorderStyle || 'bordered';
   const headerBg = layoutCfg.tableHeaderBg || '#f1f5f9';
   const headerTextColor = layoutCfg.tableHeaderTextColor || '#0f172a';
-  const isInvoiceNoZebraLayout = Boolean(
-    clonedElement.classList.contains('store-standard-invoice-layout') ||
-      clonedElement.classList.contains('official-invoice-layout') ||
-      clonedElement.classList.contains('simple-invoice-layout') ||
-      clonedElement.querySelector('.store-standard-invoice-layout, .official-invoice-layout, .simple-invoice-layout')
-  );
   const bodyBg = layoutCfg.tableBodyBg || '#ffffff';
   const zebraEnabled =
     !isInvoiceNoZebraLayout && (layoutCfg.tableZebraStriping === true || borderStyle === 'striped');
@@ -1007,6 +1010,24 @@ function setupClonedDocumentForPdfCapture(
     tblEl.style.setProperty('min-width', '100%', 'important');
     tblEl.style.setProperty('table-layout', 'auto', 'important');
     tblEl.style.setProperty('border-collapse', 'collapse', 'important');
+
+    // For invoice preview/offscreen templates, preserve exact preview borders, heights, paddings, and typography
+    if (isInvoiceNoZebraLayout && !tblNoBorder) {
+      tblEl.querySelectorAll('tbody tr').forEach((tr) => {
+        const trEl = tr as HTMLElement;
+        trEl.style.setProperty('page-break-inside', 'avoid', 'important');
+        trEl.style.setProperty('break-inside', 'avoid', 'important');
+        trEl.style.setProperty('background-color', bodyBg, 'important');
+        trEl.style.setProperty('background', bodyBg, 'important');
+      });
+      tblEl.querySelectorAll('tbody td').forEach((td) => {
+        const tdEl = td as HTMLElement;
+        tdEl.style.setProperty('word-break', 'break-word', 'important');
+        tdEl.style.setProperty('overflow-wrap', 'break-word', 'important');
+        tdEl.style.setProperty('overflow', 'visible', 'important');
+      });
+      return;
+    }
 
     if (tblNoBorder) {
       tblEl.style.setProperty('border', 'none', 'important');
@@ -1242,6 +1263,14 @@ async function captureElementToPdfInstance(
     } catch {}
   }
 
+  const hasBuiltInSheetPadding =
+    element.id === 'printable-invoice' ||
+    Boolean(element.querySelector('#printable-invoice-offscreen'));
+  const builtInPaddingMm = isThermalElement ? 1.5 : isA5 ? 3.5 : 5;
+  const effectivePdfMarginMm = hasBuiltInSheetPadding
+    ? Math.max(0.5, Number((marginMm - builtInPaddingMm).toFixed(2)))
+    : marginMm;
+
   const canvas = await html2canvas(element, {
     scale: renderScale,
     useCORS: true,
@@ -1250,7 +1279,7 @@ async function captureElementToPdfInstance(
     imageTimeout: 2000,
     backgroundColor: '#ffffff',
     windowWidth: Math.max(1280, targetWidthPx + 200),
-    windowHeight: Math.max(1200, Math.ceil(element.scrollHeight + 400)),
+    windowHeight: Math.max(1200, Math.ceil(element.scrollHeight + 400), targetMinHeightPx + 400),
     onclone: (clonedDoc, clonedElement) => {
       setupClonedDocumentForPdfCapture(
         clonedDoc,
@@ -1271,7 +1300,7 @@ async function captureElementToPdfInstance(
       ...effectiveOptions,
       pageSize: paperSize,
       orientation,
-      marginMm,
+      marginMm: effectivePdfMarginMm,
       printLayout: layoutCfg,
       title: options?.title || filename.replace(/\.pdf$/i, ''),
     });

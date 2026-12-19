@@ -85,6 +85,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
   if (!isOpen || !invoice) return null;
 
   const isReadOnly = isReadOnlyUser(currentUser);
+  const isWarehouse = currentUser?.role === 'warehouse';
   const canCreate = !isReadOnly && (!currentUser || currentUser.role === 'admin' || Boolean(currentUser.permissions?.canCreateInvoice));
   const canSettle = !isReadOnly && (!currentUser || canUserSettleInvoice(currentUser));
   const canDelete = !isReadOnly && (!currentUser || currentUser.role === 'admin' || Boolean(currentUser.permissions?.canDeleteInvoice));
@@ -244,7 +245,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
           )}
 
           {/* Customer & Status Top Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className={`grid grid-cols-1 ${isWarehouse ? '' : 'sm:grid-cols-2'} gap-3`}>
             {/* Customer info */}
             <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 space-y-2">
               <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-bold pb-1.5 border-b border-slate-200 dark:border-slate-700/80">
@@ -277,7 +278,8 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
               </div>
             </div>
 
-            {/* Financial Status Card */}
+            {/* Financial Status Card (Hidden for warehouse role) */}
+            {!isWarehouse && (
             <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 space-y-2">
               <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-700/80">
                 <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-bold">
@@ -343,10 +345,11 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                 )}
               </div>
             </div>
+            )}
           </div>
 
-          {/* Cheque Details Box (if applicable) */}
-          {invoice.paymentMethod === 'cheque' && (invoice.chequeNumber || invoice.chequeDueDate || invoice.chequeName) && (
+          {/* Cheque Details Box (if applicable and non-warehouse) */}
+          {!isWarehouse && invoice.paymentMethod === 'cheque' && (invoice.chequeNumber || invoice.chequeDueDate || invoice.chequeName) && (
             <div className="bg-sky-50 dark:bg-sky-950/50 p-3.5 rounded-2xl border border-sky-200/90 text-xs space-y-1.5 text-sky-900 dark:text-sky-200">
               <div className="font-bold flex items-center gap-1.5 pb-1 border-b border-sky-200 dark:border-sky-800/70">
                 <CreditCard className="w-4 h-4 text-sky-600 dark:text-sky-400" />
@@ -389,8 +392,8 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                     <th className="p-2.5 font-bold">شرح کالا</th>
                     <th className="p-2.5 font-bold text-center">تعداد</th>
                     <th className="p-2.5 font-bold text-center">واحد</th>
-                    <th className="p-2.5 font-bold text-left">قیمت واحد</th>
-                    <th className="p-2.5 font-bold text-left">مبلغ کل</th>
+                    {!isWarehouse && <th className="p-2.5 font-bold text-left">قیمت واحد</th>}
+                    {!isWarehouse && <th className="p-2.5 font-bold text-left">مبلغ کل</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -438,12 +441,16 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                           {toPersianDigits(item.quantity)}
                         </td>
                         <td className="p-2.5 text-center text-slate-500 dark:text-slate-400">{item.unit || 'عدد'}</td>
-                        <td className="p-2.5 text-left font-mono text-slate-700 dark:text-slate-200">
-                          {formatPrice(itemPrice, settings.currency)}
-                        </td>
-                        <td className="p-2.5 text-left font-mono font-bold text-slate-900 dark:text-slate-100">
-                          {formatPrice(rowTotal, settings.currency)}
-                        </td>
+                        {!isWarehouse && (
+                          <td className="p-2.5 text-left font-mono text-slate-700 dark:text-slate-200">
+                            {formatPrice(itemPrice, settings.currency)}
+                          </td>
+                        )}
+                        {!isWarehouse && (
+                          <td className="p-2.5 text-left font-mono font-bold text-slate-900 dark:text-slate-100">
+                            {formatPrice(rowTotal, settings.currency)}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppUser, UserRole, UserPermissions } from '../types';
-import { DEFAULT_ROLE_PERMISSIONS, ROLE_LABELS } from '../utils/storage';
+import { DEFAULT_ROLE_PERMISSIONS, ROLE_LABELS, normalizeUserPermissions } from '../utils/storage';
+import { toEnglishDigits } from '../utils/jalali';
 import {
   Users,
   UserPlus,
@@ -180,15 +181,27 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
     errorTimerRef.current = setTimeout(() => setActionError(''), 4000);
   };
 
+  useEffect(() => {
+    if (!isModalOpen && !userToDelete) return;
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        if (userToDelete) setUserToDelete(null);
+        else if (isModalOpen) setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModalOpen, userToDelete]);
+
   const callerIsFullAdmin = currentUser.role === 'admin' || Boolean(currentUser.permissions?.canAccessAdmin);
-  const activeCount = users.filter((u) => u.isActive).length;
-  const adminCount = users.filter((u) => (u.role === 'admin' || Boolean(u.permissions?.canAccessAdmin)) && u.isActive).length;
+  const activeCount = users.filter((u) => u.isActive !== false).length;
+  const adminCount = users.filter((u) => u.role === 'admin' && u.isActive !== false).length;
 
   const isTargetProtectedAdmin = (u?: AppUser | null): boolean =>
     Boolean(u && (u.role === 'admin' || u.permissions?.canAccessAdmin));
 
   const isLastActiveAdminTarget = (u?: AppUser | null): boolean =>
-    Boolean(u && isTargetProtectedAdmin(u) && u.isActive && adminCount <= 1);
+    Boolean(u && u.role === 'admin' && u.isActive !== false && adminCount <= 1);
 
   // Open Modal for Add
   const handleOpenAdd = () => {
@@ -224,9 +237,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       roleTitle: user.roleTitle || ROLE_LABELS[user.role] || '',
       phone: user.phone || '',
       pin: '',
-      isActive: user.isActive,
+      isActive: user.isActive !== false,
       avatarColor: user.avatarColor || 'emerald',
-      permissions: { ...user.permissions },
+      permissions: normalizeUserPermissions(user.role, user.permissions),
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -238,9 +251,15 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       showError('ارتقاء یا تعریف کاربر با نقش مدیر کل فقط برای مدیر سیستم مجاز است.');
       return;
     }
-    if (editingUser?.id === currentUser.id && callerIsFullAdmin && role !== 'admin') {
-      showError('امکان تغییر نقش حساب مدیر فعلی خودتان وجود ندارد.');
-      return;
+    if (editingUser?.id === currentUser.id) {
+      if (callerIsFullAdmin && (editingUser.role === 'admin' || editingUser.permissions?.canAccessAdmin) && role !== 'admin') {
+        showError('امکان تغییر نقش حساب مدیر فعلی خودتان وجود ندارد.');
+        return;
+      }
+      if (!callerIsFullAdmin && editingUser.permissions?.canManageUsers && !DEFAULT_ROLE_PERMISSIONS[role].canManageUsers) {
+        showError('امکان تغییر نقش به الگویی که دسترسی مدیریت کاربران شما را لغو کند وجود ندارد.');
+        return;
+      }
     }
     setFormData((prev) => {
       const isDefaultTitle =
@@ -252,6 +271,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
           'صندوق‌دار و فروشنده',
           'مسئول انبار و موجودی',
           'انباردار (فقط مشاهده موجودی و حواله‌ها)',
+          'انباردار (فقط حواله‌های ورود/خروج و امانی/تعمیرات)',
           'حسابدار و تحلیلگر مالی',
         ].includes(prev.roleTitle.trim());
 
@@ -312,7 +332,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       errors.fullName = 'لطفاً نام و نام خانوادگی کاربر را وارد کنید.';
     }
 
-    const normalizedUsername = formData.username.trim().toLowerCase();
+    const normalizedUsername = toEnglishDigits(formData.username.trim()).toLowerCase();
     if (!normalizedUsername) {
       errors.username = 'لطفاً نام کاربری را وارد کنید.';
     } else if (normalizedUsername.length < 3 || !/^[a-z0-9._-]+$/i.test(normalizedUsername)) {
@@ -328,12 +348,19 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
     }
 
     const enteredPass = formData.pin.trim();
+    const normalizedPass = toEnglishDigits(enteredPass).toLowerCase();
+    const weakPasses = ['1234', '12345', '123456', '0000', '1111', '111111', '000000', '1234567', '12345678', 'abcdef', 'password'];
     if (!editingUser && !enteredPass) {
       errors.pin = 'لطفاً رمز عبور اختصاصی کاربر را وارد کنید.';
     } else if (enteredPass && enteredPass.length < 6) {
       errors.pin = 'رمز عبور باید حداقل ۶ کاراکتر باشد.';
-    } else if (enteredPass && ['1234', '12345', '123456', '0000', '1111', '111111', '000000'].includes(enteredPass)) {
+    } else if (enteredPass && weakPasses.includes(normalizedPass)) {
       errors.pin = 'استفاده از رمزهای ساده و پیش‌فرض مجاز نیست. لطفاً رمز قویتری انتخاب کنید.';
+    }
+
+    const normalizedPhone = toEnglishDigits(formData.phone.trim()).replace(/[\s-]/g, '');
+    if (normalizedPhone && !/^[0-9+]{7,15}$/.test(normalizedPhone)) {
+      errors.phone = 'شماره تماس وارد شده معتبر نیست.';
     }
 
     if (Object.keys(errors).length > 0) {
@@ -346,13 +373,18 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       return;
     }
 
+    const finalPermissions = normalizeUserPermissions(
+      formData.role,
+      callerIsFullAdmin ? formData.permissions : { ...formData.permissions, canAccessAdmin: false }
+    );
+
     if (editingUser) {
       const isEditingSelf = editingUser.id === currentUser.id;
       if (isEditingSelf && !formData.isActive) {
         showError('امکان غیرفعال‌سازی حساب کاربری فعال خودتان وجود ندارد.');
         return;
       }
-      if (isLastActiveAdminTarget(editingUser) && (!formData.isActive || (formData.role !== 'admin' && !formData.permissions.canAccessAdmin))) {
+      if (isLastActiveAdminTarget(editingUser) && (!formData.isActive || formData.role !== 'admin')) {
         showError('حداقل یک کاربر مدیر کل فعال باید در سیستم باقی بماند.');
         return;
       }
@@ -363,11 +395,11 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
         username: normalizedUsername,
         role: formData.role,
         roleTitle: formData.roleTitle.trim() || ROLE_LABELS[formData.role],
-        phone: formData.phone.trim() || undefined,
+        phone: normalizedPhone || undefined,
         ...(enteredPass ? { pin: enteredPass, password: enteredPass } : {}),
         isActive: formData.isActive,
         avatarColor: formData.avatarColor,
-        permissions: callerIsFullAdmin ? formData.permissions : { ...formData.permissions, canAccessAdmin: false },
+        permissions: finalPermissions,
       };
       const res = onUpdateUser(updatedUser);
       if (res && res.success === false) {
@@ -386,12 +418,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
         username: normalizedUsername,
         role: formData.role,
         roleTitle: formData.roleTitle.trim() || ROLE_LABELS[formData.role],
-        phone: formData.phone.trim() || undefined,
+        phone: normalizedPhone || undefined,
         pin: initialPass,
         password: initialPass,
         isActive: formData.isActive,
         avatarColor: formData.avatarColor,
-        permissions: callerIsFullAdmin ? formData.permissions : { ...formData.permissions, canAccessAdmin: false },
+        permissions: finalPermissions,
       });
       if (res && res.success === false) {
         showError(res.message || 'خطا در تعریف کاربر جدید.');
@@ -448,7 +480,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
         <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
         <div className="leading-relaxed">
           <span className="font-bold">حفظ امنیت و محرمانگی:</span>
-          <span> به جز شما به عنوان مدیر، هیچ‌یک از کاربران نمی‌توانند نام همدیگر را در برنامه ببینند. هر کاربر با نام کاربری و رمز ورود اختصاصی خود وارد سیستم می‌شود.</span>
+          <span> به جز مدیر سیستم (و مسئول مدیریت کاربران)، هیچ‌یک از کاربران نمی‌توانند نام همدیگر را در برنامه ببینند. هر کاربر با نام کاربری و رمز ورود اختصاصی خود وارد سیستم می‌شود.</span>
         </div>
       </div>
 
@@ -713,7 +745,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                           </span>
                         );
                       })}
-                      {grantedCount === 0 && (
+                      {grantedCount === 0 && user.role === 'warehouse' && (
+                        <span key={`badge-${user.id || userIndex}-warehouse`} className="text-[10px] px-2 py-0.5 rounded-md font-semibold border bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200/70 dark:border-amber-800/60">
+                          حواله‌های خروج/ورود و امانی/تعمیرات (دسترسی انحصاری انبار)
+                        </span>
+                      )}
+                      {grantedCount === 0 && user.role !== 'warehouse' && (
                         <span key={`badge-${user.id || userIndex}-none`} className="text-[10px] text-slate-400 italic">
                           بدون دسترسی مشخص
                         </span>
@@ -844,6 +881,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       {isModalOpen && (
         <div
           id="user-form-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsModalOpen(false);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto"
           role="dialog"
           aria-modal="true"
@@ -912,6 +952,8 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                     <input
                       type="text"
                       id="user-username-input"
+                      dir="ltr"
+                      autoComplete="off"
                       value={formData.username}
                       onChange={(e) =>
                         setFormData((p) => ({ ...p, username: e.target.value }))
@@ -949,32 +991,41 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                     <input
                       type="tel"
                       id="user-phone-input"
+                      dir="ltr"
                       value={formData.phone}
                       onChange={(e) =>
                         setFormData((p) => ({ ...p, phone: e.target.value }))
                       }
-                      placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-                      className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                      placeholder="09123456789"
+                      className={`w-full px-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/70 border font-mono ${
+                        formErrors.phone ? 'border-rose-400 bg-rose-50/50 dark:bg-rose-950/35' : 'border-slate-200 dark:border-slate-700/80'
+                      } focus:outline-hidden focus:ring-2 focus:ring-emerald-500`}
                     />
+                    {formErrors.phone && (
+                      <p className="text-[11px] text-rose-500 mt-1">{formErrors.phone}</p>
+                    )}
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                        رمز ورود به سیستم (کلمه عبور) <span className="text-rose-500">*</span>
+                        رمز ورود به سیستم (کلمه عبور) {!editingUser && <span className="text-rose-500">*</span>}
                       </label>
                     </div>
                     <div className="relative">
                       <input
                         type={showFormPassword ? 'text' : 'password'}
                         id="user-pin-input"
+                        autoComplete="new-password"
                         value={formData.pin}
                         onChange={(e) =>
                           setFormData((p) => ({ ...p, pin: e.target.value }))
                         }
                         placeholder={editingUser ? 'برای حفظ رمز فعلی خالی بگذارید' : 'حداقل ۶ کاراکتر اختصاصی وارد کنید'}
                         dir="ltr"
-                        className="w-full pl-10 pr-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-slate-800 dark:text-slate-100"
+                        className={`w-full pl-10 pr-3 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/70 border font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-slate-800 dark:text-slate-100 ${
+                          formErrors.pin ? 'border-rose-400 bg-rose-50/50 dark:bg-rose-950/35' : 'border-slate-200 dark:border-slate-700/80'
+                        }`}
                       />
                       <button
                         type="button"
@@ -1050,7 +1101,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
 
                     <button
                       type="button"
-                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      disabled={Boolean(editingUser?.id === currentUser.id && ((callerIsFullAdmin && (editingUser.role === 'admin' || editingUser.permissions?.canAccessAdmin)) || (!callerIsFullAdmin && editingUser.permissions?.canManageUsers)))}
                       onClick={() => handleRolePresetSelect('supervisor')}
                       className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                         formData.role === 'supervisor'
@@ -1064,7 +1115,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
 
                     <button
                       type="button"
-                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      disabled={Boolean(editingUser?.id === currentUser.id && ((callerIsFullAdmin && (editingUser.role === 'admin' || editingUser.permissions?.canAccessAdmin)) || (!callerIsFullAdmin && editingUser.permissions?.canManageUsers)))}
                       onClick={() => handleRolePresetSelect('cashier')}
                       className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                         formData.role === 'cashier'
@@ -1078,7 +1129,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
 
                     <button
                       type="button"
-                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      disabled={Boolean(editingUser?.id === currentUser.id && ((callerIsFullAdmin && (editingUser.role === 'admin' || editingUser.permissions?.canAccessAdmin)) || (!callerIsFullAdmin && editingUser.permissions?.canManageUsers)))}
                       onClick={() => handleRolePresetSelect('warehouse')}
                       className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                         formData.role === 'warehouse'
@@ -1087,12 +1138,12 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                       }`}
                     >
                       <div className="text-xs font-bold text-slate-800 dark:text-slate-100">انباردار</div>
-                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">فقط مشاهده موجودی و حواله‌ها (بدون تغییر/حذف)</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">فقط حواله‌های ورود/خروج و امانی/تعمیرات</div>
                     </button>
 
                     <button
                       type="button"
-                      disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
+                      disabled={Boolean(editingUser?.id === currentUser.id && ((callerIsFullAdmin && (editingUser.role === 'admin' || editingUser.permissions?.canAccessAdmin)) || (!callerIsFullAdmin && editingUser.permissions?.canManageUsers)))}
                       onClick={() => handleRolePresetSelect('accountant')}
                       className={`p-2.5 rounded-xl border text-right transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                         formData.role === 'accountant'
@@ -1116,6 +1167,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        disabled={Boolean(editingUser?.id === currentUser.id && callerIsFullAdmin && editingUser.role === 'admin')}
                         onClick={() =>
                           setFormData((p) => ({
                             ...p,
@@ -1125,7 +1177,7 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                               : { ...DEFAULT_ROLE_PERMISSIONS.admin, canAccessAdmin: false },
                           }))
                         }
-                        className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold hover:underline cursor-pointer"
+                        className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold hover:underline cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         انتخاب همه
                       </button>
@@ -1164,6 +1216,18 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {formData.role === 'warehouse' && (
+                    <div className="mb-3 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                      <strong>نقش انحصاری انباردار:</strong> کاربر با این نقش فقط به داشبورد انبار، حواله‌های خروج و ورود کالا و تب امانی/تعمیرات دسترسی دارد و هیچ دسترسی مالی، فاکتوری یا تنظیمی نخواهد داشت.
+                    </div>
+                  )}
+
+                  {formData.role !== 'admin' && formData.permissions.canAccessAdmin && (
+                    <div className="mb-3 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                      <strong>توجه:</strong> فعال بودن «دسترسی به پنل مدیریت و تنظیمات» به صورت خودکار دسترسی کامل مدیریتی در همه بخش‌ها (شامل کاربران و گزارش‌ها) را فعال می‌کند.
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {PERMISSION_CONFIG.map((perm) => {
@@ -1241,6 +1305,9 @@ export const UsersManager: React.FC<UsersManagerProps> = ({
       {userToDelete && (
         <div
           id="delete-user-confirm-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setUserToDelete(null);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
           role="dialog"
           aria-modal="true"

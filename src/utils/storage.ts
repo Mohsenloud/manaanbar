@@ -4701,10 +4701,14 @@ export const StorageService = {
 
   addUser(userData: Omit<AppUser, 'id' | 'createdAt'>): AppUser {
     const users = this.getUsers();
+    const cleanFullName = (userData.fullName || userData.name || userData.username).trim();
+    const cleanUsername = String(userData.username || '').trim().toLowerCase();
     const newUser: AppUser = {
       ...userData,
-      id: `user-${Date.now()}`,
-      name: userData.fullName || userData.name,
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      username: cleanUsername,
+      fullName: cleanFullName,
+      name: cleanFullName,
       permissions: normalizeUserPermissions(userData.role, userData.permissions),
       createdAt: getCurrentJalaliDate(),
     };
@@ -4717,9 +4721,17 @@ export const StorageService = {
     const users = this.getUsers();
     const idx = users.findIndex((u) => u.id === updated.id);
     if (idx !== -1) {
+      const prev = users[idx];
+      const cleanFullName = (updated.fullName || updated.name || prev.fullName || prev.username).trim();
+      const cleanUsername = String(updated.username || prev.username || '').trim().toLowerCase();
       users[idx] = {
+        ...prev,
         ...updated,
-        name: updated.fullName || updated.name,
+        username: cleanUsername,
+        fullName: cleanFullName,
+        name: cleanFullName,
+        createdAt: updated.createdAt || prev.createdAt,
+        lastLogin: updated.lastLogin ?? prev.lastLogin,
         permissions: normalizeUserPermissions(updated.role, updated.permissions),
       };
       this.saveUsers(users);
@@ -4732,10 +4744,10 @@ export const StorageService = {
     if (!target) {
       return { success: false, message: 'کاربر مورد نظر یافت نشد.' };
     }
-    // Prevent deleting the only admin
-    const adminCount = users.filter((u) => u.role === 'admin' && u.isActive).length;
-    if (target.role === 'admin' && adminCount <= 1) {
-      return { success: false, message: 'حداقل یک کاربر مدیر فعال باید در سیستم باقی بماند.' };
+    // Prevent deleting the only active full admin
+    const adminCount = users.filter((u) => u.role === 'admin' && u.isActive !== false).length;
+    if (target.role === 'admin' && target.isActive !== false && adminCount <= 1) {
+      return { success: false, message: 'حداقل یک کاربر مدیر کل فعال باید در سیستم باقی بماند.' };
     }
 
     const cleanId = String(userId).trim();

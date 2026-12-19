@@ -2614,8 +2614,8 @@ export default function App() {
 
   // 8. USERS & ACCESS MANAGEMENT
   const handleAddUser = (userData: Omit<AppUser, 'id' | 'createdAt'>): { success: boolean; message?: string } => {
-    const callerIsFullAdmin = !currentUser || currentUser.role === 'admin' || Boolean(currentUser.permissions?.canAccessAdmin);
-    const callerCanManage = !currentUser || callerIsFullAdmin || Boolean(currentUser.permissions?.canManageUsers);
+    const callerIsFullAdmin = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin));
+    const callerCanManage = Boolean(currentUser && (callerIsFullAdmin || currentUser.permissions?.canManageUsers));
     if (!callerCanManage || isReadOnlyUser(currentUser)) {
       const msg = 'دسترسی غیرمجاز: شما مجوز تعریف کاربر جدید را ندارید.';
       showToast(msg);
@@ -2659,8 +2659,8 @@ export default function App() {
   };
 
   const handleUpdateUser = (user: AppUser): { success: boolean; message?: string } => {
-    const callerIsFullAdmin = !currentUser || currentUser.role === 'admin' || Boolean(currentUser.permissions?.canAccessAdmin);
-    const callerCanManage = !currentUser || callerIsFullAdmin || Boolean(currentUser.permissions?.canManageUsers);
+    const callerIsFullAdmin = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin));
+    const callerCanManage = Boolean(currentUser && (callerIsFullAdmin || currentUser.permissions?.canManageUsers));
     if (!callerCanManage || isReadOnlyUser(currentUser)) {
       const msg = 'دسترسی غیرمجاز: شما مجوز ویرایش کاربران را ندارید.';
       showToast(msg);
@@ -2697,9 +2697,20 @@ export default function App() {
       return { success: false, message: msg };
     }
 
-    const activeAdminsBefore = users.filter((u) => (u.role === 'admin' || u.permissions?.canAccessAdmin) && u.isActive);
-    const prevWasAdmin = Boolean(prevUser && (prevUser.role === 'admin' || prevUser.permissions?.canAccessAdmin) && prevUser.isActive);
-    const nextIsAdmin = Boolean((user.role === 'admin' || user.permissions?.canAccessAdmin) && user.isActive);
+    if (
+      currentUser?.id === user.id &&
+      !callerIsFullAdmin &&
+      prevUser?.permissions?.canManageUsers &&
+      !user.permissions?.canManageUsers
+    ) {
+      const msg = 'امکان سلب دسترسی مدیریت کاربران از حساب کاربری فعلی خودتان وجود ندارد.';
+      showToast(msg);
+      return { success: false, message: msg };
+    }
+
+    const activeAdminsBefore = users.filter((u) => u.role === 'admin' && u.isActive !== false);
+    const prevWasAdmin = Boolean(prevUser && prevUser.role === 'admin' && prevUser.isActive !== false);
+    const nextIsAdmin = Boolean(user.role === 'admin' && user.isActive !== false);
     if (prevWasAdmin && !nextIsAdmin && activeAdminsBefore.length <= 1) {
       const msg = 'حداقل یک کاربر مدیر کل فعال باید در سیستم باقی بماند.';
       showToast(msg);
@@ -2713,12 +2724,18 @@ export default function App() {
           permissions: { ...user.permissions, canAccessAdmin: false },
         };
 
+    const passwordChanged = Boolean((sanitizedUser.password && sanitizedUser.password.trim()) || (sanitizedUser.pin && sanitizedUser.pin.trim()));
+
     StorageService.updateUser(sanitizedUser);
     const updatedUsers = StorageService.getUsers();
     setUsers(updatedUsers);
 
     if (currentUser?.id === sanitizedUser.id) {
-      const refreshedSelf = updatedUsers.find((u) => u.id === sanitizedUser.id) || sanitizedUser;
+      const { password: _p, pin: _pin, ...safeFallback } = sanitizedUser;
+      const refreshedSelf = updatedUsers.find((u) => u.id === sanitizedUser.id) || {
+        ...safeFallback,
+        hasPassword: Boolean(safeFallback.hasPassword || passwordChanged),
+      };
       setCurrentUser(refreshedSelf);
       StorageService.setCurrentUser(refreshedSelf);
     }
@@ -2730,7 +2747,7 @@ export default function App() {
     if (prevUser && prevUser.isActive !== sanitizedUser.isActive) {
       changeNotes.push(sanitizedUser.isActive ? 'فعال‌سازی حساب' : 'غیرفعال‌سازی حساب');
     }
-    if (sanitizedUser.password && sanitizedUser.password.trim()) {
+    if (passwordChanged) {
       changeNotes.push('تغییر رمز عبور');
     }
 
@@ -2739,14 +2756,14 @@ export default function App() {
       actionType: 'edit_user',
       actionTitle: 'ویرایش اطلاعات و دسترسی کاربر',
       details: `به‌روزرسانی اطلاعات و دسترسی‌های کاربر «${sanitizedUser.fullName}» (${sanitizedUser.username})${changeNotes.length > 0 ? ` — ${changeNotes.join('، ')}` : ''}`,
-      severity: sanitizedUser.password || (prevUser && prevUser.role !== sanitizedUser.role) ? 'critical' : 'warning',
+      severity: passwordChanged || (prevUser && prevUser.role !== sanitizedUser.role) ? 'critical' : 'warning',
       entityType: 'user',
       entityId: sanitizedUser.id,
       entityLabel: `${sanitizedUser.fullName} (${sanitizedUser.username})`,
       metadata: {
         role: sanitizedUser.role,
         isActive: sanitizedUser.isActive !== false,
-        passwordChanged: Boolean(sanitizedUser.password && sanitizedUser.password.trim()),
+        passwordChanged,
       },
     });
 
@@ -2755,8 +2772,8 @@ export default function App() {
   };
 
   const handleDeleteUser = (userId: string): { success: boolean; message?: string } => {
-    const callerIsFullAdmin = !currentUser || currentUser.role === 'admin' || Boolean(currentUser.permissions?.canAccessAdmin);
-    const callerCanManage = !currentUser || callerIsFullAdmin || Boolean(currentUser.permissions?.canManageUsers);
+    const callerIsFullAdmin = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin));
+    const callerCanManage = Boolean(currentUser && (callerIsFullAdmin || currentUser.permissions?.canManageUsers));
     if (!callerCanManage || isReadOnlyUser(currentUser)) {
       const msg = 'دسترسی غیرمجاز: شما مجوز حذف کاربران را ندارید.';
       showToast(msg);

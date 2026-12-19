@@ -4275,9 +4275,25 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
           ? mergeCollectionById(currentDb.users, incomingData.users, userDelSet)
           : incomingData.users.filter((u: any) => !userDelSet.has(u?.id));
 
-        // Enforce privilege escalation & self-lockout protections
+        // Enforce privilege escalation, uniqueness, username format & self-lockout protections
+        const seenUsernames = new Set<string>();
+        const WEAK_PASSWORDS = new Set(['1234', '12345', '123456', '0000', '1111', '111111', '000000', '1234567', '12345678', 'abcdef', 'password']);
+
         for (const u of candidateUsers) {
           const prev = u?.id ? existingUsersById.get(u.id) : null;
+          const nextUsername = String(u?.username || '').trim().toLowerCase();
+          if (!nextUsername || nextUsername.length < 3 || !/^[a-z0-9._-]+$/i.test(nextUsername)) {
+            const err: any = new Error('نام کاربری باید حداقل ۳ کاراکتر لاتین (حروف، اعداد، نقطه، خط تیره یا زیرخط) باشد.');
+            err.statusCode = 400;
+            throw err;
+          }
+          if (seenUsernames.has(nextUsername)) {
+            const err: any = new Error(`نام کاربری «${nextUsername}» تکراری است. هر کاربر باید نام کاربری یکتا داشته باشد.`);
+            err.statusCode = 400;
+            throw err;
+          }
+          seenUsernames.add(nextUsername);
+
           const nextNormPerms = normalizeUserPermissionsServer(String(u?.role || 'cashier'), u?.permissions);
           const nextIsPrivileged = u?.role === 'admin' || nextNormPerms.canAccessAdmin === true;
 
@@ -4297,9 +4313,12 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
                 incomingPass ||
                 incomingPin ||
                 u.role !== prev.role ||
-                Boolean(u.isActive) !== Boolean(prev.isActive) ||
-                String(u.username || '').trim().toLowerCase() !== String(prev.username || '').trim().toLowerCase() ||
+                Boolean(u.isActive !== false) !== Boolean(prev.isActive !== false) ||
+                nextUsername !== String(prev.username || '').trim().toLowerCase() ||
                 String(u.fullName || '').trim() !== String(prev.fullName || '').trim() ||
+                String(u.roleTitle || '').trim() !== String(prev.roleTitle || '').trim() ||
+                String(u.phone || '').trim() !== String(prev.phone || '').trim() ||
+                String(u.avatarColor || '').trim() !== String(prev.avatarColor || '').trim() ||
                 prevPermsJson !== nextPermsJson
               ) {
                 const err: any = new Error('شما مجوز تغییر اطلاعات یا رمز حساب‌های مدیر سیستم را ندارید.');
@@ -4325,6 +4344,11 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
               err.statusCode = 400;
               throw err;
             }
+            if (!callerIsAdmin && !nextNormPerms.canManageUsers) {
+              const err: any = new Error('امکان سلب دسترسی مدیریت کاربران از حساب کاربری فعلی خودتان وجود ندارد.');
+              err.statusCode = 400;
+              throw err;
+            }
           }
         }
 
@@ -4341,15 +4365,30 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
           const prev = existingUsersById.get(u.id);
           const incomingPass = typeof u.password === 'string' && u.password.trim() ? u.password.trim() : '';
           const incomingPin = typeof u.pin === 'string' && u.pin.trim() ? u.pin.trim() : '';
-          if ((incomingPass || incomingPin) && u.username) {
-            const targetUserLower = String(u.username).trim().toLowerCase();
+          const chosenNewPass = incomingPass || incomingPin;
+          if (chosenNewPass) {
+            const normalizedNewPass = normalizePersianDigitsServer(chosenNewPass).toLowerCase();
+            if (chosenNewPass.length < 6) {
+              const err: any = new Error('رمز عبور کاربر باید حداقل ۶ کاراکتر باشد.');
+              err.statusCode = 400;
+              throw err;
+            }
+            if (WEAK_PASSWORDS.has(normalizedNewPass)) {
+              const err: any = new Error('استفاده از رمزهای ساده و پیش‌فرض مجاز نیست. لطفاً رمز قویتری انتخاب کنید.');
+              err.statusCode = 400;
+              throw err;
+            }
+          }
+          const cleanUsername = String(u.username || prev?.username || '').trim().toLowerCase();
+          const cleanFullName = String(u.fullName || u.name || prev?.fullName || cleanUsername).trim();
+          if (chosenNewPass && cleanUsername) {
             for (const key of Array.from(loginAttemptsMap.keys())) {
-              if (key.endsWith(`:${targetUserLower}`)) {
+              if (key.endsWith(`:${cleanUsername}`)) {
                 loginAttemptsMap.delete(key);
               }
             }
           }
-          if (!incomingPass && !incomingPin && !prev?.password && !prev?.pin) {
+          if (!chosenNewPass && !prev?.password && !prev?.pin) {
             const err: any = new Error('برای ایجاد کاربر جدید، تعیین رمز عبور الزامی است.');
             err.statusCode = 400;
             throw err;
@@ -4372,6 +4411,9 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
           const normalizedPerms = normalizeUserPermissionsServer(String(cleanUser.role || 'cashier'), cleanUser.permissions);
           return {
             ...cleanUser,
+            username: cleanUsername,
+            fullName: cleanFullName,
+            name: cleanFullName,
             permissions: normalizedPerms,
             password: nextPassword,
             pin: nextPin,
@@ -7828,7 +7870,7 @@ app.post('/api/telegram/check-followup-reminders', async (req, res) => {
   try {
     const authUser = (req as AuthenticatedRequest).authUser;
     const callerIsAdmin = isAdminUser(authUser);
-    if (!callerIsAdmin && !authUser?.permissions?.canManageCustomers) {
+    if (isReadOnlyRoleUser(authUser) || authUser?.role === 'warehouse' || (!callerIsAdmin && !authUser?.permissions?.canManageCustomers)) {
       return res.status(403).json({
         success: false,
         error: 'فقط مدیر سیستم یا مسئول بخش مشتریان مجاز به ارسال یادآور پیگیری مشتری است.',
@@ -11357,9 +11399,11 @@ app.post('/api/invoices/:id/share-link', async (req, res) => {
   try {
     const authUser = (req as AuthenticatedRequest).authUser;
     if (
-      !isAdminUser(authUser) &&
-      !authUser?.permissions?.canCreateInvoice &&
-      !authUser?.permissions?.canManageCustomers
+      isReadOnlyRoleUser(authUser) ||
+      authUser?.role === 'warehouse' ||
+      (!isAdminUser(authUser) &&
+        !authUser?.permissions?.canCreateInvoice &&
+        !authUser?.permissions?.canManageCustomers)
     ) {
       return res.status(403).json({
         success: false,
@@ -11557,9 +11601,11 @@ app.delete('/api/invoices/:id/share-link', async (req, res) => {
   try {
     const authUser = (req as AuthenticatedRequest).authUser;
     if (
-      !isAdminUser(authUser) &&
-      !authUser?.permissions?.canCreateInvoice &&
-      !authUser?.permissions?.canManageCustomers
+      isReadOnlyRoleUser(authUser) ||
+      authUser?.role === 'warehouse' ||
+      (!isAdminUser(authUser) &&
+        !authUser?.permissions?.canCreateInvoice &&
+        !authUser?.permissions?.canManageCustomers)
     ) {
       return res.status(403).json({
         success: false,

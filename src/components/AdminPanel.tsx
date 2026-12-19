@@ -137,10 +137,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const lastSyncedSettingsJsonRef = useRef<string>(JSON.stringify(safeInitialSettings));
 
   const canAccessFullAdmin = Boolean(
-    currentUser && (currentUser.role === 'admin' || currentUser.permissions.canAccessAdmin)
+    currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin)
   );
   const canManageUsers = Boolean(
-    currentUser && (currentUser.role === 'admin' || currentUser.permissions.canManageUsers)
+    currentUser && (canAccessFullAdmin || currentUser.permissions?.canManageUsers)
   );
 
   const [activeSection, setActiveSection] = useState<'overview' | 'invoices' | 'logs' | 'warehouses' | 'categories' | 'modules' | 'invoice' | 'templates' | 'telegram' | 'ai-voice' | 'weblink' | 'store' | 'users' | 'data'>(() => {

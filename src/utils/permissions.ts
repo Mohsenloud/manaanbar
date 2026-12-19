@@ -96,7 +96,7 @@ export function isWarehouseUser(user?: AppUser | null): boolean {
  * Checks whether the user can record physical warehouse entry/exit operations (inbound receipt confirmation, exit slip delivery, loan/repair transfers).
  */
 export function canUserOperateWarehouseVouchers(user?: AppUser | null): boolean {
-  if (!user) return true;
+  if (!user) return false;
   if (isReadOnlyUser(user)) return false;
   return (
     user.role === 'admin' ||

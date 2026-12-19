@@ -28,15 +28,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push container image
+      - name: Prepare image tags
+        id: meta
         run: |
           IMAGE_REPO=$(echo "ghcr.io/${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           SHORT_SHA="${GITHUB_SHA::7}"
-          docker buildx build \
-            --platform linux/amd64 \
-            --push \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
-            -t "${IMAGE_REPO}:latest" \
-            -t "${IMAGE_REPO}:${SHORT_SHA}" \
-            .
+          {
+            echo "tags<<EOF"
+            echo "${IMAGE_REPO}:latest"
+            echo "${IMAGE_REPO}:${SHORT_SHA}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

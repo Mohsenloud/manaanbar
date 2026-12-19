@@ -1,7 +1,8 @@
 import React from 'react';
-import { Invoice, StoreSettings, AppUser, ExitSlipData } from '../types';
+import { Invoice, StoreSettings, AppUser, ExitSlipData, ExitSlipDeliveryBatch } from '../types';
 import { toPersianDigits } from '../utils/jalali';
 import { parseVehicleInfo } from './IranPlatePicker';
+import { getExitSlipItemProgress } from '../utils/exitSlipHelper';
 import { Warehouse, Truck, User } from 'lucide-react';
 
 interface SimpleExitSlipLayoutProps {
@@ -15,6 +16,7 @@ interface SimpleExitSlipLayoutProps {
   totalUnits: number;
   pageSize?: 'a4' | 'a5';
   orientation?: 'portrait' | 'landscape';
+  activeBatch?: ExitSlipDeliveryBatch | null;
 }
 
 // Compact Iran Plate for Simple Exit Slip
@@ -79,18 +81,40 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
   slipLog,
   currentUser,
   slipNumber,
-  issuedTime,
   originWarehouseName,
   totalUnits,
   pageSize = 'a4',
   orientation = 'portrait',
+  activeBatch = null,
 }) => {
   const isA5 = pageSize === 'a5';
   const isLandscape = orientation === 'landscape';
   const isA5Landscape = isA5 && isLandscape;
   const isA5Portrait = isA5 && !isLandscape;
-  const isA4Portrait = !isA5 && !isLandscape;
   const isA4Landscape = !isA5 && isLandscape;
+
+  const progress = getExitSlipItemProgress(invoice, slipLog);
+  const batchQtyByKey = new Map<string, number>();
+  if (activeBatch) {
+    activeBatch.items.forEach((bi) => {
+      batchQtyByKey.set(bi.itemKey, (batchQtyByKey.get(bi.itemKey) || 0) + (Number(bi.quantity) || 0));
+    });
+  }
+
+  const displayRows = activeBatch
+    ? progress.items
+        .map((r) => ({ ...r, batchQty: batchQtyByKey.get(r.itemKey) || 0 }))
+        .filter((r) => r.batchQty > 0)
+    : progress.items.map((r) => ({
+        ...r,
+        batchQty: progress.hasPartialHistory ? r.deliveredQty : r.orderedQty,
+      }));
+
+  const displayTotalOrdered = displayRows.reduce((s, r) => s + r.orderedQty, 0) || totalUnits;
+  const displayTotalDelivered = displayRows.reduce((s, r) => s + r.batchQty, 0);
+  const effectiveReceiver = activeBatch ? activeBatch.receiverName : slipLog.receiverName;
+  const effectiveVehicle = activeBatch ? activeBatch.vehicleInfo : slipLog.vehicleInfo;
+  const effectiveNotes = activeBatch ? activeBatch.deliveryNotes : slipLog.deliveryNotes;
 
   // Adaptive spacing & typography to fill each page size (A4 / A5 - Portrait / Landscape) harmoniously
   const tableCellPy = isA5Landscape ? 'py-1' : isA5Portrait ? 'py-1.5' : isA4Landscape ? 'py-2' : 'py-2.5';
@@ -134,7 +158,11 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
               <div className={`font-bold text-slate-700 ${
                 isA5Landscape ? 'text-[10px]' : isA5Portrait ? 'text-[11px]' : 'text-xs'
               }`}>
-                حواله تحویل کالا (تحویل فیزیکی اجناس)
+                {activeBatch
+                  ? `حواله تحویل کالا (خروج مرحله ${toPersianDigits(activeBatch.batchNumber)})`
+                  : progress.status === 'partial'
+                    ? `حواله تحویل کالا (تحویل جزئی: ${toPersianDigits(progress.totalDelivered)} از ${toPersianDigits(progress.totalOrdered)})`
+                    : 'حواله تحویل کالا (تحویل فیزیکی اجناس)'}
               </div>
             </div>
           </div>
@@ -150,6 +178,11 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
               isA5Landscape ? 'text-xs' : isA5Portrait ? 'text-sm' : 'text-base'
             }`}>
               {toPersianDigits(slipNumber)}
+              {activeBatch && (
+                <span className="mr-1 text-[10px] font-bold text-sky-700">
+                  (نوبت {toPersianDigits(activeBatch.batchNumber)})
+                </span>
+              )}
             </div>
           </div>
 
@@ -158,7 +191,7 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
             isA5Landscape ? 'text-[9px] min-w-[110px]' : isA5Portrait ? 'text-[10px] min-w-[130px]' : 'text-xs min-w-[150px]'
           }`}>
             <div>تاریخ: <strong className="text-slate-900 font-bold">{toPersianDigits(invoice.date)}</strong></div>
-            <div>نوبت: <span className="font-semibold text-slate-800">{slipLog.printCount > 0 ? `نوبت ${toPersianDigits(slipLog.printCount + 1)}` : 'نسخه اول (اصل)'}</span></div>
+            <div>نوبت: <span className="font-semibold text-slate-800">{activeBatch ? `خروج مرحله ${toPersianDigits(activeBatch.batchNumber)}` : slipLog.printCount > 0 ? `نوبت ${toPersianDigits(slipLog.printCount + 1)}` : 'نسخه اول (اصل)'}</span></div>
             {settings.phone && <div>تلفن: <span className="font-mono text-slate-800">{toPersianDigits(settings.phone)}</span></div>}
           </div>
         </div>
@@ -202,12 +235,12 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
             <div className="px-2 space-y-0.5">
               <div className="font-bold text-slate-900 flex items-center gap-1.5 mb-1">
                 <Truck className={`${isA5Landscape ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-slate-700 shrink-0`} />
-                <span className="font-extrabold">راننده: {slipLog.receiverName || invoice.customerName || '---'}</span>
+                <span className="font-extrabold">راننده: {effectiveReceiver || invoice.customerName || '---'}</span>
               </div>
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-600 shrink-0">خودرو/پلاک:</span>
-                {slipLog.vehicleInfo ? (
-                  <SimpleIranPlate plateInfo={slipLog.vehicleInfo} isCompact={isA5Landscape} />
+                {effectiveVehicle ? (
+                  <SimpleIranPlate plateInfo={effectiveVehicle} isCompact={isA5Landscape} />
                 ) : (
                   <span className="text-slate-400 italic">ثبت نشده</span>
                 )}
@@ -228,14 +261,14 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
                 <th className={`${tableCellPy} ${tableCellPx} text-right`}>شرح اقلام و مشخصات کالا</th>
                 <th className={`${tableCellPy} ${tableCellPx} text-center w-16`}>واحد</th>
                 <th className={`${tableCellPy} ${tableCellPx} text-center w-24 bg-slate-200/80 font-black`}>تعداد حواله</th>
-                <th className={`${tableCellPy} ${tableCellPx} text-center w-24 font-bold`}>تعداد تحویلی</th>
-                <th className={`${tableCellPy} ${tableCellPx} text-center w-20`}>کنترل فیزیکی</th>
+                <th className={`${tableCellPy} ${tableCellPx} text-center w-24 font-bold`}>{activeBatch ? 'تحویل این نوبت' : 'تعداد تحویلی'}</th>
+                <th className={`${tableCellPy} ${tableCellPx} text-center w-24`}>{progress.hasPartialHistory ? 'باقیمانده' : 'کنترل فیزیکی'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {invoice.items.map((item, idx) => (
+              {displayRows.map((row, idx) => (
                 <tr
-                  key={item.id || idx}
+                  key={row.itemKey || idx}
                   className={`divide-x divide-x-reverse divide-slate-200 ${
                     idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'
                   }`}
@@ -244,27 +277,31 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
                     {toPersianDigits(idx + 1)}
                   </td>
                   <td className={`${tableCellPy} ${tableCellPx} text-center text-slate-600 font-mono`}>
-                    {toPersianDigits(item.productCode || item.productId.replace('prod-', ''))}
+                    {toPersianDigits(row.item.productCode || (row.item.productId || '').replace('prod-', ''))}
                   </td>
                   <td className={`${tableCellPy} ${tableCellPx} text-right font-bold text-slate-900`}>
-                    <span>{item.productName}</span>
-                    {item.variantName && (
+                    <span>{row.item.productName}</span>
+                    {row.item.variantName && (
                       <span className="text-[9px] font-normal text-slate-600 mr-2">
-                        ({item.variantName})
+                        ({row.item.variantName})
                       </span>
                     )}
                   </td>
                   <td className={`${tableCellPy} ${tableCellPx} text-center text-slate-700`}>
-                    {item.unit || 'عدد'}
+                    {row.item.unit || 'عدد'}
                   </td>
                   <td className={`${tableCellPy} ${tableCellPx} text-center font-black text-slate-950 ${qtyFontSize} bg-slate-100/60 font-['Vazirmatn']`}>
-                    {toPersianDigits(item.quantity)}
+                    {toPersianDigits(row.orderedQty)}
                   </td>
                   <td className={`${tableCellPy} ${tableCellPx} text-center font-bold text-slate-900 ${qtyFontSize} font-['Vazirmatn']`}>
-                    {toPersianDigits(item.quantity)}
+                    {toPersianDigits(row.batchQty)}
                   </td>
-                  <td className={`${tableCellPy} ${tableCellPx} text-center text-emerald-700 font-bold`}>
-                    ✓ تایید
+                  <td className={`${tableCellPy} ${tableCellPx} text-center font-bold ${row.remainingQty > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                    {progress.hasPartialHistory
+                      ? row.remainingQty > 0
+                        ? `مانده: ${toPersianDigits(row.remainingQty)}`
+                        : '✓ کامل'
+                      : '✓ تایید'}
                   </td>
                 </tr>
               ))}
@@ -275,19 +312,19 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
                   جمع کل:
                 </td>
                 <td className={`${tableCellPy} ${tableCellPx} text-right`}>
-                  {toPersianDigits(invoice.items.length)} ردیف کالایی در حواله خروج
+                  {toPersianDigits(displayRows.length)} ردیف کالایی در حواله خروج
                 </td>
                 <td className={`${tableCellPy} ${tableCellPx} text-center text-slate-600`}>
                   مجموع
                 </td>
                 <td className={`${tableCellPy} ${tableCellPx} text-center font-black text-slate-950 ${qtyFontSize} bg-slate-200/80 font-['Vazirmatn']`}>
-                  {toPersianDigits(totalUnits)}
+                  {toPersianDigits(displayTotalOrdered)}
                 </td>
                 <td className={`${tableCellPy} ${tableCellPx} text-center font-black text-slate-900 ${qtyFontSize} font-['Vazirmatn']`}>
-                  {toPersianDigits(totalUnits)}
+                  {toPersianDigits(displayTotalDelivered)}
                 </td>
                 <td className={`${tableCellPy} ${tableCellPx} text-center text-slate-600 text-xs`}>
-                  کامل
+                  {progress.totalRemaining > 0 ? `مانده: ${toPersianDigits(progress.totalRemaining)}` : 'کامل'}
                 </td>
               </tr>
             </tfoot>
@@ -304,9 +341,9 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
           <div className="truncate">
             <span className="font-bold text-slate-800">ضوابط ترخیص:</span> اقلام فوق به صورت فیزیکی تحویل و بارگیری گردید. این سند صرفاً حواله خروج انبارداری بوده و فاقد محاسبه مالی است.
           </div>
-          {(slipLog.deliveryNotes || invoice.notes) && (
+          {(effectiveNotes || invoice.notes) && (
             <div className="shrink-0 font-bold text-slate-800 truncate max-w-[45%]">
-              یادداشت: <span className="font-normal text-slate-700">{slipLog.deliveryNotes || invoice.notes}</span>
+              یادداشت: <span className="font-normal text-slate-700">{effectiveNotes || invoice.notes}</span>
             </div>
           )}
         </div>
@@ -336,7 +373,7 @@ export const SimpleExitSlipLayout: React.FC<SimpleExitSlipLayoutProps> = ({
               <div className="font-bold text-slate-900">
                 <span style={{ fontSize: '10px' }}>خودرو / راننده: </span>
                 <span className="font-semibold text-slate-800" style={{ fontSize: '12px' }}>
-                  {slipLog.receiverName || 'متصدی خودرو'}
+                  {effectiveReceiver || 'متصدی خودرو'}
                 </span>
               </div>
             </div>

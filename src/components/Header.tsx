@@ -291,61 +291,27 @@ export const Header: React.FC<HeaderProps> = ({
                     ? 'در حال بررسی...'
                     : 'قطع ارتباط'
                 }`}
-                className={`flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer shrink-0 shadow-2xs ${
+                aria-label="وضعیت اتصال اینترنت و دیتابیس"
+                className={`flex items-center justify-center gap-1.5 h-9 px-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                   !isOnline || dbState.status === 'disconnected'
-                    ? 'bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100/80 dark:hover:bg-rose-900/60 border-rose-300 dark:border-rose-800/70 text-rose-800 dark:text-rose-200'
-                    : dbState.status === 'checking'
-                    ? 'bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100/80 dark:hover:bg-amber-900/60 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200'
-                    : 'bg-emerald-50/80 dark:bg-emerald-950/50 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/60 border-emerald-200/90 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                    ? 'bg-rose-50/80 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                {/* Internet Sub-Badge */}
-                <span className="flex items-center gap-1">
-                  {isOnline ? (
-                    <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  ) : (
-                    <WifiOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 animate-pulse shrink-0" />
-                  )}
-                  <span className="hidden md:inline text-[10.5px]">
-                    {isOnline ? 'اینترنت' : 'آفلاین'}
-                  </span>
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isOnline ? 'bg-emerald-500' : 'bg-rose-500 animate-ping'
-                    }`}
-                  />
-                </span>
-
-                <span className="text-slate-300 dark:text-slate-600 font-normal">|</span>
-
-                {/* Database Sub-Badge */}
-                <span className="flex items-center gap-1">
-                  <Database
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      dbState.status === 'connected'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : dbState.status === 'checking'
-                        ? 'text-amber-600 dark:text-amber-400 animate-pulse'
-                        : 'text-rose-600 dark:text-rose-400 animate-pulse'
-                    }`}
-                  />
-                  <span className="hidden sm:inline text-[10.5px]">
-                    {dbState.status === 'connected'
-                      ? 'دیتابیس'
+                {isOnline ? (
+                  <Wifi className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <WifiOff className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 animate-pulse shrink-0" />
+                )}
+                <Database
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    dbState.status === 'connected'
+                      ? 'text-emerald-600 dark:text-emerald-400'
                       : dbState.status === 'checking'
-                      ? 'بررسی...'
-                      : 'خطای دیتابیس'}
-                  </span>
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      dbState.status === 'connected'
-                        ? 'bg-emerald-500'
-                        : dbState.status === 'checking'
-                        ? 'bg-amber-500 animate-pulse'
-                        : 'bg-rose-500 animate-ping'
-                    }`}
-                  />
-                </span>
+                      ? 'text-amber-500 dark:text-amber-400 animate-pulse'
+                      : 'text-rose-600 dark:text-rose-400 animate-pulse'
+                  }`}
+                />
               </button>
 
               {/* Detailed Connection Popover */}

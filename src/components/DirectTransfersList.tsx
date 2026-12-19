@@ -50,6 +50,7 @@ interface DirectTransfersListProps {
   settings: StoreSettings;
   currentUserName?: string;
   isReadOnly?: boolean;
+  canDelete?: boolean;
   onSaveDispatch: (data: Omit<DirectTransfer, 'id' | 'createdAt'>) => void;
   onUpdateTransfer?: (transferId: string, updates: Partial<DirectTransfer>) => void;
   onCompleteWithoutReturn?: (transferId: string, reasonNote?: string) => void;
@@ -71,6 +72,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
   settings,
   currentUserName,
   isReadOnly = false,
+  canDelete,
   onSaveDispatch,
   onUpdateTransfer,
   onCompleteWithoutReturn,
@@ -637,7 +639,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                         >
                           <Printer className="w-3.5 h-3.5" />
                         </button>
-                        {!isReadOnly && (
+                        {!isReadOnly && (canDelete ?? true) && (
                           <button
                             type="button"
                             onClick={() => setTransferToDelete(transfer)}
@@ -899,7 +901,7 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                                 <Printer className="w-3.5 h-3.5" />
                               </button>
 
-                              {!isReadOnly && (
+                              {!isReadOnly && (canDelete ?? true) && (
                                 <button
                                   type="button"
                                   onClick={() => setTransferToDelete(transfer)}

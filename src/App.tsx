@@ -29,6 +29,8 @@ import {
   getDefaultTabForUser,
   getRoleBadgeConfig,
   isReadOnlyUser,
+  isWarehouseUser,
+  canUserOperateWarehouseVouchers,
   canUserCreateSalesInvoice,
   canUserDeleteInvoice,
   canUserSettleInvoice,
@@ -252,6 +254,20 @@ export default function App() {
       localStorage.setItem('sepehr_inventory_subtab', inventorySubTab);
     }
   }, [inventorySubTab]);
+
+  // Clamp warehouse user strictly to allowed operational inventory subtabs
+  useEffect(() => {
+    if (!currentUser) return;
+    if (isWarehouseUser(currentUser)) {
+      if (inventorySubTab === 'items' || inventorySubTab === 'movements') {
+        setInventorySubTab('exit-slips');
+      } else if (inventorySubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
+        setInventorySubTab('exit-slips');
+      }
+    } else if (inventorySubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
+      setInventorySubTab('items');
+    }
+  }, [currentUser, inventorySubTab, settings?.enableDirectTransfers]);
 
   useEffect(() => {
     if (editingInvoice) {
@@ -1547,11 +1563,15 @@ export default function App() {
   // 5. INVENTORY PRODUCT MANAGEMENT
   const canCurrentUserManageInventory = (): boolean => {
     if (!currentUser) return true;
-    if (isReadOnlyUser(currentUser)) return false;
+    if (isReadOnlyUser(currentUser) || isWarehouseUser(currentUser)) return false;
     return (
       currentUser.role === 'admin' ||
       Boolean(currentUser.permissions?.canAccessAdmin || currentUser.permissions?.canManageInventory)
     );
+  };
+
+  const canCurrentUserOperateWarehouse = (): boolean => {
+    return canUserOperateWarehouseVouchers(currentUser);
   };
 
   const handleBulkUpdateProducts = (updatedProducts: Product[], summaryMessage?: string) => {
@@ -2055,6 +2075,7 @@ export default function App() {
     if (
       currentUser &&
       (isReadOnlyUser(currentUser) ||
+        isWarehouseUser(currentUser) ||
         (!canUserModifyCustomers(currentUser) && !canUserSettleInvoice(currentUser)))
     ) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز ثبت تراکنش مالی را ندارد.');
@@ -2093,6 +2114,7 @@ export default function App() {
     if (
       currentUser &&
       (isReadOnlyUser(currentUser) ||
+        isWarehouseUser(currentUser) ||
         (!canUserModifyCustomers(currentUser) && !canUserSettleInvoice(currentUser)))
     ) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز حذف تراکنش مالی را ندارد.');
@@ -2134,9 +2156,11 @@ export default function App() {
     // بررسی سطح دسترسی: ثبت فاکتور خرید جدید نیازمند canCreatePurchaseInvoice است.
     // اگر صرفاً تغییر وضعیت تسویه فاکتور موجود باشد، دسترسی canSettleInvoices نیز مجاز است.
     if (currentUser && currentUser.role !== 'admin') {
-      const canCreatePurchase =
-        !isReadOnlyUser(currentUser) &&
-        Boolean(currentUser.permissions.canCreatePurchaseInvoice);
+      if (isReadOnlyUser(currentUser) || isWarehouseUser(currentUser)) {
+        showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز ثبت یا ویرایش فاکتور خرید کالا و خدمات را ندارد.');
+        return;
+      }
+      const canCreatePurchase = Boolean(currentUser.permissions.canCreatePurchaseInvoice);
       const canSettle = Boolean(
         currentUser.permissions.canSettleInvoices ??
           (currentUser.permissions.canCreateInvoice || currentUser.permissions.canViewReports)
@@ -2367,6 +2391,7 @@ export default function App() {
     if (
       currentUser &&
       (isReadOnlyUser(currentUser) ||
+        isWarehouseUser(currentUser) ||
         (currentUser.role !== 'admin' &&
           !currentUser.permissions?.canAccessAdmin &&
           !currentUser.permissions?.canDeleteInvoice))
@@ -2431,7 +2456,7 @@ export default function App() {
     warehouseNotes: string,
     verifiedBy: string
   ) => {
-    if (!canCurrentUserManageInventory()) {
+    if (!canCurrentUserOperateWarehouse()) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز تایید حواله ورود به انبار را ندارد.');
       return;
     }
@@ -2835,8 +2860,12 @@ export default function App() {
 
   // 9. SETTINGS
   const handleSaveSettings = (newSettings: StoreSettings) => {
-    if (isReadOnlyUser(currentUser)) {
-      showToast('دسترسی غیرمجاز: حساب کاربری حسابدار فقط امکان مشاهده دارد.');
+    if (isReadOnlyUser(currentUser) || isWarehouseUser(currentUser)) {
+      showToast(
+        isReadOnlyUser(currentUser)
+          ? 'دسترسی غیرمجاز: حساب کاربری حسابدار فقط امکان مشاهده دارد.'
+          : 'دسترسی غیرمجاز: انباردار مجوز تغییر تنظیمات سامانه را ندارد.'
+      );
       return;
     }
 
@@ -3096,17 +3125,17 @@ export default function App() {
             settings={settings}
             currentUser={currentUser}
             onNavigate={(tab) => {
-              if (tab === 'direct-transfers') {
+              if (tab === 'direct-transfers' || tab === 'inbound-receipts' || tab === 'exit-slips') {
                 if (
-                  settings?.enableDirectTransfers !== false &&
+                  (tab !== 'direct-transfers' || settings?.enableDirectTransfers !== false) &&
                   isTabPermitted('inventory', currentUser, settings)
                 ) {
-                  setInventorySubTab('direct-transfers');
+                  setInventorySubTab(tab);
                   setActiveTab('inventory');
                 }
               } else if (isTabPermitted(tab, currentUser, settings)) {
                 if (tab === 'inventory') {
-                  setInventorySubTab('items');
+                  setInventorySubTab(isWarehouseUser(currentUser) ? 'exit-slips' : 'items');
                 }
                 setActiveTab(tab);
               }

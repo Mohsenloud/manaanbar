@@ -678,6 +678,30 @@ export interface ExitSlipPrintRecord {
   printedBy: string; // نام کاربری یا انباردار چاپ‌کننده
 }
 
+export type ExitSlipDeliveryStatus = 'pending' | 'partial' | 'delivered';
+
+export interface ExitSlipDeliveryItemQty {
+  itemKey: string;
+  productId: string;
+  variantId?: string;
+  productName: string;
+  variantName?: string;
+  unit?: string;
+  quantity: number;
+}
+
+export interface ExitSlipDeliveryBatch {
+  id: string;
+  batchNumber: number; // شماره نوبت تحویل (۱، ۲، ۳ و ...)
+  deliveredAt: string; // تاریخ و زمان تحویل این نوبت
+  deliveredBy: string; // نام انباردار تاییدکننده این نوبت
+  receiverName: string; // نام راننده یا تحویل‌گیرنده این نوبت
+  receiverPhone?: string; // شماره تماس راننده این نوبت
+  vehicleInfo?: string; // مشخصات خودرو و پلاک این نوبت
+  deliveryNotes?: string; // شماره بارنامه یا یادداشت این نوبت
+  items: ExitSlipDeliveryItemQty[]; // اقلام و تعداد تحویل‌داده‌شده در همین نوبت
+}
+
 export interface ExitSlipData {
   invoiceId: string;
   slipNumber?: string; // شماره ترتیبی و اختصاصی حواله خروج انبار مثلاً EXT-1001
@@ -687,9 +711,11 @@ export interface ExitSlipData {
   history: ExitSlipPrintRecord[]; // تاریخچه کامل دفعات چاپ با زمان و تاریخ
   
   // تایید تحویل بار و مشخصات تحویل‌گیرنده و خودرو
-  isDelivered?: boolean; // آیا بار توسط انباردار تحویل داده شده است؟
-  deliveredAt?: string; // تاریخ و زمان تایید تحویل بار
-  deliveredBy?: string; // نام انباردار تاییدکننده تحویل
+  isDelivered?: boolean; // آیا کل اقلام حواله توسط انباردار تحویل داده شده است؟
+  deliveryStatus?: ExitSlipDeliveryStatus; // وضعیت تحویل: در انتظار / جزئی (مرحله‌ای) / تحویل کامل
+  deliveryBatches?: ExitSlipDeliveryBatch[]; // سابقه نوبت‌های تحویل مرحله‌ای (هر پارت خروج و راننده آن)
+  deliveredAt?: string; // تاریخ و زمان آخرین تایید تحویل بار
+  deliveredBy?: string; // نام انباردار تاییدکننده آخرین تحویل
   receiverName?: string; // نام و نام‌خانوادگی تحویل‌گیرنده یا راننده
   receiverPhone?: string; // شماره تماس تحویل‌گیرنده یا راننده
   vehicleInfo?: string; // مشخصات ماشین (نوع خودرو، مدل و پلاک)

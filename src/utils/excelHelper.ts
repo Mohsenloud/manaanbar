@@ -18,6 +18,7 @@ import {
   normalizeDateString
 } from './searchHelper';
 import { isServiceItem, hasPhysicalGoods, isPureServiceInvoice } from './serviceHelper';
+import { getExitSlipItemProgress } from './exitSlipHelper';
 import { compareExitSlipItemsDesc } from './voucherSort';
 
 // Helper to normalize strings for header matching
@@ -847,9 +848,11 @@ export function exportExitSlipsListToExcel(
   }
 
   if (options?.filter === 'delivered') {
-    filteredInvoices = filteredInvoices.filter((inv) => Boolean(exitSlipLogs[inv.id]?.isDelivered));
+    filteredInvoices = filteredInvoices.filter((inv) => getExitSlipItemProgress(inv, exitSlipLogs[inv.id], products).status === 'delivered');
+  } else if (options?.filter === 'partial_delivery') {
+    filteredInvoices = filteredInvoices.filter((inv) => getExitSlipItemProgress(inv, exitSlipLogs[inv.id], products).status === 'partial');
   } else if (options?.filter === 'pending_delivery') {
-    filteredInvoices = filteredInvoices.filter((inv) => !Boolean(exitSlipLogs[inv.id]?.isDelivered));
+    filteredInvoices = filteredInvoices.filter((inv) => getExitSlipItemProgress(inv, exitSlipLogs[inv.id], products).status !== 'delivered');
   } else if (options?.filter === 'unprinted') {
     filteredInvoices = filteredInvoices.filter((inv) => !exitSlipLogs[inv.id] || exitSlipLogs[inv.id].printCount === 0);
   } else if (options?.filter === 'printed') {
@@ -885,16 +888,20 @@ export function exportExitSlipsListToExcel(
   for (const inv of filteredInvoices) {
     const slip = exitSlipLogs[inv.id] || { invoiceId: inv.id, printCount: 0, history: [] };
     const slipNum = slip.slipNumber || inv.invoiceNumber;
-    const isDeliveredFa = slip.isDelivered ? 'بار تحویل شد' : 'در انتظار تحویل انبار';
+    const slipProgress = getExitSlipItemProgress(inv, slip, products);
+    const isDeliveredFa =
+      slipProgress.status === 'delivered'
+        ? 'بار تحویل کامل شد'
+        : slipProgress.status === 'partial'
+          ? `تحویل جزئی (${slipProgress.totalDelivered} از ${slipProgress.totalOrdered})`
+          : 'در انتظار تحویل انبار';
 
-    // استخراج اقلام فیزیکی (خدمات نیازی به حواله خروج ندارد)
-    const physicalItems = inv.items.filter((it) => !isServiceItem(it, products));
-
-    if (physicalItems.length === 0) {
+    if (slipProgress.items.length === 0) {
       continue;
     }
 
-    for (const it of physicalItems) {
+    for (const row of slipProgress.items) {
+      const it = row.item;
       rows.push({
         'ردیف': counter++,
         'تاریخ': inv.date,
@@ -903,7 +910,9 @@ export function exportExitSlipsListToExcel(
         'طرف حساب / خریدار': inv.customerName,
         'نوع و شرح جنس': it.productName,
         'تنوع / مدل': it.variantName || '—',
-        'مقدار جنس': it.quantity,
+        'مقدار جنس': row.orderedQty,
+        'تحویل‌شده': row.deliveredQty,
+        'باقیمانده': row.remainingQty,
         'واحد سنجش': it.unit || 'عدد',
         'وضعیت تحویل بار': isDeliveredFa,
         'تاریخ و ساعت تحویل': slip.deliveredAt || '—',

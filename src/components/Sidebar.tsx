@@ -187,7 +187,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const totalPendingSlips = pendingInboundCount + pendingExitSlipCount;
 
-  const inventorySubItems: Array<{
+  const isWarehouse = currentUser?.role === 'warehouse';
+
+  const allInventorySubItems: Array<{
     id: InventorySubTabKey;
     label: string;
     title: string;
@@ -241,6 +243,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
+  const inventorySubItems = isWarehouse
+    ? allInventorySubItems.filter((sub) => sub.id !== 'items' && sub.id !== 'movements')
+    : allInventorySubItems;
+
   const inventoryTooltipParts: string[] = [];
   if (pendingInboundCount > 0) {
     inventoryTooltipParts.push(`حواله ورود تاییدنشده: ${toPersianDigits(pendingInboundCount)}`);
@@ -248,13 +254,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   if (pendingExitSlipCount > 0) {
     inventoryTooltipParts.push(`حواله خروج تاییدنشده: ${toPersianDigits(pendingExitSlipCount)}`);
   }
-  if (lowStockCount > 0) {
+  if (!isWarehouse && lowStockCount > 0) {
     inventoryTooltipParts.push(`کمبود موجودی: ${toPersianDigits(lowStockCount)} کالا`);
   }
+  const inventoryBaseLabel = isWarehouse ? 'حواله‌های ورود، خروج و امانی' : 'مدیریت انبار و کالا';
   const inventoryTooltip =
     inventoryTooltipParts.length > 0
-      ? `مدیریت انبار و کالا (${inventoryTooltipParts.join(' • ')})`
-      : 'مدیریت انبار و کالا';
+      ? `${inventoryBaseLabel} (${inventoryTooltipParts.join(' • ')})`
+      : inventoryBaseLabel;
 
   const navSections = [
     {
@@ -295,7 +302,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'inventory',
-          label: 'مدیریت انبار و کالا',
+          label: inventoryBaseLabel,
           title: inventoryTooltip,
           icon: Boxes,
           enabled: isTabPermitted('inventory', currentUser, safeSettings),

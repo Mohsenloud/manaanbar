@@ -2,11 +2,11 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Product, ProductVariant, StockMovement, StoreSettings, AppUser, Invoice, ExitSlipData, InboundReceipt, InboundReceiptItem, DirectTransfer, Customer } from '../types';
 import { toPersianDigits, toEnglishDigits, getCurrentJalaliDate, getCurrentJalaliTime, formatPrice, formatNumber, formatThousands } from '../utils/jalali';
 import { StorageService, canUserViewBuyPrices, normalizeCategoryName, categoryKey } from '../utils/storage';
-import { isReadOnlyUser } from '../utils/permissions';
+import { isReadOnlyUser, isWarehouseUser, canUserOperateWarehouseVouchers } from '../utils/permissions';
 import { exportProductsToExcel, exportExitSlipsListToExcel } from '../utils/excelHelper';
 import { ExcelImportModal } from './ExcelImportModal';
 import { ExitSlipModal } from './ExitSlipModal';
-import { ExitSlipDeliveryModal } from './ExitSlipDeliveryModal';
+import { ExitSlipDeliveryModal, ExitSlipDeliverySavePayload } from './ExitSlipDeliveryModal';
 import { ExitSlipDetailsModal } from './ExitSlipDetailsModal';
 import { CustomerExportModal } from './CustomerExportModal';
 import { InboundReceiptsList } from './InboundReceiptsList';
@@ -18,6 +18,8 @@ import { WarehouseStatsModal } from './WarehouseStatsModal';
 import { SmartPagination, paginateArray } from './SmartPagination';
 import { autoSendExitSlipReportToTelegram } from '../utils/telegramService';
 import { hasPhysicalGoods } from '../utils/serviceHelper';
+import { getExitSlipItemProgress } from '../utils/exitSlipHelper';
+import { confirmAction } from '../utils/confirmDialog';
 import { compareExitSlipItemsDesc, compareStockMovementsDesc } from '../utils/voucherSort';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NumericInput } from './NumericInput';
@@ -116,19 +118,30 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   onToast,
 }) => {
   const isReadOnly = isReadOnlyUser(currentUser);
+  const isWarehouse = isWarehouseUser(currentUser);
+  const canOperateVouchers = canUserOperateWarehouseVouchers(currentUser);
   const canMutateInventory =
     !isReadOnly &&
+    !isWarehouse &&
     (!currentUser ||
       currentUser.role === 'admin' ||
       Boolean(currentUser.permissions?.canAccessAdmin || currentUser.permissions?.canManageInventory));
 
   const [activeSubTab, setActiveSubTab] = useState<'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements'>(() => {
     if (selectedInboundReceiptId) return 'inbound-receipts';
-    if (initialSubTab) return initialSubTab;
-    return 'items';
+    if (initialSubTab) {
+      if (isWarehouse && (initialSubTab === 'items' || initialSubTab === 'movements')) {
+        return 'exit-slips';
+      }
+      return initialSubTab;
+    }
+    return isWarehouse ? 'exit-slips' : 'items';
   });
 
   const handleSelectSubTab = (sub: 'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements') => {
+    if (isWarehouse && (sub === 'items' || sub === 'movements')) {
+      return;
+    }
     setActiveSubTab(sub);
     onSubTabChange?.(sub);
   };
@@ -138,21 +151,31 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       setActiveSubTab('inbound-receipts');
       onSubTabChange?.('inbound-receipts');
     } else if (initialSubTab && initialSubTab !== activeSubTab) {
-      if (initialSubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
-        setActiveSubTab('items');
-        onSubTabChange?.('items');
+      if (isWarehouse && (initialSubTab === 'items' || initialSubTab === 'movements')) {
+        setActiveSubTab('exit-slips');
+        onSubTabChange?.('exit-slips');
+      } else if (initialSubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
+        const fallback = isWarehouse ? 'exit-slips' : 'items';
+        setActiveSubTab(fallback);
+        onSubTabChange?.(fallback);
       } else {
         setActiveSubTab(initialSubTab);
       }
     }
-  }, [initialSubTab, selectedInboundReceiptId, settings?.enableDirectTransfers]);
+  }, [initialSubTab, selectedInboundReceiptId, settings?.enableDirectTransfers, isWarehouse]);
 
   useEffect(() => {
-    if (activeSubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
-      setActiveSubTab('items');
-      onSubTabChange?.('items');
+    if (isWarehouse && (activeSubTab === 'items' || activeSubTab === 'movements')) {
+      setActiveSubTab('exit-slips');
+      onSubTabChange?.('exit-slips');
+      return;
     }
-  }, [activeSubTab, settings?.enableDirectTransfers]);
+    if (activeSubTab === 'direct-transfers' && settings?.enableDirectTransfers === false) {
+      const fallback = isWarehouse ? 'exit-slips' : 'items';
+      setActiveSubTab(fallback);
+      onSubTabChange?.(fallback);
+    }
+  }, [activeSubTab, settings?.enableDirectTransfers, isWarehouse]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>(() => {
     try {
@@ -199,11 +222,12 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   // Exit Slips State
   const [exitSlipLogs, setExitSlipLogs] = useState<Record<string, ExitSlipData>>(() => StorageService.getExitSlipLogs());
   const [selectedExitSlipInvoice, setSelectedExitSlipInvoice] = useState<Invoice | null>(null);
+  const [selectedExitSlipBatchId, setSelectedExitSlipBatchId] = useState<string | null>(null);
   const [historyModalInvoice, setHistoryModalInvoice] = useState<Invoice | null>(null);
   const [deliveryModalInvoice, setDeliveryModalInvoice] = useState<Invoice | null>(null);
   const [detailSlipInvoice, setDetailSlipInvoice] = useState<Invoice | null>(null);
   const [exitSlipSearch, setExitSlipSearch] = useState('');
-  const [exitSlipFilter, setExitSlipFilter] = useState<'all' | 'pending_delivery' | 'delivered' | 'unprinted' | 'printed'>('all');
+  const [exitSlipFilter, setExitSlipFilter] = useState<'all' | 'pending_delivery' | 'partial_delivery' | 'delivered' | 'unprinted' | 'printed'>('all');
 
   useEffect(() => {
     setSlipsPage(1);
@@ -709,10 +733,13 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   ).length;
   const printedSlipsCount = regularInvoices.length - unprintedSlipsCount;
   const pendingDeliverySlipsCount = regularInvoices.filter(
-    (inv) => !getResolvedSlipLog(inv).isDelivered
+    (inv) => getExitSlipItemProgress(inv, getResolvedSlipLog(inv), products).status !== 'delivered'
+  ).length;
+  const partialDeliverySlipsCount = regularInvoices.filter(
+    (inv) => getExitSlipItemProgress(inv, getResolvedSlipLog(inv), products).status === 'partial'
   ).length;
   const deliveredSlipsCount = regularInvoices.filter(
-    (inv) => Boolean(getResolvedSlipLog(inv).isDelivered)
+    (inv) => getExitSlipItemProgress(inv, getResolvedSlipLog(inv), products).status === 'delivered'
   ).length;
 
   const totalDispatchedUnits = regularInvoices.reduce(
@@ -724,7 +751,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     (r) => r.status === 'pending_verification'
   ).length;
 
-  const handleOpenExitSlip = (inv: Invoice) => {
+  const handleOpenExitSlip = (inv: Invoice, batchId?: string | null) => {
     if (inv.isProforma) {
       window.dispatchEvent(
         new CustomEvent('sepehr-toast', {
@@ -748,7 +775,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     // اطمینان از تخصیص شماره ترتیبی و منظم به حواله خروج انبار (در حالت فقط مشاهده بدون نوشتن در دیتابیس)
     let currentLog = exitSlipLogs[inv.id] || inv.exitSlip;
     if (!currentLog?.slipNumber) {
-      if (canMutateInventory) {
+      if (canOperateVouchers) {
         const assignedSlipNum = StorageService.getOrAssignExitSlipNumber(inv.id, inv.invoiceNumber);
         currentLog = {
           ...(currentLog || { invoiceId: inv.id, printCount: 0, history: [] }),
@@ -760,11 +787,12 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
         }));
       }
     }
+    setSelectedExitSlipBatchId(batchId || null);
     setSelectedExitSlipInvoice(inv);
   };
 
   const handleRecordExitSlipPrint = (invoiceId: string, currentSlipLog?: ExitSlipData) => {
-    if (!canMutateInventory) return;
+    if (!canOperateVouchers) return;
     const targetInv = invoices.find((i) => i.id === invoiceId);
     const currentInMemory = currentSlipLog || exitSlipLogs[invoiceId] || targetInv?.exitSlip;
     const updated = StorageService.recordExitSlipPrint(
@@ -781,25 +809,88 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   const handleSaveExitSlipDelivery = (
     invoiceId: string,
-    deliveryData: {
-      isDelivered: boolean;
-      deliveredAt: string;
-      deliveredBy: string;
-      receiverName: string;
-      receiverPhone: string;
-      vehicleInfo: string;
-      deliveryNotes: string;
-    }
-  ) => {
-    if (!canMutateInventory) return;
+    deliveryData: ExitSlipDeliverySavePayload
+  ): ExitSlipData | undefined => {
+    if (!canOperateVouchers) return undefined;
     const updated = StorageService.updateExitSlipDelivery(invoiceId, deliveryData);
     setExitSlipLogs((prev) => ({
       ...prev,
       [invoiceId]: updated,
     }));
 
-    // ارسال خودکار گزارش حواله خروج به تلگرام در صورت تایید تحویل و فعال بودن در تنظیمات
     if (deliveryData.isDelivered) {
+      if (updated.deliveryStatus === 'partial') {
+        const stageNum = updated.deliveryBatches?.length || 1;
+        notifyToast(`تحویل مرحله ${toPersianDigits(stageNum)} ثبت شد (باقیمانده در انبار محفوظ است).`, 'success');
+      } else {
+        notifyToast('تحویل کامل بار با موفقیت ثبت شد.', 'success');
+      }
+
+      // ارسال خودکار گزارش حواله خروج به تلگرام در صورت تایید تحویل (مرحله‌ای یا کامل)
+      const liveSettings = StorageService.getSettings() || settings;
+      const shouldSendExitConfirm = liveSettings.telegramAutoSendExitSlipConfirm ?? Boolean(liveSettings.telegramAutoSendExitSlip);
+      if (liveSettings.telegramBotEnabled && shouldSendExitConfirm) {
+        const targetInvoice = invoices.find((inv) => inv.id === invoiceId);
+        if (targetInvoice) {
+          autoSendExitSlipReportToTelegram(targetInvoice, updated, true, liveSettings, currentUser, {
+            onStart: () => notifyToast('در حال ارسال گزارش حواله خروج به تلگرام...', 'info'),
+            onSuccess: (msg) => notifyToast(msg || '✈️ گزارش تایید حواله خروج با موفقیت به تلگرام ارسال شد.', 'success'),
+            onError: (err) => notifyToast('⚠️ خطا در ارسال حواله خروج به تلگرام: ' + err, 'error'),
+          });
+        }
+      }
+    }
+    return updated;
+  };
+
+  const handleQuickToggleDelivery = async (invoiceId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!canOperateVouchers) return;
+    const targetInv = invoices.find((i) => i.id === invoiceId);
+    const current = exitSlipLogs[invoiceId] || targetInv?.exitSlip || { invoiceId, printCount: 0, history: [] };
+    const progress = getExitSlipItemProgress(targetInv, current, products);
+    const isCurrentlyCompleted = progress.status === 'delivered';
+
+    if (isCurrentlyCompleted && progress.batches.length > 1) {
+      const ok = await confirmAction('این حواله دارای چندین نوبت تحویل مرحله‌ای است. آیا کل تحویل‌های آن لغو شود؟', {
+        title: 'لغو کامل تحویل حواله',
+        confirmLabel: 'بله، لغو شود',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
+
+    const updated = StorageService.updateExitSlipDelivery(
+      invoiceId,
+      isCurrentlyCompleted
+        ? {
+            isDelivered: false,
+            deliveryMode: 'reset',
+            deliveredAt: '',
+            deliveredBy: '',
+            receiverName: current.receiverName || '',
+            receiverPhone: current.receiverPhone || '',
+            vehicleInfo: current.vehicleInfo || '',
+            deliveryNotes: current.deliveryNotes || '',
+          }
+        : {
+            isDelivered: true,
+            deliveryMode: 'full_remaining',
+            deliveredAt: `${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`,
+            deliveredBy: currentUser?.fullName || 'انباردار',
+            receiverName: current.receiverName || targetInv?.customerName || '',
+            receiverPhone: current.receiverPhone || targetInv?.customerPhone || '',
+            vehicleInfo: current.vehicleInfo || '',
+            deliveryNotes: current.deliveryNotes || '',
+          }
+    );
+    setExitSlipLogs((prev) => ({
+      ...prev,
+      [invoiceId]: updated,
+    }));
+
+    // ارسال خودکار به تلگرام در صورت تغییر به وضعیت تحویل‌شده
+    if (!isCurrentlyCompleted) {
       const liveSettings = StorageService.getSettings() || settings;
       const shouldSendExitConfirm = liveSettings.telegramAutoSendExitSlipConfirm ?? Boolean(liveSettings.telegramAutoSendExitSlip);
       if (liveSettings.telegramBotEnabled && shouldSendExitConfirm) {
@@ -815,41 +906,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
   };
 
-  const handleQuickToggleDelivery = (invoiceId: string, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    if (!canMutateInventory) return;
-    const targetInv = invoices.find((i) => i.id === invoiceId);
-    const current = exitSlipLogs[invoiceId] || targetInv?.exitSlip || { invoiceId, printCount: 0, history: [] };
-    const nextIsDelivered = !current.isDelivered;
-    const updated = StorageService.updateExitSlipDelivery(invoiceId, {
-      isDelivered: nextIsDelivered,
-      deliveredAt: nextIsDelivered ? `${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}` : '',
-      deliveredBy: nextIsDelivered ? (currentUser?.fullName || 'انباردار') : '',
-      receiverName: current.receiverName || '',
-      receiverPhone: current.receiverPhone || '',
-      vehicleInfo: current.vehicleInfo || '',
-      deliveryNotes: current.deliveryNotes || '',
+  const handleDeleteDeliveryBatch = async (invoiceId: string, batchId: string) => {
+    if (!canOperateVouchers) return;
+    const confirmed = await confirmAction('آیا از حذف این نوبت تحویل اطمینان دارید؟ مقدار اقلام آن به باقیمانده انبار برمی‌گردد.', {
+      title: 'حذف نوبت تحویل',
+      confirmLabel: 'بله، حذف شود',
+      variant: 'danger',
     });
+    if (!confirmed) return;
+    const updated = StorageService.deleteExitSlipDeliveryBatch(invoiceId, batchId);
     setExitSlipLogs((prev) => ({
       ...prev,
       [invoiceId]: updated,
     }));
-
-    // ارسال خودکار به تلگرام در صورت تغییر به وضعیت تحویل‌شده
-    if (nextIsDelivered) {
-      const liveSettings = StorageService.getSettings() || settings;
-      const shouldSendExitConfirm = liveSettings.telegramAutoSendExitSlipConfirm ?? Boolean(liveSettings.telegramAutoSendExitSlip);
-      if (liveSettings.telegramBotEnabled && shouldSendExitConfirm) {
-        const targetInvoice = invoices.find((inv) => inv.id === invoiceId);
-        if (targetInvoice) {
-          autoSendExitSlipReportToTelegram(targetInvoice, updated, true, liveSettings, currentUser, {
-            onStart: () => notifyToast('در حال ارسال گزارش حواله خروج به تلگرام...', 'info'),
-            onSuccess: (msg) => notifyToast(msg || '✈️ گزارش تایید حواله خروج با موفقیت به تلگرام ارسال شد.', 'success'),
-            onError: (err) => notifyToast('⚠️ خطا در ارسال حواله خروج به تلگرام: ' + err, 'error'),
-          });
-        }
-      }
-    }
+    notifyToast('نوبت تحویل حذف شد و باقیمانده اقلام بروزرسانی گردید.', 'info');
   };
 
   // Direct Transfers Handlers (خروج و ورود بدون فاکتور - تعمیرات/امانی)
@@ -858,7 +928,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   ).length;
 
   const handleSaveDirectDispatch = (data: Omit<DirectTransfer, 'id' | 'createdAt'>) => {
-    if (!canMutateInventory) return;
+    if (!canOperateVouchers) return;
     StorageService.createDirectTransferDispatch(data);
     setDirectTransfers(StorageService.getDirectTransfers());
     onRefreshProducts?.();
@@ -866,21 +936,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   };
 
   const handleUpdateDirectTransfer = (transferId: string, updates: Partial<DirectTransfer>) => {
-    if (!canMutateInventory) return;
+    if (!canOperateVouchers) return;
     StorageService.updateDirectTransfer(transferId, updates);
     setDirectTransfers(StorageService.getDirectTransfers());
     notifyToast('اطلاعات حواله امانی / تعمیرات با موفقیت ویرایش شد.', 'success');
   };
 
   const handleCompleteDirectTransferWithoutReturn = (transferId: string, reasonNote?: string) => {
-    if (!canMutateInventory) return;
+    if (!canOperateVouchers) return;
     StorageService.completeDirectTransferWithoutReturn(transferId, reasonNote || '');
     setDirectTransfers(StorageService.getDirectTransfers());
     notifyToast('حواله به عنوان مختومه (بدون بازگشت به انبار) ثبت شد.', 'info');
   };
 
   const handleSaveDirectReturn = (transferId: string, returnData: any) => {
-    if (!canMutateInventory) return;
+    if (!canOperateVouchers) return;
     StorageService.recordDirectTransferReturn(transferId, returnData);
     setDirectTransfers(StorageService.getDirectTransfers());
     onRefreshProducts?.();
@@ -899,8 +969,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   const filteredExitSlips = regularInvoices.filter((inv) => {
     const log: Partial<ExitSlipData> = getResolvedSlipLog(inv);
-    if (exitSlipFilter === 'pending_delivery' && log.isDelivered) return false;
-    if (exitSlipFilter === 'delivered' && !log.isDelivered) return false;
+    const progress = getExitSlipItemProgress(inv, log, products);
+    if (exitSlipFilter === 'pending_delivery' && progress.status === 'delivered') return false;
+    if (exitSlipFilter === 'partial_delivery' && progress.status !== 'partial') return false;
+    if (exitSlipFilter === 'delivered' && progress.status !== 'delivered') return false;
     if (exitSlipFilter === 'unprinted' && (log.printCount || 0) > 0) return false;
     if (exitSlipFilter === 'printed' && (log.printCount || 0) === 0) return false;
 
@@ -936,9 +1008,19 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       )}
       {/* MOBILE-FIRST DEDICATED WAREHOUSE NAVIGATION BAR (STICKY BELOW MAIN HEADER) */}
       <div className="sm:hidden sticky top-16 z-20 bg-slate-100/95 dark:bg-slate-900/95 backdrop-blur-xs pb-2 pt-1.5 -mx-3 px-3 border-b border-slate-200/90 dark:border-slate-700/80 shadow-2xs">
-        {/* 5 Ergonomic Mobile Touch Tabs */}
-        <div className={`grid gap-1 p-1 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs ${settings?.enableDirectTransfers !== false ? 'grid-cols-5' : 'grid-cols-4'}`}>
+        <div
+          className={`grid gap-1 p-1 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs ${
+            isWarehouse
+              ? settings?.enableDirectTransfers !== false
+                ? 'grid-cols-3'
+                : 'grid-cols-2'
+              : settings?.enableDirectTransfers !== false
+              ? 'grid-cols-5'
+              : 'grid-cols-4'
+          }`}
+        >
           {/* Tab 1: کالاها و موجودی */}
+          {!isWarehouse && (
           <button
             type="button"
             id="mobile-tab-items"
@@ -955,6 +1037,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               ({toPersianDigits(products.length)})
             </span>
           </button>
+          )}
 
           {/* Tab 2: حواله ورود کالا */}
           <button
@@ -1035,6 +1118,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           )}
 
           {/* Tab 5: گردش و کاردکس */}
+          {!isWarehouse && (
           <button
             type="button"
             id="mobile-tab-movements"
@@ -1051,15 +1135,16 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               ({toPersianDigits(movements.length)})
             </span>
           </button>
+          )}
         </div>
       </div>
 
-      {/* Read-only notice banner for warehouse / accountant users */}
+      {/* Read-only notice banner for accountant users */}
       {isReadOnly && (
         <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-200 px-3.5 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-2xs">
           <Eye className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
           <span>
-            حالت مشاهده (فقط خواندنی): حساب کاربری شما با سطح دسترسی «{currentUser?.role === 'warehouse' ? 'انباردار' : 'حسابدار'}» فقط مجاز به مشاهده موجودی، حواله‌ها و دریافت خروجی اکسل/PDF است و امکان ثبت، تغییر یا حذف ندارد.
+            حالت مشاهده (فقط خواندنی): حساب کاربری شما با سطح دسترسی «حسابدار» فقط مجاز به مشاهده موجودی، حواله‌ها و دریافت خروجی اکسل/PDF است و امکان ثبت، تغییر یا حذف ندارد.
           </span>
         </div>
       )}
@@ -1074,10 +1159,12 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             </span>
             <div>
               <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 truncate">
-                مدیریت انبار و موجودی کالاها
+                {isWarehouse ? 'حواله‌های ورود، خروج و امانی انبار' : 'مدیریت انبار و موجودی کالاها'}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden md:block">
-                کنترل موجودی، حواله‌های ورود و خروج، امانی و گردش انبار
+                {isWarehouse
+                  ? 'ثبت و تایید حواله‌های ورود و خروج کالا و امانی / تعمیرات'
+                  : 'کنترل موجودی، حواله‌های ورود و خروج، امانی و گردش انبار'}
               </p>
             </div>
           </div>
@@ -1096,7 +1183,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               </button>
             )}
 
-            {/* Single Compact Actions Dropdown */}
+            {/* Single Compact Actions Dropdown (hidden for warehouse role) */}
+            {!isWarehouse && (
             <div className="relative" ref={actionsDropdownRef}>
               <button
                 type="button"
@@ -1190,13 +1278,25 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 </div>
               )}
             </div>
+            )}
           </div>
         </div>
 
-        {/* Bottom Tier: Modern 5-Segment Grid (Desktop & Tablet) */}
+        {/* Bottom Tier: Segment Grid (Desktop & Tablet) */}
         <div className="hidden sm:block border-t border-slate-100/90 pt-3 mt-3">
-          <div className={`grid gap-1.5 p-1.5 bg-slate-100/80 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs w-full ${settings?.enableDirectTransfers !== false ? 'grid-cols-5' : 'grid-cols-4'}`}>
+          <div
+            className={`grid gap-1.5 p-1.5 bg-slate-100/80 dark:bg-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs w-full ${
+              isWarehouse
+                ? settings?.enableDirectTransfers !== false
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2'
+                : settings?.enableDirectTransfers !== false
+                ? 'grid-cols-5'
+                : 'grid-cols-4'
+            }`}
+          >
             {/* Tab 1: کالاها و موجودی */}
+            {!isWarehouse && (
             <button
               type="button"
               id="subtab-items"
@@ -1216,6 +1316,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 {toPersianDigits(products.length)}
               </span>
             </button>
+            )}
 
             {/* Tab 2: حواله‌های ورود */}
             <button
@@ -1297,6 +1398,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             )}
 
             {/* Tab 5: گردش و کاردکس */}
+            {!isWarehouse && (
             <button
               type="button"
               id="subtab-movements"
@@ -1316,12 +1418,13 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 {toPersianDigits(movements.length)}
               </span>
             </button>
+            )}
           </div>
         </div>
       </div>
 
       {/* SUBTAB 1: PRODUCTS LIST */}
-      {activeSubTab === 'items' && (
+      {!isWarehouse && activeSubTab === 'items' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs overflow-hidden">
           {/* Filters Bar */}
           <div className="p-2.5 sm:p-3.5 border-b border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60 flex flex-col md:flex-row gap-2 sm:gap-2.5 md:gap-3 items-stretch md:items-center justify-between">
@@ -2118,7 +2221,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           currentUser={currentUser}
           initialSelectedReceiptId={selectedInboundReceiptId}
           onConfirmReceipt={(receiptId, verifiedItems, warehouseNotes, verifiedBy) => {
-            if (!canMutateInventory) return;
+            if (!canOperateVouchers) return;
             if (onConfirmInboundReceipt) {
               onConfirmInboundReceipt(receiptId, verifiedItems, warehouseNotes, verifiedBy);
             }
@@ -2174,6 +2277,15 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                   <span>منتظر تحویل ({toPersianDigits(pendingDeliverySlipsCount)})</span>
                 </button>
                 <button
+                  id="filter-partial-delivery-slips"
+                  onClick={() => setExitSlipFilter('partial_delivery')}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                    exitSlipFilter === 'partial_delivery' ? 'bg-sky-600 text-white shadow-2xs' : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <span>تحویل جزئی ({toPersianDigits(partialDeliverySlipsCount)})</span>
+                </button>
+                <button
                   id="filter-delivered-slips"
                   onClick={() => setExitSlipFilter('delivered')}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-lg transition-all cursor-pointer whitespace-nowrap ${
@@ -2213,19 +2325,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 <span>اکسل حواله‌ها</span>
               </button>
 
-              <button
-                type="button"
-                id="export-customer-slips-from-inventory-btn"
-                onClick={() => {
-                  setCustomerExportSelected(null);
-                  setIsCustomerExportModalOpen(true);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
-                title="اکسپورت اکسل و PDF فاکتورها و حواله‌های خروج"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                <span>گزارش فاکتورها و حواله‌ها</span>
-              </button>
+              {!isWarehouse && (
+                <button
+                  type="button"
+                  id="export-customer-slips-from-inventory-btn"
+                  onClick={() => {
+                    setCustomerExportSelected(null);
+                    setIsCustomerExportModalOpen(true);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                  title="اکسپورت اکسل و PDF فاکتورها و حواله‌های خروج"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>گزارش فاکتورها و حواله‌ها</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -2245,7 +2359,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 <div className="block sm:hidden divide-y divide-slate-100 dark:divide-slate-800">
                   {paginateArray(filteredExitSlips, slipsPage, slipsPageSize).map((inv) => {
                     const slipLog = getResolvedSlipLog(inv);
-                    const isDelivered = Boolean(slipLog.isDelivered);
+                    const slipProgress = getExitSlipItemProgress(inv, slipLog, products);
+                    const isDelivered = slipProgress.status === 'delivered';
+                    const isPartial = slipProgress.status === 'partial';
                     const slipNumber = slipLog.slipNumber || inv.invoiceNumber;
 
                     return (
@@ -2274,13 +2390,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                             className={`px-2 py-0.5 rounded-full font-bold text-[10px] flex items-center gap-1 border shrink-0 ${
                               isDelivered
                                 ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/80'
-                                : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/80'
+                                : isPartial
+                                  ? 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border-sky-300 dark:border-sky-700/80'
+                                  : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/80'
                             }`}
                           >
                             {isDelivered ? (
                               <>
                                 <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                                 <span>تحویل شد</span>
+                              </>
+                            ) : isPartial ? (
+                              <>
+                                <Layers className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                                <span>جزئی ({toPersianDigits(slipProgress.totalDelivered)}/{toPersianDigits(slipProgress.totalOrdered)})</span>
                               </>
                             ) : (
                               <>
@@ -2345,7 +2468,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                       {paginateArray(filteredExitSlips, slipsPage, slipsPageSize).map((inv, index) => {
                         const globalIndex = slipsPageSize > 0 ? (slipsPage - 1) * slipsPageSize + index : index;
                         const slipLog = getResolvedSlipLog(inv);
-                        const isDelivered = Boolean(slipLog.isDelivered);
+                        const slipProgress = getExitSlipItemProgress(inv, slipLog, products);
+                        const isDelivered = slipProgress.status === 'delivered';
+                        const isPartial = slipProgress.status === 'partial';
                         const slipNumber = slipLog.slipNumber || inv.invoiceNumber;
 
                         return (
@@ -2391,13 +2516,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                                 className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold text-[11px] border ${
                                   isDelivered
                                     ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700/80'
-                                    : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/80'
+                                    : isPartial
+                                      ? 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border-sky-300 dark:border-sky-700/80'
+                                      : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/80'
                                 }`}
                               >
                                 {isDelivered ? (
                                   <>
                                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                                     <span>تحویل شد</span>
+                                  </>
+                                ) : isPartial ? (
+                                  <>
+                                    <Layers className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                                    <span>تحویل جزئی ({toPersianDigits(slipProgress.totalDelivered)} از {toPersianDigits(slipProgress.totalOrdered)})</span>
                                   </>
                                 ) : (
                                   <>
@@ -2462,7 +2594,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           products={products}
           settings={settings}
           currentUserName={currentUser?.fullName || currentUser?.name || 'انباردار'}
-          isReadOnly={!canMutateInventory}
+          isReadOnly={!canOperateVouchers}
+          canDelete={canMutateInventory}
           onSaveDispatch={handleSaveDirectDispatch}
           onUpdateTransfer={handleUpdateDirectTransfer}
           onCompleteWithoutReturn={handleCompleteDirectTransferWithoutReturn}
@@ -3090,9 +3223,9 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             settings={settings}
             currentUser={currentUser}
             onClose={() => setDetailSlipInvoice(null)}
-            onPrint={(inv) => {
+            onPrint={(inv, batchId) => {
               setDetailSlipInvoice(null);
-              handleOpenExitSlip(inv);
+              handleOpenExitSlip(inv, batchId);
             }}
             onOpenDeliveryModal={(inv) => {
               setDetailSlipInvoice(null);
@@ -3102,20 +3235,25 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               setDetailSlipInvoice(null);
               setHistoryModalInvoice(inv);
             }}
-            onExportCustomer={(inv) => {
-              setDetailSlipInvoice(null);
-              const found = customersList.find((c) => c.id === inv.customerId || c.name.trim().toLowerCase() === inv.customerName.trim().toLowerCase());
-              setCustomerExportSelected(found || {
-                id: inv.customerId || `cust-${inv.customerName}`,
-                name: inv.customerName,
-                phone: inv.customerPhone || '',
-                createdAt: inv.date,
-              });
-              setIsCustomerExportModalOpen(true);
-            }}
-            onToggleDelivery={canMutateInventory ? (invId) => {
+            onExportCustomer={
+              isWarehouse
+                ? undefined
+                : (inv) => {
+                    setDetailSlipInvoice(null);
+                    const found = customersList.find((c) => c.id === inv.customerId || c.name.trim().toLowerCase() === inv.customerName.trim().toLowerCase());
+                    setCustomerExportSelected(found || {
+                      id: inv.customerId || `cust-${inv.customerName}`,
+                      name: inv.customerName,
+                      phone: inv.customerPhone || '',
+                      createdAt: inv.date,
+                    });
+                    setIsCustomerExportModalOpen(true);
+                  }
+            }
+            onToggleDelivery={canOperateVouchers ? (invId) => {
               handleQuickToggleDelivery(invId);
             } : undefined}
+            onDeleteDeliveryBatch={canOperateVouchers ? handleDeleteDeliveryBatch : undefined}
           />
         </ErrorBoundary>
       )}
@@ -3128,16 +3266,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             settings={settings}
             currentUser={currentUser}
             slipLog={getResolvedSlipLog(selectedExitSlipInvoice)}
+            initialBatchId={selectedExitSlipBatchId}
             onRecordPrint={(currentSlip) => handleRecordExitSlipPrint(selectedExitSlipInvoice.id, currentSlip)}
-            onUpdateDelivery={canMutateInventory ? (deliveryData) => handleSaveExitSlipDelivery(selectedExitSlipInvoice.id, deliveryData) : undefined}
+            onUpdateDelivery={canOperateVouchers ? (deliveryData) => handleSaveExitSlipDelivery(selectedExitSlipInvoice.id, deliveryData) : undefined}
             onUpdateSettings={canMutateInventory ? onUpdateSettings : undefined}
-            onClose={() => setSelectedExitSlipInvoice(null)}
+            onClose={() => {
+              setSelectedExitSlipInvoice(null);
+              setSelectedExitSlipBatchId(null);
+            }}
           />
         </ErrorBoundary>
       )}
 
       {/* EXIT SLIP DELIVERY & VEHICLE MODAL */}
-      {canMutateInventory && deliveryModalInvoice && (
+      {canOperateVouchers && deliveryModalInvoice && (
         <ErrorBoundary fallbackTitle="خطا در باز کردن پنجره ثبت راننده و خودرو" onReset={() => setDeliveryModalInvoice(null)}>
           <ExitSlipDeliveryModal
             isOpen={Boolean(deliveryModalInvoice)}
@@ -3148,10 +3290,14 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             onClose={() => setDeliveryModalInvoice(null)}
             onSave={(deliveryData) => handleSaveExitSlipDelivery(deliveryModalInvoice.id, deliveryData)}
             onSaveAndPrint={(deliveryData) => {
-              handleSaveExitSlipDelivery(deliveryModalInvoice.id, deliveryData);
+              const savedSlip = handleSaveExitSlipDelivery(deliveryModalInvoice.id, deliveryData);
+              const latestBatchId =
+                savedSlip?.deliveryBatches && savedSlip.deliveryBatches.length > 0 && deliveryData.deliveryMode === 'partial'
+                  ? savedSlip.deliveryBatches[savedSlip.deliveryBatches.length - 1].id
+                  : null;
               const targetInv = deliveryModalInvoice;
               setDeliveryModalInvoice(null);
-              handleOpenExitSlip(targetInv);
+              handleOpenExitSlip(targetInv, latestBatchId);
             }}
           />
         </ErrorBoundary>

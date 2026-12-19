@@ -26,10 +26,26 @@ import {
   Loader2,
   RotateCcw,
   SlidersHorizontal,
+  Plus,
+  Minus,
+  Layers,
 } from 'lucide-react';
 import { IranPlatePicker, parseVehicleInfo } from './IranPlatePicker';
 import { VehicleFleetModal } from './VehicleFleetModal';
 import { DeliveryDateTimePicker } from './DeliveryDateTimePicker';
+import { getExitSlipItemProgress, roundExitQty } from '../utils/exitSlipHelper';
+
+export interface ExitSlipDeliverySavePayload {
+  isDelivered: boolean;
+  deliveredAt: string;
+  deliveredBy: string;
+  receiverName: string;
+  receiverPhone: string;
+  vehicleInfo: string;
+  deliveryNotes: string;
+  deliveryMode?: 'full_remaining' | 'partial' | 'update_info' | 'reset';
+  batchItems?: Array<{ itemKey: string; quantity: number }>;
+}
 
 interface ExitSlipDeliveryModalProps {
   isOpen: boolean;
@@ -38,24 +54,8 @@ interface ExitSlipDeliveryModalProps {
   settings?: StoreSettings;
   currentUser?: AppUser;
   onClose: () => void;
-  onSave: (deliveryData: {
-    isDelivered: boolean;
-    deliveredAt: string;
-    deliveredBy: string;
-    receiverName: string;
-    receiverPhone: string;
-    vehicleInfo: string;
-    deliveryNotes: string;
-  }) => void;
-  onSaveAndPrint?: (deliveryData: {
-    isDelivered: boolean;
-    deliveredAt: string;
-    deliveredBy: string;
-    receiverName: string;
-    receiverPhone: string;
-    vehicleInfo: string;
-    deliveryNotes: string;
-  }) => void;
+  onSave: (deliveryData: ExitSlipDeliverySavePayload) => void;
+  onSaveAndPrint?: (deliveryData: ExitSlipDeliverySavePayload) => void;
 }
 
 /**
@@ -149,6 +149,10 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   // Advanced / secondary options accordion (closed by default for simplicity)
   const [showMoreOptions, setShowMoreOptions] = useState<boolean>(false);
 
+  // Partial vs full-remaining delivery state
+  const [deliveryScope, setDeliveryScope] = useState<'full_remaining' | 'partial'>('full_remaining');
+  const [partialQtys, setPartialQtys] = useState<Record<string, number>>({});
+
   // Fleet helpers (kept inside «گزینه‌های بیشتر» plus quick driver chips)
   const [savedVehicles, setSavedVehicles] = useState<Array<SavedVehicle & { sourceLabel?: string }>>(() =>
     StorageService.getExitSlipVehicles()
@@ -167,18 +171,43 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   }, []);
 
   const loadedInvoiceIdRef = useRef<string | null>(null);
+  const progress = invoice ? getExitSlipItemProgress(invoice, slipLog) : null;
+  const remainingRows = progress ? progress.items.filter((r) => r.remainingQty > 0) : [];
+  const hasRemaining = Boolean(progress && progress.totalRemaining > 0.0001);
+  const isAddingNextBatch = Boolean(progress && progress.status === 'partial' && hasRemaining);
+  const isEditingCompleted = Boolean(progress && !hasRemaining);
 
   useEffect(() => {
     if (isOpen && invoice) {
       if (loadedInvoiceIdRef.current !== invoice.id) {
         loadedInvoiceIdRef.current = invoice.id;
+        const initProgress = getExitSlipItemProgress(invoice, slipLog);
+        const addingNext = initProgress.status === 'partial' && initProgress.totalRemaining > 0.0001;
+
         setIsDelivered(true);
-        setReceiverName(slipLog.receiverName || invoice.customerName || '');
-        setReceiverPhone(slipLog.receiverPhone || invoice.customerPhone || '');
-        setVehicleInfo(slipLog.vehicleInfo || '');
-        setDeliveredAt(slipLog.deliveredAt || getNowJalaliStamp());
-        setDeliveredBy(slipLog.deliveredBy || currentUser?.fullName || 'انباردار');
-        setDeliveryNotes(slipLog.deliveryNotes || '');
+        setDeliveryScope('full_remaining');
+        const initialPartials: Record<string, number> = {};
+        initProgress.items.forEach((r) => {
+          initialPartials[r.itemKey] = 0;
+        });
+        setPartialQtys(initialPartials);
+
+        if (addingNext) {
+          // Fresh fields for the next pickup trip so a previous truck/driver is not reused by mistake
+          setReceiverName('');
+          setReceiverPhone('');
+          setVehicleInfo('');
+          setDeliveredAt(getNowJalaliStamp());
+          setDeliveredBy(currentUser?.fullName || 'انباردار');
+          setDeliveryNotes('');
+        } else {
+          setReceiverName(slipLog.receiverName || invoice.customerName || '');
+          setReceiverPhone(slipLog.receiverPhone || invoice.customerPhone || '');
+          setVehicleInfo(slipLog.vehicleInfo || '');
+          setDeliveredAt(slipLog.deliveredAt || getNowJalaliStamp());
+          setDeliveredBy(slipLog.deliveredBy || currentUser?.fullName || 'انباردار');
+          setDeliveryNotes(slipLog.deliveryNotes || '');
+        }
         setErrorMsg(null);
         setVehicleFeedback(null);
         setScanFeedback(null);
@@ -194,9 +223,12 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     }
   }, [isOpen, invoice?.id]);
 
-  if (!isOpen || !invoice) return null;
+  if (!isOpen || !invoice || !progress) return null;
 
-  const totalUnits = (invoice.items || []).reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0);
+  const totalUnits = progress.totalOrdered;
+  const totalSelectedPartial = roundExitQty(
+    remainingRows.reduce((sum, r) => sum + Math.min(r.remainingQty, Math.max(0, Number(partialQtys[r.itemKey]) || 0)), 0)
+  );
 
   const handleRefreshTimestamp = () => {
     setDeliveredAt(getNowJalaliStamp());
@@ -389,19 +421,45 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     .filter((v) => Boolean(v.driverName && v.driverName.trim()))
     .slice(0, 4);
 
-  const buildPayload = () => ({
-    isDelivered,
-    deliveredAt: isDelivered ? deliveredAt || getNowJalaliStamp() : '',
-    deliveredBy: isDelivered ? deliveredBy.trim() || 'انباردار' : '',
-    receiverName: receiverName.trim(),
-    receiverPhone: receiverPhone.trim(),
-    vehicleInfo: vehicleInfo.trim(),
-    deliveryNotes: deliveryNotes.trim(),
-  });
+  const buildPayload = (): ExitSlipDeliverySavePayload => {
+    const deliveryMode: ExitSlipDeliverySavePayload['deliveryMode'] = !isDelivered
+      ? 'update_info'
+      : isEditingCompleted
+        ? 'update_info'
+        : deliveryScope === 'partial'
+          ? 'partial'
+          : 'full_remaining';
+
+    const batchItems =
+      deliveryMode === 'partial'
+        ? remainingRows
+            .map((r) => ({
+              itemKey: r.itemKey,
+              quantity: Math.min(r.remainingQty, Math.max(0, roundExitQty(Number(partialQtys[r.itemKey]) || 0))),
+            }))
+            .filter((bi) => bi.quantity > 0)
+        : undefined;
+
+    return {
+      isDelivered,
+      deliveredAt: isDelivered ? deliveredAt || getNowJalaliStamp() : '',
+      deliveredBy: isDelivered ? deliveredBy.trim() || 'انباردار' : '',
+      receiverName: receiverName.trim(),
+      receiverPhone: receiverPhone.trim(),
+      vehicleInfo: vehicleInfo.trim(),
+      deliveryNotes: deliveryNotes.trim(),
+      deliveryMode,
+      batchItems,
+    };
+  };
 
   const validateAndPersistFleet = (): boolean => {
     if (isDelivered && !receiverName.trim()) {
       setErrorMsg('لطفاً نام راننده یا تحویل‌گیرنده را بنویسید.');
+      return false;
+    }
+    if (isDelivered && hasRemaining && deliveryScope === 'partial' && totalSelectedPartial <= 0) {
+      setErrorMsg('لطفاً تعداد حداقل یک کالا را برای تحویل در این نوبت وارد کنید.');
       return false;
     }
     if (autoSaveToFleet && vehicleInfo.trim()) {
@@ -443,13 +501,25 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
               <Truck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-base leading-tight">ثبت تحویل بار</h3>
+              <h3 className="font-bold text-base leading-tight">
+                {isAddingNextBatch
+                  ? `ثبت تحویل مرحله ${toPersianDigits(progress.batches.length + 1)}`
+                  : isEditingCompleted
+                    ? 'ویرایش مشخصات راننده و تحویل'
+                    : 'ثبت تحویل بار'}
+              </h3>
               <p className="text-xs text-slate-300 mt-0.5 truncate">
-                حواله <strong className="text-white">{toPersianDigits(invoice.invoiceNumber)}</strong>
+                حواله <strong className="text-white">{toPersianDigits(slipLog.slipNumber || invoice.invoiceNumber)}</strong>
                 {' • '}
                 <span>{invoice.customerName}</span>
                 {' • '}
-                <span className="text-emerald-300">{toPersianDigits(totalUnits)} عدد</span>
+                {hasRemaining ? (
+                  <span className="text-emerald-300">
+                    باقیمانده: {toPersianDigits(progress.totalRemaining)} از {toPersianDigits(totalUnits)}
+                  </span>
+                ) : (
+                  <span className="text-emerald-300">تحویل کامل ({toPersianDigits(totalUnits)})</span>
+                )}
               </p>
             </div>
           </div>
@@ -471,6 +541,145 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
             <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200 rounded-xl flex items-center gap-2 text-sm font-medium">
               <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
               <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* 0. Delivery Scope Selector (Full Remaining vs Partial Batch) */}
+          {hasRemaining && isDelivered && remainingRows.length > 0 && (
+            <div className="bg-slate-50 dark:bg-slate-800/60 p-2 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-2.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  id="delivery-scope-full-btn"
+                  onClick={() => {
+                    setDeliveryScope('full_remaining');
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    deliveryScope === 'full_remaining'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <PackageCheck className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isAddingNextBatch
+                      ? `کل مابقی (${toPersianDigits(progress.totalRemaining)})`
+                      : `تحویل کامل (${toPersianDigits(progress.totalRemaining)})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  id="delivery-scope-partial-btn"
+                  onClick={() => {
+                    setDeliveryScope('partial');
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    deliveryScope === 'partial'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span>تحویل بخشی از بار</span>
+                </button>
+              </div>
+
+              {deliveryScope === 'partial' && (
+                <div className="bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-blue-800/70 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 px-1">
+                    <span>تعداد تحویلی در این نوبت را مشخص کنید:</span>
+                    <span className="text-blue-700 dark:text-blue-300 font-mono">
+                      انتخاب‌شده: {toPersianDigits(totalSelectedPartial)} از {toPersianDigits(progress.totalRemaining)}
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
+                    {remainingRows.map((row) => {
+                      const val = Math.min(row.remainingQty, Math.max(0, Number(partialQtys[row.itemKey]) || 0));
+                      const step = row.remainingQty >= 1 ? 1 : 0.5;
+                      const updateRowQty = (next: number) => {
+                        const clamped = Math.max(0, Math.min(row.remainingQty, roundExitQty(next)));
+                        setPartialQtys((prev) => ({ ...prev, [row.itemKey]: clamped }));
+                        if (errorMsg) setErrorMsg(null);
+                      };
+
+                      return (
+                        <div key={row.itemKey} className="py-2 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {row.item.productName || row.item.name || 'کالا'}
+                              {row.item.variantName && (
+                                <span className="text-[11px] font-normal text-slate-500 mr-1">
+                                  ({row.item.variantName})
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              باقیمانده: <strong className="text-amber-700 dark:text-amber-300 font-mono">{toPersianDigits(row.remainingQty)}</strong> {row.item.unit || 'عدد'}
+                              {row.deliveredQty > 0 && (
+                                <span className="mr-2 text-emerald-600 dark:text-emerald-400">
+                                  (تحویل قبلی: {toPersianDigits(row.deliveredQty)})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => updateRowQty(val - step)}
+                              disabled={val <= 0}
+                              className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 flex items-center justify-center text-slate-800 dark:text-slate-100 cursor-pointer"
+                              title="کم کردن"
+                            >
+                              <Minus className="w-4 h-4" />
+                            </button>
+
+                            <input
+                              type="number"
+                              min={0}
+                              max={row.remainingQty}
+                              step="any"
+                              value={val === 0 ? '' : val}
+                              placeholder="۰"
+                              onChange={(e) => {
+                                const parsed = parseFloat(toEnglishDigits(e.target.value));
+                                updateRowQty(Number.isFinite(parsed) ? parsed : 0);
+                              }}
+                              className="w-16 h-8 text-center font-mono font-bold text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                            />
+
+                            <button
+                              type="button"
+                              onClick={() => updateRowQty(val + step)}
+                              disabled={val >= row.remainingQty}
+                              className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 flex items-center justify-center text-slate-800 dark:text-slate-100 cursor-pointer"
+                              title="اضافه کردن"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => updateRowQty(val >= row.remainingQty ? 0 : row.remainingQty)}
+                              className={`px-2 h-8 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                val >= row.remainingQty
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800/70 hover:bg-blue-100'
+                              }`}
+                            >
+                              همه
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -905,14 +1114,28 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
             <button
               type="submit"
               id="save-delivery-details-btn"
-              className="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base transition-all shadow-md cursor-pointer flex items-center justify-center gap-2"
+              className={`w-full py-3.5 px-5 rounded-xl active:scale-[0.99] text-white font-bold text-base transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 ${
+                isDelivered && hasRemaining && deliveryScope === 'partial'
+                  ? 'bg-blue-600 hover:bg-blue-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
             >
               {isDelivered ? (
                 <PackageCheck className="w-5 h-5 shrink-0" />
               ) : (
                 <CheckCircle2 className="w-5 h-5 shrink-0" />
               )}
-              <span>{isDelivered ? 'ثبت تحویل بار' : 'ذخیره مشخصات (در انتظار)'}</span>
+              <span>
+                {!isDelivered
+                  ? 'ذخیره مشخصات (در انتظار)'
+                  : isEditingCompleted
+                    ? 'ذخیره تغییرات راننده و خودرو'
+                    : deliveryScope === 'partial'
+                      ? `ثبت تحویل مرحله‌ای (${toPersianDigits(totalSelectedPartial)} عدد)`
+                      : isAddingNextBatch
+                        ? `تایید تحویل مابقی بار (${toPersianDigits(progress.totalRemaining)} عدد)`
+                        : 'ثبت تحویل بار'}
+              </span>
             </button>
 
             <div className="flex items-center gap-2">

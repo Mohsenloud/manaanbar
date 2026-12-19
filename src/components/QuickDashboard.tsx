@@ -12,8 +12,10 @@ import {
 } from '../types';
 import { formatPrice, toPersianDigits, getCurrentJalaliDate, getCurrentJalaliTime, formatNumber } from '../utils/jalali';
 import { StorageService, canUserViewBuyPrices } from '../utils/storage';
-import { getRoleBadgeConfig, isTabPermitted } from '../utils/permissions';
+import { getRoleBadgeConfig, isTabPermitted, isWarehouseUser } from '../utils/permissions';
 import { clearAppCacheAndReload, getLastCacheUpdatedTime } from '../utils/appUpdater';
+import { hasPhysicalGoods } from '../utils/serviceHelper';
+import { getExitSlipItemProgress } from '../utils/exitSlipHelper';
 import {
   getProductEffectiveStock,
   getProductEffectiveSellPrice,
@@ -158,21 +160,21 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     };
   }, [currentUser]);
 
-  const isWarehouse = currentUser?.role === 'warehouse';
-  const isReadOnly = currentUser?.role === 'accountant' || isWarehouse;
+  const isWarehouse = isWarehouseUser(currentUser);
+  const isReadOnly = currentUser?.role === 'accountant';
   const canReports = Boolean(!isWarehouse && userPerms.canViewReports && settings.enableReports !== false);
-  const canInvoice = Boolean(!isReadOnly && userPerms.canCreateInvoice);
-  const canInvoicesList = Boolean(userPerms.canViewInvoices);
-  const canInventory = Boolean(!isReadOnly && userPerms.canManageInventory && settings.enableInventory !== false);
+  const canInvoice = Boolean(!isWarehouse && !isReadOnly && userPerms.canCreateInvoice);
+  const canInvoicesList = Boolean(!isWarehouse && userPerms.canViewInvoices);
+  const canInventory = Boolean(!isWarehouse && !isReadOnly && userPerms.canManageInventory && settings.enableInventory !== false);
   const canViewInventoryTab = Boolean(isTabPermitted('inventory', currentUser, settings));
   const canCustomers = Boolean(!isWarehouse && userPerms.canManageCustomers && settings.enableCustomers !== false);
-  const canRecordCustomerDeposit = Boolean(!isReadOnly && (canCustomers || canInvoice || userPerms.canAccessAdmin));
-  const canAdmin = Boolean(!isReadOnly && (userPerms.canAccessAdmin || userPerms.canManageUsers));
+  const canRecordCustomerDeposit = Boolean(!isWarehouse && !isReadOnly && (canCustomers || canInvoice || userPerms.canAccessAdmin));
+  const canAdmin = Boolean(!isWarehouse && !isReadOnly && (userPerms.canAccessAdmin || userPerms.canManageUsers));
   const canCreatePurchase = Boolean(
-    currentUser?.role === 'admin' ||
-    (!isReadOnly && userPerms.canCreatePurchaseInvoice)
+    !isWarehouse &&
+    (currentUser?.role === 'admin' || (!isReadOnly && userPerms.canCreatePurchaseInvoice))
   );
-  const canPurchases = Boolean(isTabPermitted('purchases', currentUser, settings));
+  const canPurchases = Boolean(!isWarehouse && isTabPermitted('purchases', currentUser, settings));
 
   const roleConfig = useMemo(() => {
     return currentUser ? getRoleBadgeConfig(currentUser.role) : null;
@@ -789,8 +791,22 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     auditTimerRef.current = setTimeout(() => setAuditSuccessMsg(''), 3000);
   };
 
-  // Dedicated ultra-concise, strictly non-financial dashboard for Warehouse role
+  // Dedicated ultra-clean, voucher-only dashboard for Warehouse role (inbound receipts, exit slips, direct transfers)
   if (isWarehouse) {
+    const exitSlipInvoices = invoices.filter((inv) => !inv.isProforma && hasPhysicalGoods(inv, products));
+    const exitSlipLogsMap = StorageService.getExitSlipLogs();
+    const pendingExitSlips = exitSlipInvoices.filter((inv) => {
+      const slip = exitSlipLogsMap[inv.id] || inv.exitSlip;
+      return getExitSlipItemProgress(inv, slip, products).status !== 'delivered';
+    });
+    const deliveredExitSlipsCount = exitSlipInvoices.length - pendingExitSlips.length;
+
+    const pendingInboundList = inboundReceipts.filter((r) => r.status === 'pending_verification');
+    const directTransfersList = StorageService.getDirectTransfers();
+    const activeDirectTransfers = directTransfersList.filter(
+      (t) => t.status === 'dispatched' || t.status === 'partially_returned'
+    );
+
     return (
       <div className="w-full max-w-6xl mx-auto flex flex-col space-y-4 select-none pb-8">
         {/* Compact Header */}
@@ -801,7 +817,7 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-black text-slate-900 dark:text-slate-100 truncate">
-                خلاصه وضعیت انبار
+                پنل عملیات انباردار
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                 {defaultWarehouse?.name || 'انبار مرکزی'} · {toPersianDigits(currentDate)}
@@ -812,227 +828,261 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
           {canViewInventoryTab && (
             <button
               type="button"
-              id="warehouse-dashboard-open-inventory"
-              onClick={() => onNavigate('inventory')}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+              id="warehouse-dashboard-open-exit-slips"
+              onClick={() => onNavigate('exit-slips')}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
             >
-              <Boxes className="w-4 h-4" />
-              <span>مشاهده موجودی انبار</span>
+              <Truck className="w-4 h-4" />
+              <span>مدیریت حواله‌های خروج و ورود</span>
             </button>
           )}
         </div>
 
-        {/* 4 Concise Quantity-Only KPI Cards (ZERO Financial Data) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Allowed Warehouse Operational Cards Only */}
+        <div
+          className={`grid grid-cols-1 gap-3 ${
+            settings?.enableDirectTransfers !== false ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+          }`}
+        >
+          {/* 1. Exit Slips */}
           <div
-            onClick={() => canViewInventoryTab && onNavigate('inventory')}
-            className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-colors ${
-              canViewInventoryTab ? 'cursor-pointer hover:border-amber-300 dark:hover:border-amber-700' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">اقلام ثبت‌شده</span>
-              <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center shrink-0">
-                <Package className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-3">
-              <div className="text-xl font-black text-slate-900 dark:text-slate-100 font-mono tabular-nums">
-                {toPersianDigits(products.length)} <span className="text-xs font-bold text-slate-400">قلم</span>
-              </div>
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
-                مجموع موجودی: {formatNumber(totalPhysicalUnits)} واحد
-              </div>
-            </div>
-          </div>
-
-          <div
-            onClick={() => canViewInventoryTab && onNavigate('inventory')}
+            onClick={() => canViewInventoryTab && onNavigate('exit-slips')}
             className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs p-4 flex flex-col justify-between transition-colors ${
-              lowStockProducts.length > 0
+              pendingExitSlips.length > 0
                 ? 'border-amber-300 dark:border-amber-800/80'
                 : 'border-slate-200/90 dark:border-slate-700/80'
-            } ${canViewInventoryTab ? 'cursor-pointer hover:border-amber-400 dark:hover:border-amber-700' : ''}`}
+            } ${canViewInventoryTab ? 'cursor-pointer hover:border-indigo-400 dark:hover:border-indigo-700' : ''}`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">کسری موجودی</span>
-              <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                  lowStockProducts.length > 0
-                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
-                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                }`}
-              >
-                {lowStockProducts.length > 0 ? (
-                  <AlertTriangle className="w-4 h-4" />
-                ) : (
-                  <CheckCircle2 className="w-4 h-4" />
-                )}
-              </div>
-            </div>
-            <div className="mt-3">
-              <div
-                className={`text-xl font-black font-mono tabular-nums ${
-                  lowStockProducts.length > 0
-                    ? 'text-amber-700 dark:text-amber-300'
-                    : 'text-emerald-700 dark:text-emerald-300'
-                }`}
-              >
-                {toPersianDigits(lowStockProducts.length)} <span className="text-xs font-bold text-slate-400">قلم</span>
-              </div>
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
-                {lowStockProducts.length > 0 ? 'رسیده به حداقل نقطه سفارش' : 'همه اقلام در وضعیت مناسب'}
-              </div>
-            </div>
-          </div>
-
-          <div
-            onClick={() => canViewInventoryTab && onNavigate('inventory')}
-            className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs p-4 flex flex-col justify-between transition-colors ${
-              outOfStockProducts.length > 0
-                ? 'border-rose-300 dark:border-rose-800/80'
-                : 'border-slate-200/90 dark:border-slate-700/80'
-            } ${canViewInventoryTab ? 'cursor-pointer hover:border-rose-400 dark:hover:border-rose-700' : ''}`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">اقلام ناموجود</span>
-              <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                  outOfStockProducts.length > 0
-                    ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Boxes className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="mt-3">
-              <div
-                className={`text-xl font-black font-mono tabular-nums ${
-                  outOfStockProducts.length > 0
-                    ? 'text-rose-700 dark:text-rose-300'
-                    : 'text-slate-900 dark:text-slate-100'
-                }`}
-              >
-                {toPersianDigits(outOfStockProducts.length)} <span className="text-xs font-bold text-slate-400">قلم</span>
-              </div>
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
-                کالاهای با موجودی صفر
-              </div>
-            </div>
-          </div>
-
-          <div
-            onClick={() => canPurchases && onNavigate('purchases')}
-            className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-colors ${
-              canPurchases ? 'cursor-pointer hover:border-teal-300 dark:hover:border-teal-700' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-500 dark:text-slate-400">حواله‌های ورود</span>
-              <div className="w-8 h-8 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">برگه‌های خروج از انبار</span>
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                 <Truck className="w-4 h-4" />
               </div>
             </div>
             <div className="mt-3">
-              <div className="text-xl font-black text-teal-700 dark:text-teal-300 font-mono tabular-nums">
-                {toPersianDigits(pendingInboundReceiptsCount)} <span className="text-xs font-bold text-slate-400">منتظر</span>
+              <div className="text-xl font-black text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
+                {toPersianDigits(pendingExitSlips.length)}{' '}
+                <span className="text-xs font-bold text-slate-400">منتظر تحویل</span>
+              </div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                تحویل‌شده: {toPersianDigits(deliveredExitSlipsCount)} از {toPersianDigits(exitSlipInvoices.length)} حواله
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Inbound Receipts */}
+          <div
+            onClick={() => canViewInventoryTab && onNavigate('inbound-receipts')}
+            className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs p-4 flex flex-col justify-between transition-colors ${
+              pendingInboundList.length > 0
+                ? 'border-emerald-300 dark:border-emerald-800/80'
+                : 'border-slate-200/90 dark:border-slate-700/80'
+            } ${canViewInventoryTab ? 'cursor-pointer hover:border-emerald-400 dark:hover:border-emerald-700' : ''}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">حواله‌های ورود کالا</span>
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <ArrowDownRight className="w-4 h-4" />
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 font-mono tabular-nums">
+                {toPersianDigits(pendingInboundList.length)}{' '}
+                <span className="text-xs font-bold text-slate-400">منتظر تایید</span>
               </div>
               <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
                 تأییدشده: {toPersianDigits(confirmedInboundReceiptsCount)} حواله
               </div>
             </div>
           </div>
+
+          {/* 3. Direct Transfers (امانی و تعمیرات) */}
+          {settings?.enableDirectTransfers !== false && (
+            <div
+              onClick={() => canViewInventoryTab && onNavigate('direct-transfers')}
+              className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-colors ${
+                canViewInventoryTab ? 'cursor-pointer hover:border-amber-400 dark:hover:border-amber-700' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">امانی و تعمیرات</span>
+                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <ArrowLeftRight className="w-4 h-4" />
+                </div>
+              </div>
+              <div className="mt-3">
+                <div className="text-xl font-black text-amber-700 dark:text-amber-300 font-mono tabular-nums">
+                  {toPersianDigits(activeDirectTransfers.length)}{' '}
+                  <span className="text-xs font-bold text-slate-400">در جریان</span>
+                </div>
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1">
+                  کل برگه‌های امانی و تعمیرات: {toPersianDigits(directTransfersList.length)}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* 2-Column Compact Body: Alerts & Quick Access */}
+        {/* Pending Operational Vouchers & Quick Access */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Low-Stock Operational Alerts (Quantities Only) */}
-          <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 space-y-3">
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <AlertTriangle
-                  className={`w-4 h-4 shrink-0 ${
-                    lowStockProducts.length > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
-                  }`}
-                />
-                <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
-                  اقلام نزدیک به اتمام ({toPersianDigits(lowStockProducts.length)})
-                </h3>
+          {/* Pending Exit & Inbound Queues */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                    برگه‌های خروج منتظر تحویل ({toPersianDigits(pendingExitSlips.length)})
+                  </h3>
+                </div>
+                {canViewInventoryTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('exit-slips')}
+                    className="text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                  >
+                    مشاهده همه
+                  </button>
+                )}
               </div>
-              {canViewInventoryTab && lowStockProducts.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('inventory')}
-                  className="text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
-                >
-                  مشاهده همه
-                </button>
+
+              {pendingExitSlips.length === 0 ? (
+                <div className="py-5 flex items-center justify-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/35 rounded-xl border border-emerald-200/70 dark:border-emerald-800/60">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>همه برگه‌های خروج تحویل داده شده‌اند.</span>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {pendingExitSlips.slice(0, 5).map((inv) => {
+                    const slip = exitSlipLogsMap[inv.id] || inv.exitSlip;
+                    const slipNum = slip?.slipNumber || inv.invoiceNumber;
+                    const slipProgress = getExitSlipItemProgress(inv, slip, products);
+                    const isPartial = slipProgress.status === 'partial';
+                    return (
+                      <button
+                        key={`wh-exit-${inv.id}`}
+                        type="button"
+                        onClick={() => canViewInventoryTab && onNavigate('exit-slips')}
+                        className="w-full py-2.5 flex items-center justify-between gap-3 text-xs text-right hover:bg-slate-50/70 dark:hover:bg-slate-800/50 rounded-lg px-2 transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-slate-800 dark:text-slate-100 block truncate">
+                            {inv.customerName || 'تحویل‌گیرنده'}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-mono">
+                            حواله {toPersianDigits(slipNum)} · {toPersianDigits(inv.date)}
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            isPartial
+                              ? 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300'
+                              : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {isPartial
+                            ? `تحویل جزئی (${toPersianDigits(slipProgress.totalDelivered)}/${toPersianDigits(slipProgress.totalOrdered)})`
+                            : 'در انتظار تحویل'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            {lowStockProducts.length === 0 ? (
-              <div className="py-6 flex items-center justify-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/35 rounded-xl border border-emerald-200/70 dark:border-emerald-800/60">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>وضعیت موجودی اقلام مطلوب است؛ هیچ کالایی در نقطه بحرانی نیست.</span>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 space-y-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <ArrowDownRight className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <h3 className="text-sm font-black text-slate-900 dark:text-slate-100">
+                    حواله‌های ورود منتظر تایید ({toPersianDigits(pendingInboundList.length)})
+                  </h3>
+                </div>
+                {canViewInventoryTab && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('inbound-receipts')}
+                    className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    مشاهده همه
+                  </button>
+                )}
               </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {lowStockProducts.slice(0, 6).map((p) => {
-                  const qty = getProductEffectiveStock(p);
-                  return (
-                    <div
-                      key={`wh-low-${p.id}`}
-                      className="py-2.5 flex items-center justify-between gap-3 text-xs"
+
+              {pendingInboundList.length === 0 ? (
+                <div className="py-5 flex items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/70 dark:border-slate-700/60">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>در حال حاضر حواله ورود تاییدنشده‌ای وجود ندارد.</span>
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {pendingInboundList.slice(0, 5).map((r) => (
+                    <button
+                      key={`wh-inb-${r.id}`}
+                      type="button"
+                      onClick={() => canViewInventoryTab && onNavigate('inbound-receipts')}
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-xs text-right hover:bg-slate-50/70 dark:hover:bg-slate-800/50 rounded-lg px-2 transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
                         <span className="font-bold text-slate-800 dark:text-slate-100 block truncate">
-                          {p.name}
+                          {r.supplierName || 'تامین‌کننده'}
                         </span>
-                        {p.code && (
-                          <span className="text-[11px] text-slate-400 font-mono">
-                            کد: {toPersianDigits(p.code)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-left shrink-0">
-                        <span
-                          className={`font-black font-mono tabular-nums ${
-                            qty <= 0
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {formatNumber(qty)} {p.unit}
-                        </span>
-                        <span className="block text-[10px] text-slate-400 font-medium">
-                          حداقل: {toPersianDigits(p.minStockAlert)}
+                        <span className="text-[11px] text-slate-400 font-mono">
+                          {toPersianDigits(r.receiptNumber)} · {toPersianDigits(r.date)}
                         </span>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 text-[10px] font-bold shrink-0">
+                        نیازمند شمارش
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Quick Warehouse Navigation (No Financial Text or Links) */}
+          {/* Quick Warehouse Voucher Navigation ONLY */}
           <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 space-y-2.5">
             <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 pb-2.5 border-b border-slate-100 dark:border-slate-800">
-              دسترسی سریع
+              دسترسی سریع انباردار
             </h3>
 
             {canViewInventoryTab && (
               <button
                 type="button"
-                onClick={() => onNavigate('inventory')}
-                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-amber-300 dark:hover:border-amber-700 hover:bg-amber-50/50 dark:hover:bg-amber-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                onClick={() => onNavigate('inbound-receipts')}
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-emerald-300 dark:hover:border-emerald-700 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <Boxes className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>انبار و موجودی کالاها</span>
+                  <ArrowDownRight className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>حواله‌های ورود کالا</span>
                 </span>
-                <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                <span className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {toPersianDigits(inboundReceipts.length)}
+                  </span>
+                  <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                </span>
+              </button>
+            )}
+
+            {canViewInventoryTab && (
+              <button
+                type="button"
+                onClick={() => onNavigate('exit-slips')}
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Truck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>برگه‌های خروج از انبار</span>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {toPersianDigits(exitSlipInvoices.length)}
+                  </span>
+                  <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                </span>
               </button>
             )}
 
@@ -1040,44 +1090,17 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('direct-transfers')}
-                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-teal-300 dark:hover:border-teal-700 hover:bg-teal-50/50 dark:hover:bg-teal-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-amber-300 dark:hover:border-amber-700 hover:bg-amber-50/50 dark:hover:bg-amber-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
               >
                 <span className="flex items-center gap-2.5">
-                  <ArrowLeftRight className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                  <span>خروج و ورود بدون فاکتور</span>
+                  <ArrowLeftRight className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>امانی و تعمیرات</span>
                 </span>
-                <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
-              </button>
-            )}
-
-            {canPurchases && (
-              <button
-                type="button"
-                onClick={() => onNavigate('purchases')}
-                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-sky-300 dark:hover:border-sky-700 hover:bg-sky-50/50 dark:hover:bg-sky-950/30 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Truck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                  <span>اسناد ورود کالا</span>
-                </span>
-                <span className="text-[11px] font-mono text-slate-400">
-                  {toPersianDigits(inboundReceipts.length)}
-                </span>
-              </button>
-            )}
-
-            {canInvoicesList && (
-              <button
-                type="button"
-                onClick={() => onNavigate('invoices')}
-                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
-                  <span>سفارشات و حواله‌های خروج</span>
-                </span>
-                <span className="text-[11px] font-mono text-slate-400">
-                  {toPersianDigits(confirmedInvoices.length)}
+                <span className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {toPersianDigits(directTransfersList.length)}
+                  </span>
+                  <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
                 </span>
               </button>
             )}
@@ -1625,6 +1648,7 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
               )}
 
               {/* 2. RECENT INVOICES STREAM WITH QUICK FILTER */}
+              {!isWarehouse && canInvoicesList && (
               <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 sm:p-5 space-y-3.5">
                 {/* Header with Quick Status Filter Tabs */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -1788,11 +1812,13 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                   </div>
                 )}
               </div>
+              )}
             </div>
 
             {/* LEFT COLUMN (5 or 4 COLS): DEBTORS, WAREHOUSES & FAST SHORTCUTS */}
             <div className="lg:col-span-5 xl:col-span-4 space-y-4">
               {/* 1. TOP OUTSTANDING DEBTORS (مشتریان بدهکار جهت تسویه سریع) */}
+              {!isWarehouse && (canCustomers || canRecordCustomerDeposit || canReports) && (
               <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 sm:p-5 space-y-3.5">
                 <div className="flex items-center justify-between pb-2.5 border-b border-slate-100 dark:border-slate-800">
                   <div className="flex items-center gap-2">
@@ -1872,6 +1898,7 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                   </button>
                 )}
               </div>
+              )}
 
               {/* 2. ACTIVE WAREHOUSE & INVENTORY STRUCTURE */}
               {(canInventory || canAdmin) && (

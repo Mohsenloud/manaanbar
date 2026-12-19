@@ -11,6 +11,8 @@ import {
   UserPermissions, 
   ExitSlipData, 
   ExitSlipPrintRecord, 
+  ExitSlipDeliveryBatch,
+  ExitSlipDeliveryItemQty,
   PaymentMethod,
   PurchaseInvoice,
   InboundReceipt,
@@ -50,9 +52,10 @@ import {
 import { apiFetch, hasAuthToken, waitForSessionReady } from './authClient';
 import { normalizeSearchText } from './searchHelper';
 import { hasPhysicalGoods, isPureServiceInvoice } from './serviceHelper';
+import { getExitSlipItemProgress, roundExitQty } from './exitSlipHelper';
 
 function isReadOnlyRole(role?: string): boolean {
-  return role === 'accountant' || role === 'warehouse';
+  return role === 'accountant';
 }
 
 function safeLocalStorageSet(key: string, value: string): boolean {
@@ -203,9 +206,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, UserPermissions> = {
   },
   warehouse: {
     canCreateInvoice: false,
-    canViewInvoices: true,
+    canViewInvoices: false,
     canCreatePurchaseInvoice: false,
-    canViewPurchaseInvoices: true,
+    canViewPurchaseInvoices: false,
     canSettleInvoices: false,
     canDeleteInvoice: false,
     canManageInventory: false,
@@ -257,21 +260,24 @@ export function normalizeUserPermissions(
     return { ...roleDefaults };
   }
 
-  // در صورتی که نقش کاربر «حسابدار» (accountant) یا «انباردار» (warehouse) باشد، دسترسی صرفاً مشاهده است (بدون ثبت، ویرایش، تسویه یا حذف)
+  // اگر نقش کاربر «انباردار» باشد، فقط دسترسی عملیاتی به حواله‌های ورود/خروج و امانی/تعمیرات دارد و هیچ دسترسی مالی/فاکتوری/مدیریتی ندارد
+  if (role === 'warehouse') {
+    return { ...DEFAULT_ROLE_PERMISSIONS.warehouse };
+  }
+
+  // در صورتی که نقش کاربر «حسابدار» (accountant) باشد، دسترسی صرفاً مشاهده است (بدون ثبت، ویرایش، تسویه یا حذف)
   const isStrictAccountant = role === 'accountant';
-  const isStrictWarehouse = role === 'warehouse';
-  const isStrictReadOnlyRole = isStrictAccountant || isStrictWarehouse;
   const isAdmin = role === 'admin';
-  const isRestrictedFromBuyPrices = role === 'cashier' || role === 'warehouse';
+  const isRestrictedFromBuyPrices = role === 'cashier';
 
   if (isAdmin) {
     return { ...DEFAULT_ROLE_PERMISSIONS.admin };
   }
 
   return {
-    canCreateInvoice: isStrictReadOnlyRole ? false : Boolean(perms.canCreateInvoice ?? roleDefaults.canCreateInvoice),
+    canCreateInvoice: isStrictAccountant ? false : Boolean(perms.canCreateInvoice ?? roleDefaults.canCreateInvoice),
     canViewInvoices: Boolean(perms.canViewInvoices ?? roleDefaults.canViewInvoices),
-    canCreatePurchaseInvoice: isStrictReadOnlyRole
+    canCreatePurchaseInvoice: isStrictAccountant
       ? false
       : Boolean(perms.canCreatePurchaseInvoice ?? roleDefaults.canCreatePurchaseInvoice),
     canViewPurchaseInvoices: Boolean(
@@ -279,16 +285,16 @@ export function normalizeUserPermissions(
         roleDefaults.canViewPurchaseInvoices ??
         (perms.canViewInvoices || perms.canManageInventory)
     ),
-    canSettleInvoices: isStrictReadOnlyRole
+    canSettleInvoices: isStrictAccountant
       ? false
       : Boolean(
           perms.canSettleInvoices ??
             roleDefaults.canSettleInvoices ??
             (perms.canCreateInvoice || perms.canViewReports)
         ),
-    canDeleteInvoice: isStrictReadOnlyRole ? false : Boolean(perms.canDeleteInvoice ?? roleDefaults.canDeleteInvoice),
-    canManageInventory: isStrictReadOnlyRole ? false : Boolean(perms.canManageInventory ?? roleDefaults.canManageInventory),
-    canManageCustomers: isStrictWarehouse ? false : Boolean(perms.canManageCustomers ?? roleDefaults.canManageCustomers),
+    canDeleteInvoice: isStrictAccountant ? false : Boolean(perms.canDeleteInvoice ?? roleDefaults.canDeleteInvoice),
+    canManageInventory: isStrictAccountant ? false : Boolean(perms.canManageInventory ?? roleDefaults.canManageInventory),
+    canManageCustomers: Boolean(perms.canManageCustomers ?? roleDefaults.canManageCustomers),
     canViewPayments: Boolean(
       perms.canViewPayments ??
         roleDefaults.canViewPayments ??
@@ -300,8 +306,8 @@ export function normalizeUserPermissions(
       : isStrictAccountant
         ? true
         : Boolean(perms.canViewBuyPrices ?? roleDefaults.canViewBuyPrices),
-    canAccessAdmin: isStrictReadOnlyRole ? false : Boolean(perms.canAccessAdmin ?? roleDefaults.canAccessAdmin),
-    canManageUsers: isStrictReadOnlyRole ? false : Boolean(perms.canManageUsers ?? roleDefaults.canManageUsers),
+    canAccessAdmin: isStrictAccountant ? false : Boolean(perms.canAccessAdmin ?? roleDefaults.canAccessAdmin),
+    canManageUsers: isStrictAccountant ? false : Boolean(perms.canManageUsers ?? roleDefaults.canManageUsers),
   };
 }
 
@@ -350,7 +356,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'مدیر کل (دسترسی نامحدود)',
   supervisor: 'سرپرست (همه فعالیت‌ها بجز پنل و مدیریت کاربران)',
   cashier: 'صندوق‌دار و فروشنده',
-  warehouse: 'انباردار (فقط مشاهده موجودی و حواله‌ها)',
+  warehouse: 'انباردار (فقط حواله‌های ورود/خروج و امانی/تعمیرات)',
   accountant: 'حسابدار و تحلیلگر مالی (فقط مشاهده و گزارش‌گیری)',
   custom: 'سطح دسترسی سفارشی',
 };
@@ -1043,7 +1049,8 @@ export const StorageService = {
         categories: 'category',
       };
 
-      if (isReadOnlyRole(this.getCurrentUser()?.role)) {
+      const activeRole = this.getCurrentUser()?.role;
+      if (isReadOnlyRole(activeRole) || activeRole === 'warehouse') {
         return;
       }
 
@@ -4934,6 +4941,10 @@ export const StorageService = {
     if (fallbackData?.vehicleInfo && !updated.vehicleInfo) updated.vehicleInfo = fallbackData.vehicleInfo;
     if (fallbackData?.deliveryNotes && !updated.deliveryNotes) updated.deliveryNotes = fallbackData.deliveryNotes;
     if (fallbackData?.isDelivered !== undefined && updated.isDelivered === undefined) updated.isDelivered = fallbackData.isDelivered;
+    if (fallbackData?.deliveryStatus && !updated.deliveryStatus) updated.deliveryStatus = fallbackData.deliveryStatus;
+    if (Array.isArray(fallbackData?.deliveryBatches) && fallbackData.deliveryBatches.length > 0 && (!Array.isArray(updated.deliveryBatches) || updated.deliveryBatches.length === 0)) {
+      updated.deliveryBatches = fallbackData.deliveryBatches;
+    }
     if (fallbackData?.deliveredAt && !updated.deliveredAt) updated.deliveredAt = fallbackData.deliveredAt;
     if (fallbackData?.deliveredBy && !updated.deliveredBy) updated.deliveredBy = fallbackData.deliveredBy;
 
@@ -4962,25 +4973,190 @@ export const StorageService = {
       vehicleInfo?: string;
       deliveryNotes?: string;
       slipNumber?: string;
+      deliveryMode?: 'full_remaining' | 'partial' | 'update_info' | 'reset';
+      batchItems?: Array<{ itemKey: string; quantity: number }>;
     }
   ): ExitSlipData {
     const invoices = this.getInvoices();
+    const products = this.getProducts();
     const targetInv = invoices.find((i) => i.id === invoiceId);
     if (targetInv?.isProforma) {
       return { invoiceId, printCount: 0, history: [] };
     }
 
     const logs = this.getExitSlipLogs();
-    const current = logs[invoiceId] || targetInv?.exitSlip || {
+    const current: ExitSlipData = logs[invoiceId] || targetInv?.exitSlip || {
       invoiceId,
       printCount: 0,
       history: [],
     };
-    const updated: ExitSlipData = {
-      ...current,
-      ...deliveryData,
-      slipNumber: deliveryData.slipNumber || current.slipNumber || this.getNextExitSlipNumber(),
-    };
+    const existingBatches: ExitSlipDeliveryBatch[] = Array.isArray(current.deliveryBatches)
+      ? current.deliveryBatches.filter((b) => b && Array.isArray(b.items))
+      : [];
+
+    const resolvedSlipNumber = deliveryData.slipNumber || current.slipNumber || this.getNextExitSlipNumber();
+    const nowStamp = `${getCurrentJalaliDate()} - ساعت ${getCurrentJalaliTime()}`;
+
+    let updated: ExitSlipData;
+    let recordedBatch: ExitSlipDeliveryBatch | null = null;
+
+    if (deliveryData.deliveryMode === 'reset' || (!deliveryData.deliveryMode && !deliveryData.isDelivered)) {
+      // Cancel / reset all delivery progress to pending
+      updated = {
+        ...current,
+        ...deliveryData,
+        slipNumber: resolvedSlipNumber,
+        isDelivered: false,
+        deliveryStatus: 'pending',
+        deliveryBatches: [],
+        deliveredAt: '',
+        deliveredBy: '',
+      };
+    } else if (deliveryData.deliveryMode === 'update_info') {
+      // Save driver/vehicle info without recording a new delivery batch (or update latest batch info if already delivered)
+      const progress = getExitSlipItemProgress(targetInv, current, products);
+      let nextBatches = existingBatches;
+      if (progress.status === 'delivered' && existingBatches.length > 0) {
+        const lastIdx = existingBatches.length - 1;
+        nextBatches = existingBatches.map((b, idx) =>
+          idx === lastIdx
+            ? {
+                ...b,
+                receiverName: deliveryData.receiverName ?? b.receiverName,
+                receiverPhone: deliveryData.receiverPhone ?? b.receiverPhone,
+                vehicleInfo: deliveryData.vehicleInfo ?? b.vehicleInfo,
+                deliveredAt: deliveryData.deliveredAt || b.deliveredAt,
+                deliveredBy: deliveryData.deliveredBy || b.deliveredBy,
+                deliveryNotes: deliveryData.deliveryNotes ?? b.deliveryNotes,
+              }
+            : b
+        );
+      }
+      updated = {
+        ...current,
+        receiverName: deliveryData.receiverName ?? current.receiverName,
+        receiverPhone: deliveryData.receiverPhone ?? current.receiverPhone,
+        vehicleInfo: deliveryData.vehicleInfo ?? current.vehicleInfo,
+        deliveryNotes: deliveryData.deliveryNotes ?? current.deliveryNotes,
+        deliveredAt: progress.status === 'pending' ? '' : (deliveryData.deliveredAt || current.deliveredAt),
+        deliveredBy: progress.status === 'pending' ? '' : (deliveryData.deliveredBy || current.deliveredBy),
+        slipNumber: resolvedSlipNumber,
+        deliveryBatches: nextBatches,
+        deliveryStatus: progress.status,
+        isDelivered: progress.status === 'delivered',
+      };
+    } else {
+      // Recording a delivery batch (full_remaining, partial, or legacy isDelivered=true)
+      const progress = getExitSlipItemProgress(targetInv, current, products);
+      const requestedMap = new Map<string, number>();
+      if (Array.isArray(deliveryData.batchItems)) {
+        deliveryData.batchItems.forEach((bi) => {
+          if (bi?.itemKey) {
+            requestedMap.set(bi.itemKey, Math.max(0, roundExitQty(Number(bi.quantity) || 0)));
+          }
+        });
+      }
+
+      const itemsToDeliver: ExitSlipDeliveryItemQty[] = [];
+      for (const row of progress.items) {
+        if (row.remainingQty <= 0) continue;
+        const targetQty =
+          deliveryData.deliveryMode === 'partial' && Array.isArray(deliveryData.batchItems)
+            ? Math.min(row.remainingQty, requestedMap.get(row.itemKey) || 0)
+            : row.remainingQty;
+        if (targetQty > 0) {
+          itemsToDeliver.push({
+            itemKey: row.itemKey,
+            productId: row.item.productId,
+            variantId: row.item.variantId,
+            productName: row.item.productName || row.item.name || 'کالا',
+            variantName: row.item.variantName,
+            unit: row.item.unit || 'عدد',
+            quantity: roundExitQty(targetQty),
+          });
+        }
+      }
+
+      if (itemsToDeliver.length > 0 && targetInv) {
+        const nextBatchNum =
+          existingBatches.length > 0
+            ? Math.max(...existingBatches.map((b) => Number(b.batchNumber) || 0)) + 1
+            : 1;
+        recordedBatch = {
+          id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          batchNumber: nextBatchNum,
+          deliveredAt: deliveryData.deliveredAt || nowStamp,
+          deliveredBy: deliveryData.deliveredBy || 'انباردار',
+          receiverName: deliveryData.receiverName || targetInv.customerName || '',
+          receiverPhone: deliveryData.receiverPhone || '',
+          vehicleInfo: deliveryData.vehicleInfo || '',
+          deliveryNotes: deliveryData.deliveryNotes || '',
+          items: itemsToDeliver,
+        };
+        const nextBatches = [...existingBatches, recordedBatch];
+        const nextProgress = getExitSlipItemProgress(
+          targetInv,
+          { ...current, deliveryBatches: nextBatches },
+          products
+        );
+        const isFullyDone = nextProgress.status === 'delivered';
+        updated = {
+          ...current,
+          slipNumber: resolvedSlipNumber,
+          deliveryBatches: nextBatches,
+          deliveryStatus: nextProgress.status,
+          isDelivered: isFullyDone,
+          deliveredAt: recordedBatch.deliveredAt,
+          deliveredBy: recordedBatch.deliveredBy,
+          receiverName: recordedBatch.receiverName,
+          receiverPhone: recordedBatch.receiverPhone,
+          vehicleInfo: recordedBatch.vehicleInfo,
+          deliveryNotes: recordedBatch.deliveryNotes,
+        };
+      } else if (existingBatches.length > 0 && progress.status === 'delivered') {
+        // Already fully delivered: edit latest batch driver/vehicle metadata
+        const lastIdx = existingBatches.length - 1;
+        const nextBatches = existingBatches.map((b, idx) =>
+          idx === lastIdx
+            ? {
+                ...b,
+                deliveredAt: deliveryData.deliveredAt || b.deliveredAt,
+                deliveredBy: deliveryData.deliveredBy || b.deliveredBy,
+                receiverName: deliveryData.receiverName ?? b.receiverName,
+                receiverPhone: deliveryData.receiverPhone ?? b.receiverPhone,
+                vehicleInfo: deliveryData.vehicleInfo ?? b.vehicleInfo,
+                deliveryNotes: deliveryData.deliveryNotes ?? b.deliveryNotes,
+              }
+            : b
+        );
+        const latest = nextBatches[lastIdx];
+        updated = {
+          ...current,
+          slipNumber: resolvedSlipNumber,
+          deliveryBatches: nextBatches,
+          deliveryStatus: 'delivered',
+          isDelivered: true,
+          deliveredAt: latest.deliveredAt,
+          deliveredBy: latest.deliveredBy,
+          receiverName: latest.receiverName,
+          receiverPhone: latest.receiverPhone,
+          vehicleInfo: latest.vehicleInfo,
+          deliveryNotes: latest.deliveryNotes,
+        };
+      } else {
+        updated = {
+          ...current,
+          ...deliveryData,
+          slipNumber: resolvedSlipNumber,
+          deliveryStatus: deliveryData.isDelivered ? 'delivered' : 'pending',
+        };
+      }
+    }
+
+    // Strip transient helper properties before persisting
+    delete (updated as any).deliveryMode;
+    delete (updated as any).batchItems;
+
     logs[invoiceId] = updated;
     safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(logs));
     this._lastLocalExitSlipSaveTime = Date.now();
@@ -4994,26 +5170,108 @@ export const StorageService = {
     }
     this.notifyChange();
 
+    const statusLabel =
+      updated.deliveryStatus === 'delivered'
+        ? 'تایید تحویل کامل'
+        : updated.deliveryStatus === 'partial'
+          ? `ثبت تحویل مرحله ${toEnglishDigits(String(recordedBatch?.batchNumber || updated.deliveryBatches?.length || 1))}`
+          : 'بروزرسانی وضعیت';
+
     this.logActivity({
       category: 'warehouse',
-      actionType: deliveryData.isDelivered ? 'exit_slip_delivered' : 'exit_slip_updated',
-      actionTitle: deliveryData.isDelivered ? 'تایید خروج و تحویل حواله انبار' : 'بروزرسانی اطلاعات حواله خروج',
-      details: `${deliveryData.isDelivered ? 'تایید تحویل' : 'ثبت وضعیت'} حواله خروج ${updated.slipNumber || '-'} مربوط به فاکتور ${targetInv?.invoiceNumber || invoiceId} (${targetInv?.customerName || 'مشتری'}) — تحویل‌گیرنده: ${deliveryData.receiverName || 'نامشخص'}${deliveryData.vehicleInfo ? ` | خودرو: ${deliveryData.vehicleInfo}` : ''}`,
-      severity: deliveryData.isDelivered ? 'info' : 'warning',
+      actionType: updated.isDelivered
+        ? 'exit_slip_delivered'
+        : updated.deliveryStatus === 'partial'
+          ? 'exit_slip_partial_delivered'
+          : 'exit_slip_updated',
+      actionTitle:
+        updated.isDelivered
+          ? 'تایید خروج و تحویل کامل حواله انبار'
+          : updated.deliveryStatus === 'partial'
+            ? 'ثبت تحویل مرحله‌ای (جزئی) حواله انبار'
+            : 'بروزرسانی اطلاعات حواله خروج',
+      details: `${statusLabel} حواله خروج ${updated.slipNumber || '-'} مربوط به فاکتور ${targetInv?.invoiceNumber || invoiceId} (${targetInv?.customerName || 'مشتری'}) — تحویل‌گیرنده: ${updated.receiverName || 'نامشخص'}${updated.vehicleInfo ? ` | خودرو: ${updated.vehicleInfo}` : ''}`,
+      severity: updated.deliveryStatus === 'pending' ? 'warning' : 'info',
       entityType: 'invoice',
       entityId: invoiceId,
       entityLabel: updated.slipNumber || targetInv?.invoiceNumber || invoiceId,
       metadata: {
         slipNumber: updated.slipNumber || null,
         invoiceNumber: targetInv?.invoiceNumber || null,
-        isDelivered: Boolean(deliveryData.isDelivered),
-        receiverName: deliveryData.receiverName || null,
-        receiverPhone: deliveryData.receiverPhone || null,
-        vehicleInfo: deliveryData.vehicleInfo || null,
-        deliveredBy: deliveryData.deliveredBy || null,
-        deliveredAt: deliveryData.deliveredAt || null,
+        isDelivered: Boolean(updated.isDelivered),
+        deliveryStatus: updated.deliveryStatus || 'pending',
+        batchNumber: recordedBatch?.batchNumber || null,
+        receiverName: updated.receiverName || null,
+        receiverPhone: updated.receiverPhone || null,
+        vehicleInfo: updated.vehicleInfo || null,
+        deliveredBy: updated.deliveredBy || null,
+        deliveredAt: updated.deliveredAt || null,
       },
     });
+
+    return updated;
+  },
+
+  deleteExitSlipDeliveryBatch(invoiceId: string, batchId: string): ExitSlipData {
+    const invoices = this.getInvoices();
+    const products = this.getProducts();
+    const targetInv = invoices.find((i) => i.id === invoiceId);
+    const logs = this.getExitSlipLogs();
+    const current: ExitSlipData = logs[invoiceId] || targetInv?.exitSlip || {
+      invoiceId,
+      printCount: 0,
+      history: [],
+    };
+    const existingBatches: ExitSlipDeliveryBatch[] = Array.isArray(current.deliveryBatches)
+      ? current.deliveryBatches
+      : [];
+    const removedBatch = existingBatches.find((b) => b.id === batchId);
+    const remainingBatches = existingBatches
+      .filter((b) => b.id !== batchId)
+      .map((b, idx) => ({ ...b, batchNumber: idx + 1 }));
+
+    const nextProgress = targetInv
+      ? getExitSlipItemProgress(targetInv, { ...current, deliveryBatches: remainingBatches }, products)
+      : { status: remainingBatches.length > 0 ? ('partial' as const) : ('pending' as const) };
+
+    const latestBatch = remainingBatches.length > 0 ? remainingBatches[remainingBatches.length - 1] : null;
+    const updated: ExitSlipData = {
+      ...current,
+      deliveryBatches: remainingBatches,
+      deliveryStatus: nextProgress.status,
+      isDelivered: nextProgress.status === 'delivered',
+      deliveredAt: latestBatch ? latestBatch.deliveredAt : '',
+      deliveredBy: latestBatch ? latestBatch.deliveredBy : '',
+      receiverName: latestBatch ? latestBatch.receiverName : '',
+      receiverPhone: latestBatch ? latestBatch.receiverPhone : '',
+      vehicleInfo: latestBatch ? latestBatch.vehicleInfo : '',
+      deliveryNotes: latestBatch ? latestBatch.deliveryNotes : '',
+    };
+
+    logs[invoiceId] = updated;
+    safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(logs));
+    this._lastLocalExitSlipSaveTime = Date.now();
+    if (targetInv) {
+      targetInv.exitSlip = updated;
+      safeLocalStorageSet(STORAGE_KEYS.INVOICES, JSON.stringify(invoices));
+      this.pushToServer({ exitSlipLogs: logs, invoices });
+    } else {
+      this.pushToServer({ exitSlipLogs: logs });
+    }
+    this.notifyChange();
+
+    if (removedBatch) {
+      this.logActivity({
+        category: 'warehouse',
+        actionType: 'exit_slip_batch_deleted',
+        actionTitle: 'حذف نوبت تحویل مرحله‌ای حواله خروج',
+        details: `حذف نوبت ${removedBatch.batchNumber} از حواله خروج ${updated.slipNumber || targetInv?.invoiceNumber || invoiceId} (تحویل‌گیرنده: ${removedBatch.receiverName || 'نامشخص'})`,
+        severity: 'warning',
+        entityType: 'invoice',
+        entityId: invoiceId,
+        entityLabel: updated.slipNumber || targetInv?.invoiceNumber || invoiceId,
+      });
+    }
 
     return updated;
   },
@@ -5457,7 +5715,7 @@ export const StorageService = {
         ...(params.metadata ? { metadata: params.metadata } : {}),
       };
 
-      // Strictly respect read-only accountant & warehouse roles
+      // Strictly respect read-only accountant role
       if (isReadOnlyRole(activeUser?.role)) {
         return newLog;
       }

@@ -1,8 +1,8 @@
 import React from 'react';
 import { Invoice, ExitSlipData, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
-import { isServiceItem } from '../utils/serviceHelper';
 import { isReadOnlyUser } from '../utils/permissions';
+import { getExitSlipItemProgress } from '../utils/exitSlipHelper';
 import {
   X,
   Printer,
@@ -16,6 +16,8 @@ import {
   Edit3,
   Phone,
   MapPin,
+  Layers,
+  Trash2,
 } from 'lucide-react';
 
 interface ExitSlipDetailsModalProps {
@@ -25,11 +27,12 @@ interface ExitSlipDetailsModalProps {
   settings: StoreSettings;
   currentUser?: AppUser;
   onClose: () => void;
-  onPrint: (invoice: Invoice) => void;
+  onPrint: (invoice: Invoice, batchId?: string) => void;
   onOpenDeliveryModal: (invoice: Invoice) => void;
   onOpenHistoryModal?: (invoice: Invoice) => void;
   onExportCustomer?: (invoice: Invoice) => void;
   onToggleDelivery?: (invoiceId: string) => void;
+  onDeleteDeliveryBatch?: (invoiceId: string, batchId: string) => void;
 }
 
 export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
@@ -43,15 +46,15 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
   onOpenHistoryModal,
   onExportCustomer,
   onToggleDelivery,
+  onDeleteDeliveryBatch,
 }) => {
   if (!isOpen || !invoice) return null;
 
   const isReadOnly = isReadOnlyUser(currentUser);
-  const isDelivered = Boolean(slipLog.isDelivered);
+  const progress = getExitSlipItemProgress(invoice, slipLog);
+  const isDelivered = progress.status === 'delivered';
+  const isPartial = progress.status === 'partial';
   const isPrinted = slipLog.printCount > 0;
-  const rawItems = Array.isArray(invoice.items) ? invoice.items : [];
-  const safeItems = rawItems.filter((item) => !isServiceItem(item));
-  const totalQuantity = safeItems.reduce((sum, item) => sum + (Number(item?.quantity) || 0), 0);
   const slipNumber = slipLog.slipNumber || invoice.invoiceNumber;
   const driverName = slipLog.receiverName || invoice.customerName || '';
   const driverPhone = slipLog.receiverPhone || invoice.customerPhone || '';
@@ -120,13 +123,22 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                 className={`px-2.5 py-1 rounded-lg font-bold text-xs inline-flex items-center gap-1.5 ${
                   isDelivered
                     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
-                    : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70'
+                    : isPartial
+                      ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70'
+                      : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70'
                 }`}
               >
                 {isDelivered ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>تحویل شده</span>
+                    <span>تحویل کامل</span>
+                  </>
+                ) : isPartial ? (
+                  <>
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>
+                      تحویل جزئی ({toPersianDigits(progress.totalDelivered)} از {toPersianDigits(progress.totalOrdered)})
+                    </span>
                   </>
                 ) : (
                   <>
@@ -152,7 +164,7 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                     className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
                   >
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>تایید تحویل</span>
+                    <span>{isPartial ? 'تحویل کل مابقی' : 'تایید تحویل'}</span>
                   </button>
                 )
               )}
@@ -164,7 +176,7 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span>راننده و خودرو</span>
+                <span>{isPartial ? 'آخرین راننده و ثبت تحویل بعدی' : 'راننده و خودرو'}</span>
               </span>
 
               {!isReadOnly && (
@@ -174,7 +186,13 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                   className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-blue-600/20 transition-all cursor-pointer"
                 >
                   <Edit3 className="w-4 h-4 shrink-0" />
-                  <span>{isDelivered || slipLog.vehicleInfo ? 'ویرایش' : 'ثبت راننده'}</span>
+                  <span>
+                    {isPartial
+                      ? 'ثبت تحویل بعدی / جزئی'
+                      : isDelivered || slipLog.vehicleInfo
+                        ? 'ویرایش'
+                        : 'ثبت راننده / تحویل جزئی'}
+                  </span>
                 </button>
               )}
             </div>
@@ -197,7 +215,7 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
 
               {slipLog.deliveredAt && (
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
-                  زمان تحویل: <span className="font-mono">{toPersianDigits(slipLog.deliveredAt)}</span>
+                  آخرین زمان تحویل: <span className="font-mono">{toPersianDigits(slipLog.deliveredAt)}</span>
                   {slipLog.deliveredBy && <span> • {slipLog.deliveredBy}</span>}
                 </div>
               )}
@@ -215,10 +233,21 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
             <div className="flex items-center justify-between">
               <span className="font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>اقلام ({toPersianDigits(safeItems.length)})</span>
+                <span>اقلام ({toPersianDigits(progress.items.length)})</span>
               </span>
               <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                جمع کل: <strong className="font-mono text-emerald-700 dark:text-emerald-300">{toPersianDigits(totalQuantity)}</strong>
+                {progress.hasPartialHistory ? (
+                  <span>
+                    تحویل: <strong className="font-mono text-emerald-700 dark:text-emerald-300">{toPersianDigits(progress.totalDelivered)}</strong>
+                    {' • '}
+                    مانده: <strong className="font-mono text-amber-700 dark:text-amber-300">{toPersianDigits(progress.totalRemaining)}</strong>
+                    {' '}از {toPersianDigits(progress.totalOrdered)}
+                  </span>
+                ) : (
+                  <span>
+                    جمع کل: <strong className="font-mono text-emerald-700 dark:text-emerald-300">{toPersianDigits(progress.totalOrdered)}</strong>
+                  </span>
+                )}
               </span>
             </div>
 
@@ -228,14 +257,22 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                   <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-700/80">
                     <th className="p-2.5 font-bold text-center w-10">#</th>
                     <th className="p-2.5 font-bold">شرح کالا</th>
-                    <th className="p-2.5 font-bold text-center w-20">تعداد</th>
-                    <th className="p-2.5 font-bold text-center w-20">واحد</th>
+                    {progress.hasPartialHistory ? (
+                      <>
+                        <th className="p-2.5 font-bold text-center w-16">کل</th>
+                        <th className="p-2.5 font-bold text-center w-16 text-emerald-700 dark:text-emerald-300">تحویل</th>
+                        <th className="p-2.5 font-bold text-center w-16 text-amber-700 dark:text-amber-300">مانده</th>
+                      </>
+                    ) : (
+                      <th className="p-2.5 font-bold text-center w-20">تعداد</th>
+                    )}
+                    <th className="p-2.5 font-bold text-center w-16">واحد</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {safeItems.map((item, idx) => (
+                  {progress.items.map((row, idx) => (
                     <tr
-                      key={item.id || idx}
+                      key={row.itemKey || idx}
                       className={idx % 2 === 1 ? 'bg-slate-50/40 dark:bg-slate-800/30' : 'bg-white dark:bg-slate-900'}
                     >
                       <td className="p-2.5 text-center text-slate-400 font-mono">
@@ -243,19 +280,37 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                       </td>
                       <td className="p-2.5">
                         <div className="font-bold text-slate-900 dark:text-slate-100">
-                          {item.productName || item.name || 'کالا'}
+                          {row.item.productName || row.item.name || 'کالا'}
                         </div>
-                        {item.variantName && (
+                        {row.item.variantName && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                            {item.variantName}
+                            {row.item.variantName}
                           </div>
                         )}
                       </td>
-                      <td className="p-2.5 text-center font-mono font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-                        {toPersianDigits(item.quantity)}
-                      </td>
+                      {progress.hasPartialHistory ? (
+                        <>
+                          <td className="p-2.5 text-center font-mono font-bold text-slate-700 dark:text-slate-200">
+                            {toPersianDigits(row.orderedQty)}
+                          </td>
+                          <td className="p-2.5 text-center font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                            {toPersianDigits(row.deliveredQty)}
+                          </td>
+                          <td className="p-2.5 text-center font-mono font-bold">
+                            {row.remainingQty > 0 ? (
+                              <span className="text-amber-700 dark:text-amber-300">{toPersianDigits(row.remainingQty)}</span>
+                            ) : (
+                              <span className="text-emerald-600 dark:text-emerald-400">۰</span>
+                            )}
+                          </td>
+                        </>
+                      ) : (
+                        <td className="p-2.5 text-center font-mono font-bold text-emerald-700 dark:text-emerald-300 text-sm">
+                          {toPersianDigits(row.orderedQty)}
+                        </td>
+                      )}
                       <td className="p-2.5 text-center text-slate-600 dark:text-slate-300">
-                        {item.unit || 'عدد'}
+                        {row.item.unit || 'عدد'}
                       </td>
                     </tr>
                   ))}
@@ -263,6 +318,88 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
               </table>
             </div>
           </div>
+
+          {/* Recorded Delivery Batches (نوبت‌های تحویل مرحله‌ای) */}
+          {progress.batches.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                  <span>نوبت‌های خروج ثبت‌شده ({toPersianDigits(progress.batches.length)})</span>
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {progress.batches.map((batch) => {
+                  const batchUnits = batch.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+                  return (
+                    <div
+                      key={batch.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/80 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 font-bold text-[11px] shrink-0">
+                            مرحله {toPersianDigits(batch.batchNumber)} ({toPersianDigits(batchUnits)} عدد)
+                          </span>
+                          <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {batch.receiverName || 'تحویل‌گیرنده'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onPrint(invoice, batch.id);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-slate-200 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            title="چاپ برگه خروج این مرحله"
+                          >
+                            <Printer className="w-3 h-3" />
+                            <span>چاپ</span>
+                          </button>
+
+                          {!isReadOnly && onDeleteDeliveryBatch && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteDeliveryBatch(invoice.id, batch.id)}
+                              className="p-1 rounded-lg bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-400 hover:text-rose-600 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                              title="حذف این نوبت تحویل"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        {batch.deliveredAt && <span className="font-mono">{toPersianDigits(batch.deliveredAt)}</span>}
+                        {batch.vehicleInfo && <span>• {batch.vehicleInfo}</span>}
+                        {batch.deliveryNotes && <span>• {batch.deliveryNotes}</span>}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {batch.items.map((bi, bIdx) => (
+                          <span
+                            key={`${batch.id}-${bi.itemKey}-${bIdx}`}
+                            className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            {bi.productName}
+                            {bi.variantName ? ` (${bi.variantName})` : ''}:{' '}
+                            <strong className="font-mono text-emerald-700 dark:text-emerald-300">
+                              {toPersianDigits(bi.quantity)} {bi.unit || 'عدد'}
+                            </strong>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Subtle Print History Line */}
           {isPrinted && slipLog.lastPrintedAt && (

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StoreSettings, AppUser } from '../types';
 import { StorageService } from '../utils/storage';
 import { toPersianDigits } from '../utils/jalali';
-import { isTabPermitted } from '../utils/permissions';
+import { isTabPermitted, isWarehouseUser } from '../utils/permissions';
 import { clearAppCacheAndReload } from '../utils/appUpdater';
 import { 
   LayoutGrid,
@@ -81,11 +81,12 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     });
   };
 
-  // Products count for the red badge on dashboard (only when inventory module is active)
-  const productCount = canInventory ? StorageService.getProducts().length || 0 : 0;
+  const isWarehouse = isWarehouseUser(currentUser);
+  // Products count for the red badge on dashboard (only when inventory module is active and user is not warehouse)
+  const productCount = canInventory && !isWarehouse ? StorageService.getProducts().length || 0 : 0;
 
   // The bottom nav items:
-  // داشبورد | کالا (در صورت دسترسی) یا سفارشات | بیشتر
+  // داشبورد | حواله‌ها/کالا (در صورت دسترسی) یا سفارشات | سایدبار
   const mainBarItems = [
     {
       id: 'dashboard',
@@ -101,10 +102,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       ? [
           {
             id: 'inventory',
-            label: 'کالا',
+            label: isWarehouse ? 'حواله‌ها' : 'کالا',
             icon: Package,
             badge:
-              safeSettings?.showLowStockAlerts !== false && lowStockCount > 0
+              !isWarehouse && safeSettings?.showLowStockAlerts !== false && lowStockCount > 0
                 ? toPersianDigits(lowStockCount)
                 : undefined,
             onClick: () => {
@@ -241,7 +242,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-sm mb-1.5">
                     <Boxes className="w-5 h-5" />
                   </div>
-                  <span className="text-xs font-bold">انبار و کالاها</span>
+                  <span className="text-xs font-bold">{isWarehouse ? 'حواله‌های ورود/خروج' : 'انبار و کالاها'}</span>
                 </button>
               )}
 
@@ -281,7 +282,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   <div className="w-10 h-10 rounded-xl bg-cyan-600 text-white flex items-center justify-center shadow-sm mb-1.5">
                     <ArrowLeftRight className="w-5 h-5" />
                   </div>
-                  <span className="text-xs font-bold">انتقال بدون فاکتور</span>
+                  <span className="text-xs font-bold">{isWarehouse ? 'امانی و تعمیرات' : 'انتقال بدون فاکتور'}</span>
                 </button>
               )}
 

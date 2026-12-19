@@ -1208,9 +1208,9 @@ const DEFAULT_ROLE_PERMISSIONS_SERVER: Record<string, Record<string, boolean>> =
   },
   warehouse: {
     canCreateInvoice: false,
-    canViewInvoices: true,
+    canViewInvoices: false,
     canCreatePurchaseInvoice: false,
-    canViewPurchaseInvoices: true,
+    canViewPurchaseInvoices: false,
     canSettleInvoices: false,
     canDeleteInvoice: false,
     canManageInventory: false,
@@ -1259,25 +1259,26 @@ function normalizeUserPermissionsServer(role: string, perms?: Record<string, any
   if (safeRole === 'admin') {
     return { ...DEFAULT_ROLE_PERMISSIONS_SERVER.admin };
   }
+  if (safeRole === 'warehouse') {
+    return { ...DEFAULT_ROLE_PERMISSIONS_SERVER.warehouse };
+  }
   const p = perms && typeof perms === 'object' ? perms : {};
   const isStrictAccountant = safeRole === 'accountant';
-  const isStrictWarehouse = safeRole === 'warehouse';
-  const isStrictReadOnlyRole = isStrictAccountant || isStrictWarehouse;
-  const isRestrictedFromBuyPrices = safeRole === 'cashier' || safeRole === 'warehouse';
+  const isRestrictedFromBuyPrices = safeRole === 'cashier';
 
   return {
-    canCreateInvoice: isStrictReadOnlyRole ? false : Boolean(p.canCreateInvoice ?? defaults.canCreateInvoice),
+    canCreateInvoice: isStrictAccountant ? false : Boolean(p.canCreateInvoice ?? defaults.canCreateInvoice),
     canViewInvoices: Boolean(p.canViewInvoices ?? defaults.canViewInvoices),
-    canCreatePurchaseInvoice: isStrictReadOnlyRole ? false : Boolean(p.canCreatePurchaseInvoice ?? defaults.canCreatePurchaseInvoice),
+    canCreatePurchaseInvoice: isStrictAccountant ? false : Boolean(p.canCreatePurchaseInvoice ?? defaults.canCreatePurchaseInvoice),
     canViewPurchaseInvoices: Boolean(
       p.canViewPurchaseInvoices ?? defaults.canViewPurchaseInvoices ?? (p.canViewInvoices || p.canManageInventory)
     ),
-    canSettleInvoices: isStrictReadOnlyRole
+    canSettleInvoices: isStrictAccountant
       ? false
       : Boolean(p.canSettleInvoices ?? defaults.canSettleInvoices ?? (p.canCreateInvoice || p.canViewReports)),
-    canDeleteInvoice: isStrictReadOnlyRole ? false : Boolean(p.canDeleteInvoice ?? defaults.canDeleteInvoice),
-    canManageInventory: isStrictReadOnlyRole ? false : Boolean(p.canManageInventory ?? defaults.canManageInventory),
-    canManageCustomers: isStrictWarehouse ? false : Boolean(p.canManageCustomers ?? defaults.canManageCustomers),
+    canDeleteInvoice: isStrictAccountant ? false : Boolean(p.canDeleteInvoice ?? defaults.canDeleteInvoice),
+    canManageInventory: isStrictAccountant ? false : Boolean(p.canManageInventory ?? defaults.canManageInventory),
+    canManageCustomers: Boolean(p.canManageCustomers ?? defaults.canManageCustomers),
     canViewPayments: Boolean(
       p.canViewPayments ??
         defaults.canViewPayments ??
@@ -1289,8 +1290,8 @@ function normalizeUserPermissionsServer(role: string, perms?: Record<string, any
       : isStrictAccountant
         ? true
         : Boolean(p.canViewBuyPrices ?? defaults.canViewBuyPrices),
-    canAccessAdmin: isStrictReadOnlyRole ? false : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
-    canManageUsers: isStrictReadOnlyRole ? false : Boolean(p.canManageUsers ?? defaults.canManageUsers),
+    canAccessAdmin: isStrictAccountant ? false : Boolean(p.canAccessAdmin ?? defaults.canAccessAdmin),
+    canManageUsers: isStrictAccountant ? false : Boolean(p.canManageUsers ?? defaults.canManageUsers),
   };
 }
 
@@ -1422,7 +1423,7 @@ function isReadOnlyAccountant(user?: { role?: string } | null): boolean {
 }
 
 function isReadOnlyRoleUser(user?: { role?: string } | null): boolean {
-  return Boolean(user && (user.role === 'accountant' || user.role === 'warehouse'));
+  return Boolean(user && user.role === 'accountant');
 }
 
 function isServiceItemServer(item: any, products?: any[]): boolean {
@@ -2988,13 +2989,10 @@ const readOnlyAccountantGuard: express.RequestHandler = async (req, res, next) =
     if (!authUser) return next();
 
     if (isReadOnlyRoleUser(authUser)) {
-      const isWarehouse = authUser.role === 'warehouse';
       return res.status(403).json({
         success: false,
-        code: isWarehouse ? 'READ_ONLY_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
-        message: isWarehouse
-          ? 'حساب کاربری با سطح دسترسی انباردار فقط مجاز به مشاهده اطلاعات است و امکان ثبت، ویرایش یا حذف ندارد.'
-          : 'حساب کاربری با سطح دسترسی حسابدار فقط مجاز به مشاهده اطلاعات است و امکان ثبت، ویرایش یا حذف ندارد.',
+        code: 'READ_ONLY_ACCOUNTANT',
+        message: 'حساب کاربری با سطح دسترسی حسابدار فقط مجاز به مشاهده اطلاعات است و امکان ثبت، ویرایش یا حذف ندارد.',
       });
     }
 
@@ -3514,13 +3512,10 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
     const incomingData = req.body;
     const authUser = (req as AuthenticatedRequest).authUser;
     if (isReadOnlyRoleUser(authUser)) {
-      const isWarehouse = authUser?.role === 'warehouse';
       return res.status(403).json({
         success: false,
-        code: isWarehouse ? 'READ_ONLY_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
-        message: isWarehouse
-          ? 'کاربر انباردار فقط مجاز به مشاهده اطلاعات است و امکان تغییر داده‌ها را ندارد.'
-          : 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان تغییر داده‌ها را ندارد.',
+        code: 'READ_ONLY_ACCOUNTANT',
+        message: 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان تغییر داده‌ها را ندارد.',
       });
     }
     const callerIsAdmin = isAdminUser(authUser);
@@ -3620,11 +3615,31 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
         return added;
       };
 
-      const canDeleteInv = callerIsAdmin || Boolean(authUser?.permissions?.canDeleteInvoice);
-      const canManageInv = callerIsAdmin || Boolean(authUser?.permissions?.canManageInventory);
-      const canCreatePurch = callerIsAdmin || Boolean(authUser?.permissions?.canCreatePurchaseInvoice);
-      const canManageCust = callerIsAdmin || Boolean(authUser?.permissions?.canManageCustomers);
-      const canSettleInv = callerIsAdmin || Boolean(authUser?.permissions?.canSettleInvoices);
+      const callerIsWarehouse = authUser?.role === 'warehouse';
+      const canDeleteInv = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canDeleteInvoice));
+      const canManageInv = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canManageInventory));
+      const canCreatePurch = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canCreatePurchaseInvoice));
+      const canManageCust = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canManageCustomers));
+      const canSettleInv = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canSettleInvoices));
+
+      if (callerIsWarehouse) {
+        const warehouseBlockedDeletes =
+          findAddedIds('invoices', extraDeletedInvoiceIds).length > 0 ||
+          findAddedIds('products').length > 0 ||
+          findAddedIds('inboundReceipts').length > 0 ||
+          findAddedIds('directTransfers').length > 0 ||
+          findAddedIds('categories').length > 0 ||
+          findAddedIds('purchaseInvoices').length > 0 ||
+          findAddedIds('customers').length > 0 ||
+          findAddedIds('customerTransactions').length > 0 ||
+          findAddedIds('savedVehicles').length > 0 ||
+          findAddedIds('users').length > 0;
+        if (warehouseBlockedDeletes) {
+          const err: any = new Error('کاربر انباردار فقط مجاز به ثبت ورود و خروج حواله‌ها است و امکان حذف اطلاعات را ندارد.');
+          err.statusCode = 403;
+          throw err;
+        }
+      }
 
       if (!canDeleteInv && findAddedIds('invoices', extraDeletedInvoiceIds).length > 0) {
         const err: any = new Error('شما مجوز حذف یا ابطال فاکتورهای فروش را ندارید.');
@@ -3677,23 +3692,41 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
           : []
       );
 
-      const combinedTombstones = {
-        invoices: mergeTombstoneList('invoices', [...extraDeletedInvoiceIds, ...currentLegacyDeleted]),
-        products: mergeTombstoneList('products'),
-        customers: mergeTombstoneList('customers'),
-        purchaseInvoices: mergeTombstoneList('purchaseInvoices'),
-        inboundReceipts: mergeTombstoneList('inboundReceipts'),
-        directTransfers: mergeTombstoneList('directTransfers'),
-        savedVehicles: mergeTombstoneList('savedVehicles'),
-        customerTransactions: mergeTombstoneList('customerTransactions'),
-        users: callerCanManageUsers ? mergeTombstoneList('users') : (Array.isArray(prevTombstones.users) ? prevTombstones.users.map(String) : []),
-        categories: canManageInv
-          ? mergeTombstoneList('categories').filter((c: string) => {
-              const k = normalizeServerCategoryKey(c);
-              return Boolean(k) && k !== 'عمومی' && !revivedCatSet.has(k);
-            })
-          : (Array.isArray(prevTombstones.categories) ? prevTombstones.categories.map(String) : []),
-      };
+      const copyPrevTombstones = (entityKey: string): string[] =>
+        Array.isArray(prevTombstones[entityKey]) ? prevTombstones[entityKey].map(String) : [];
+
+      const combinedTombstones = callerIsWarehouse
+        ? {
+            invoices: mergeTombstoneList('invoices', [...currentLegacyDeleted]).filter((id) =>
+              copyPrevTombstones('invoices').includes(id) || currentLegacyDeleted.includes(id)
+            ),
+            products: copyPrevTombstones('products'),
+            customers: copyPrevTombstones('customers'),
+            purchaseInvoices: copyPrevTombstones('purchaseInvoices'),
+            inboundReceipts: copyPrevTombstones('inboundReceipts'),
+            directTransfers: copyPrevTombstones('directTransfers'),
+            savedVehicles: copyPrevTombstones('savedVehicles'),
+            customerTransactions: copyPrevTombstones('customerTransactions'),
+            users: copyPrevTombstones('users'),
+            categories: copyPrevTombstones('categories'),
+          }
+        : {
+            invoices: mergeTombstoneList('invoices', [...extraDeletedInvoiceIds, ...currentLegacyDeleted]),
+            products: mergeTombstoneList('products'),
+            customers: mergeTombstoneList('customers'),
+            purchaseInvoices: mergeTombstoneList('purchaseInvoices'),
+            inboundReceipts: mergeTombstoneList('inboundReceipts'),
+            directTransfers: mergeTombstoneList('directTransfers'),
+            savedVehicles: mergeTombstoneList('savedVehicles'),
+            customerTransactions: mergeTombstoneList('customerTransactions'),
+            users: callerCanManageUsers ? mergeTombstoneList('users') : copyPrevTombstones('users'),
+            categories: canManageInv
+              ? mergeTombstoneList('categories').filter((c: string) => {
+                  const k = normalizeServerCategoryKey(c);
+                  return Boolean(k) && k !== 'عمومی' && !revivedCatSet.has(k);
+                })
+              : copyPrevTombstones('categories'),
+          };
 
       const invoiceDelSet = new Set<string>(combinedTombstones.invoices);
       const productDelSet = new Set<string>(combinedTombstones.products);
@@ -3747,28 +3780,29 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
         });
       };
 
-      const callerCanViewBuyPrices = callerIsAdmin || Boolean(authUser?.permissions?.canViewBuyPrices);
-      const canCreateSalesInv = callerIsAdmin || Boolean(authUser?.permissions?.canCreateInvoice);
+      const callerCanViewBuyPrices = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canViewBuyPrices));
+      const canCreateSalesInv = !callerIsWarehouse && (callerIsAdmin || Boolean(authUser?.permissions?.canCreateInvoice));
       const canViewPurch =
-        callerIsAdmin ||
-        Boolean(authUser?.permissions?.canViewPurchaseInvoices) ||
-        canCreatePurch;
+        !callerIsWarehouse &&
+        (callerIsAdmin ||
+          Boolean(authUser?.permissions?.canViewPurchaseInvoices) ||
+          canCreatePurch);
 
       const canFullWriteSalesInvoices = canCreateSalesInv || canDeleteInv;
       const canSettleSalesInvoicesOnly = !canFullWriteSalesInvoices && canSettleInv;
 
       const canManageProductCatalog = callerIsAdmin || canManageInv || canCreatePurch;
-      const canAdjustProductStockOnly = !canManageProductCatalog && canCreateSalesInv;
+      const canAdjustProductStockOnly = !canManageProductCatalog && (canCreateSalesInv || callerIsWarehouse);
 
       const canWriteCustomers = callerIsAdmin || canManageCust;
 
       const canFullWritePurchases = callerIsAdmin || canCreatePurch;
-      const canSyncPurchaseStatusOnly = !canFullWritePurchases && canManageInv;
+      const canSyncPurchaseStatusOnly = !canFullWritePurchases && (canManageInv || callerIsWarehouse);
       const canSettlePurchasesOnly = !canFullWritePurchases && canSettleInv && canViewPurch && callerCanViewBuyPrices;
 
-      const canWriteInboundReceipts = callerIsAdmin || canManageInv || canCreatePurch;
-      const canWriteVehicles = callerIsAdmin || canManageInv || canCreatePurch || canCreateSalesInv;
-      const canWriteMovements = callerIsAdmin || canManageInv || canCreatePurch || canCreateSalesInv || canDeleteInv;
+      const canWriteInboundReceipts = callerIsAdmin || canManageInv || canCreatePurch || callerIsWarehouse;
+      const canWriteVehicles = callerIsAdmin || canManageInv || canCreatePurch || canCreateSalesInv || callerIsWarehouse;
+      const canWriteMovements = callerIsAdmin || canManageInv || canCreatePurch || canCreateSalesInv || canDeleteInv || callerIsWarehouse;
 
       const currentProductsList = Array.isArray(currentDb.products) ? currentDb.products : [];
       const currentProductsById = new Map<string, any>();
@@ -3943,6 +3977,24 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
             updatedAt: incInv.updatedAt || prevInv.updatedAt,
           };
         });
+      } else if (callerIsWarehouse && Array.isArray(incomingData.invoices)) {
+        const incomingInvById = new Map<string, any>();
+        incomingData.invoices.forEach((inv: any) => {
+          if (inv?.id) incomingInvById.set(inv.id, inv);
+        });
+        finalInvoices = currentInvoicesList.map((prevInv: any) => {
+          if (!prevInv || typeof prevInv !== 'object' || prevInv.isProforma) return prevInv;
+          const incInv = prevInv.id ? incomingInvById.get(prevInv.id) : null;
+          if (!incInv || !incInv.exitSlip || typeof incInv.exitSlip !== 'object') return prevInv;
+          return {
+            ...prevInv,
+            exitSlip: {
+              ...(prevInv.exitSlip || {}),
+              ...incInv.exitSlip,
+              invoiceId: prevInv.id,
+            },
+          };
+        });
       } else {
         finalInvoices = currentInvoicesList;
       }
@@ -4068,7 +4120,68 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
 
       // 5. Inbound Receipts (warehouse & purchase creators only — never cashiers)
       let finalInbound: any[];
-      if (canWriteInboundReceipts) {
+      if (callerIsWarehouse) {
+        const incomingInboundById = new Map<string, any>();
+        if (Array.isArray(incomingData.inboundReceipts)) {
+          incomingData.inboundReceipts.forEach((r: any) => {
+            if (r?.id) incomingInboundById.set(r.id, r);
+          });
+        }
+        finalInbound = currentInboundList.map((prevR: any) => {
+          if (!prevR || typeof prevR !== 'object') return prevR;
+          const incR = prevR.id ? incomingInboundById.get(prevR.id) : null;
+          if (!incR) return prevR;
+          const prevItemsById = new Map<string, any>();
+          if (Array.isArray(prevR.items)) {
+            prevR.items.forEach((it: any) => {
+              if (it?.id) prevItemsById.set(it.id, it);
+            });
+          }
+          const nextItems = Array.isArray(incR.items)
+            ? incR.items.map((it: any) => {
+                if (!it || typeof it !== 'object') return it;
+                const prevIt = it.id ? prevItemsById.get(it.id) : null;
+                const serverBuy =
+                  prevIt && Number(prevIt.buyPrice) > 0
+                    ? Number(prevIt.buyPrice)
+                    : lookupServerBuyPrice(it.productId, it.variantId);
+                return {
+                  ...(prevIt || {}),
+                  receivedQuantity: it.receivedQuantity !== undefined ? Number(it.receivedQuantity) || 0 : prevIt?.receivedQuantity,
+                  discrepancy: it.discrepancy !== undefined ? Number(it.discrepancy) || 0 : prevIt?.discrepancy,
+                  discrepancyReason: it.discrepancyReason !== undefined ? it.discrepancyReason : prevIt?.discrepancyReason,
+                  buyPrice: serverBuy,
+                };
+              })
+            : prevR.items;
+          return {
+            ...prevR,
+            items: nextItems,
+            totalReceivedQuantity: incR.totalReceivedQuantity !== undefined ? incR.totalReceivedQuantity : prevR.totalReceivedQuantity,
+            totalDiscrepancy: incR.totalDiscrepancy !== undefined ? incR.totalDiscrepancy : prevR.totalDiscrepancy,
+            status: incR.status ?? prevR.status,
+            warehouseNotes: incR.warehouseNotes !== undefined ? incR.warehouseNotes : prevR.warehouseNotes,
+            verifiedBy: incR.verifiedBy !== undefined ? incR.verifiedBy : prevR.verifiedBy,
+            verifiedDate: incR.verifiedDate !== undefined ? incR.verifiedDate : prevR.verifiedDate,
+            updatedAt: incR.updatedAt || nowIso,
+          };
+        });
+        // Auto-sync linked purchase invoice status when warehouse verifies an inbound receipt
+        const updatedStatusByPurchaseId = new Map<string, string>();
+        finalInbound.forEach((r: any) => {
+          if (r?.purchaseInvoiceId && (r.status === 'confirmed' || r.status === 'has_discrepancy')) {
+            updatedStatusByPurchaseId.set(r.purchaseInvoiceId, r.status === 'has_discrepancy' ? 'has_discrepancy' : 'completed');
+          }
+        });
+        if (updatedStatusByPurchaseId.size > 0) {
+          finalPurchases = finalPurchases.map((pi: any) => {
+            if (!pi?.id) return pi;
+            const syncedStatus = updatedStatusByPurchaseId.get(pi.id);
+            if (!syncedStatus || pi.status === syncedStatus) return pi;
+            return { ...pi, status: syncedStatus, updatedAt: nowIso };
+          });
+        }
+      } else if (canWriteInboundReceipts) {
         const resolvedInbound = resolveCollection(currentInboundList, incomingData.inboundReceipts, inboundDelSet);
         finalInbound = callerCanViewBuyPrices
           ? resolvedInbound
@@ -4100,6 +4213,8 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
 
       const finalTransfers = canManageInv
         ? resolveCollection(currentDb.directTransfers, incomingData.directTransfers, transferDelSet)
+        : callerIsWarehouse && Array.isArray(incomingData.directTransfers)
+        ? mergeCollectionById(currentDb.directTransfers, incomingData.directTransfers, transferDelSet)
         : (Array.isArray(currentDb.directTransfers) ? currentDb.directTransfers : []);
       const finalVehicles = canWriteVehicles
         ? resolveCollection(currentDb.savedVehicles, incomingData.savedVehicles, vehicleDelSet)
@@ -4904,13 +5019,13 @@ app.post('/api/db/delete-item', dbWriteLimiter, async (req, res) => {
   try {
     setNoCacheHeaders(res);
     const authUser = (req as AuthenticatedRequest).authUser;
-    if (isReadOnlyRoleUser(authUser)) {
+    if (isReadOnlyRoleUser(authUser) || authUser?.role === 'warehouse') {
       const isWarehouse = authUser?.role === 'warehouse';
       return res.status(403).json({
         success: false,
-        code: isWarehouse ? 'READ_ONLY_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
+        code: isWarehouse ? 'FORBIDDEN_DELETE_WAREHOUSE' : 'READ_ONLY_ACCOUNTANT',
         message: isWarehouse
-          ? 'کاربر انباردار فقط مجاز به مشاهده اطلاعات است و امکان حذف آیتم‌ها را ندارد.'
+          ? 'کاربر انباردار مجاز به حذف آیتم‌ها نیست.'
           : 'کاربر حسابدار فقط مجاز به مشاهده اطلاعات است و امکان حذف آیتم‌ها را ندارد.',
       });
     }
@@ -9129,6 +9244,16 @@ app.post('/api/ai/scan-plate', async (req, res) => {
         message: 'کاربر با دسترسی فقط‌خواندنی مجاز به استفاده از اسکن پلاک نیست.',
       });
     }
+    const canOperatePlateScan =
+      isAdminUser(authUser) ||
+      authUser.role === 'warehouse' ||
+      Boolean(authUser.permissions?.canManageInventory || authUser.permissions?.canCreateInvoice);
+    if (!canOperatePlateScan) {
+      return res.status(403).json({
+        success: false,
+        message: 'شما مجوز استفاده از اسکن پلاک خودرو را ندارید.',
+      });
+    }
 
     const { data: dbData } = await getLatestConvergedDatabase();
     const settings = dbData?.settings || {};
@@ -10890,11 +11015,12 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
         }
         const es = inv.exitSlip || serverExitLogsMap[inv.id];
         return Boolean(
-          es && (es.slipNumber || es.isDelivered || es.deliveredAt || es.receiverName)
+          es && (es.slipNumber || es.isDelivered || es.deliveryStatus === 'partial' || (Array.isArray(es.deliveryBatches) && es.deliveryBatches.length > 0) || es.deliveredAt || es.receiverName)
         );
       })
       .map((inv: any) => {
         const es = inv.exitSlip || serverExitLogsMap[inv.id];
+        const isPartial = !es.isDelivered && (es.deliveryStatus === 'partial' || (Array.isArray(es.deliveryBatches) && es.deliveryBatches.length > 0));
         return {
           id: `es-${inv.id}`,
           remittanceNumber: es.slipNumber || `حواله-${inv.invoiceNumber}`,
@@ -10908,7 +11034,11 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
           deliveredBy: es.deliveredBy || '',
           deliveryNotes: es.deliveryNotes || '',
           status: es.isDelivered ? ('delivered' as const) : ('dispatched' as const),
-          statusTitle: es.isDelivered ? 'تحویل داده شده به مشتری' : 'صادر شده / در حال ارسال',
+          statusTitle: es.isDelivered
+            ? 'تحویل داده شده به مشتری'
+            : isPartial
+              ? 'تحویل جزئی (مرحله‌ای)'
+              : 'صادر شده / در حال ارسال',
           items: (inv.items || []).map((it: any) => ({
             productName: it.productName || it.name || '',
             quantity: Number(it.quantity) || 0,

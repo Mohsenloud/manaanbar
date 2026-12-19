@@ -12,6 +12,7 @@ import { SimpleExitSlipLayout } from '../components/SimpleExitSlipLayout';
 import { StandardExitSlipLayout } from '../components/StandardExitSlipLayout';
 import { InboundReceiptPrintLayout } from '../components/InboundReceiptPrintLayout';
 import { isPureServiceInvoice } from './serviceHelper';
+import { getExitSlipItemProgress } from './exitSlipHelper';
 import { resolveInvoiceCreatorInfo } from './invoiceCreator';
 
 export async function blobToBase64(blob: Blob): Promise<string> {
@@ -315,11 +316,20 @@ export function formatExitSlipTelegramCaption(
     creatorInfo.name ||
     getActiveUserDisplayName();
 
+  const progress = getExitSlipItemProgress(invoice, slipLog);
+  const statusLine =
+    progress.status === 'partial'
+      ? `📦 <b>وضعیت تحویل:</b> تحویل جزئی (${toPersianDigits(progress.totalDelivered)} از ${toPersianDigits(progress.totalOrdered)} • مانده: ${toPersianDigits(progress.totalRemaining)})`
+      : progress.status === 'delivered'
+        ? `✅ <b>وضعیت تحویل:</b> تحویل کامل`
+        : '';
+
   const lines: string[] = [
     `🚚 <b>حواله خروج انبار - فاکتور شماره ${invoice.invoiceNumber}</b>`,
+    statusLine,
     `🏢 <b>انبار مبدأ:</b> ${escapeTelegramHtml(warehouse)}`,
     `👤 <b>تحویل‌گیرنده / راننده:</b> ${escapeTelegramHtml(slipLog.receiverName || invoice.customerName)}`,
-  ];
+  ].filter(Boolean);
 
   if (slipLog.receiverPhone || invoice.customerPhone) {
     lines.push(`📞 <b>تلفن تماس:</b> ${toPersianDigits(slipLog.receiverPhone || invoice.customerPhone || '')}`);
@@ -745,13 +755,32 @@ export function formatExitSlipConfirmTextReport(
     (slipLog.deliveredBy || '').trim() ||
     (currentUser?.fullName || currentUser?.name || currentUser?.username || '').trim() ||
     getActiveUserDisplayName();
+  const progress = getExitSlipItemProgress(invoice, slipLog);
+  const latestBatch = progress.batches.length > 0 ? progress.batches[progress.batches.length - 1] : null;
+  const isPartial = progress.status === 'partial';
+  const batchLines: string[] = [];
+  if (latestBatch && (isPartial || progress.batches.length > 1)) {
+    batchLines.push(`📦 <b>اقلام تحویلی این نوبت (مرحله ${toPersianDigits(latestBatch.batchNumber)}):</b>`);
+    latestBatch.items.forEach((bi) => {
+      batchLines.push(
+        `  ▫️ ${escapeTelegramHtml(bi.productName)}${bi.variantName ? ` (${escapeTelegramHtml(bi.variantName)})` : ''}: <b>${toPersianDigits(bi.quantity)} ${escapeTelegramHtml(bi.unit || 'عدد')}</b>`
+      );
+    });
+    if (isPartial) {
+      batchLines.push(`⏳ <b>باقیمانده در انبار:</b> ${toPersianDigits(progress.totalRemaining)} از ${toPersianDigits(progress.totalOrdered)} واحد`);
+    }
+  }
+
   const lines = [
-    `🚚 <b>گزارش تایید تحویل و خروج قطعی از انبار</b>`,
+    isPartial
+      ? `📦 <b>گزارش تحویل جزئی / مرحله‌ای بار از انبار (مرحله ${toPersianDigits(latestBatch?.batchNumber || 1)})</b>`
+      : `🚚 <b>گزارش تایید تحویل و خروج قطعی از انبار</b>`,
     `▫️ فاکتور فروش: <code>${toPersianDigits(invoice.invoiceNumber)}</code>`,
     `▫️ انبار مبدأ: ${escapeTelegramHtml(warehouse)}`,
     `▫️ تحویل‌گیرنده: <b>${escapeTelegramHtml(slipLog.receiverName || invoice.customerName)}</b>`,
     (slipLog.receiverPhone || invoice.customerPhone) ? `▫️ تلفن تماس: <code>${toPersianDigits(slipLog.receiverPhone || invoice.customerPhone || '')}</code>` : '',
     slipLog.vehicleInfo ? `▫️ مشخصات خودرو / باربری: <b>${escapeTelegramHtml(toPersianDigits(slipLog.vehicleInfo))}</b>` : '',
+    ...batchLines,
     delivererName ? `▫️ انباردار تحویل‌دهنده: <b>${escapeTelegramHtml(delivererName)}</b>` : '',
     creatorInfo.hasCreator && creatorInfo.name && creatorInfo.name !== delivererName
       ? `▫️ ثبت‌کننده فاکتور: <b>${escapeTelegramHtml(creatorInfo.name)}</b>`

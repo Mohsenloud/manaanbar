@@ -11,6 +11,13 @@ export function isTabPermitted(
 ): boolean {
   if (!user) return false;
 
+  // انباردار فقط به داشبورد و بخش حواله‌های ورود/خروج و امانی/تعمیرات دسترسی دارد و هیچ دسترسی دیگری ندارد
+  if (user.role === 'warehouse') {
+    if (tab === 'dashboard') return true;
+    if (tab === 'inventory') return settings?.enableInventory !== false;
+    return false;
+  }
+
   switch (tab) {
     case 'dashboard':
       return true; // Dashboard is universally accessible for all authenticated users to see overview and quick actions
@@ -38,7 +45,7 @@ export function isTabPermitted(
     case 'inventory':
       return (
         settings?.enableInventory !== false &&
-        (user.role === 'admin' || user.role === 'warehouse' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canManageInventory))
+        (user.role === 'admin' || Boolean(user.permissions.canAccessAdmin) || Boolean(user.permissions.canManageInventory))
       );
 
     case 'customers':
@@ -79,29 +86,49 @@ export function isTabPermitted(
 }
 
 /**
- * Checks whether the user is a strict read-only viewer (accountant or warehouse — view & export only, no create/edit/delete/settle).
+ * Checks whether the user is a warehouse operator (restricted exclusively to exit slips, inbound receipts & loan/repair transfers).
+ */
+export function isWarehouseUser(user?: AppUser | null): boolean {
+  return user?.role === 'warehouse';
+}
+
+/**
+ * Checks whether the user can record physical warehouse entry/exit operations (inbound receipt confirmation, exit slip delivery, loan/repair transfers).
+ */
+export function canUserOperateWarehouseVouchers(user?: AppUser | null): boolean {
+  if (!user) return true;
+  if (isReadOnlyUser(user)) return false;
+  return (
+    user.role === 'admin' ||
+    user.role === 'warehouse' ||
+    Boolean(user.permissions?.canAccessAdmin || user.permissions?.canManageInventory)
+  );
+}
+
+/**
+ * Checks whether the user is a strict read-only viewer (accountant — view & export only, no create/edit/delete/settle).
  */
 export function isReadOnlyUser(user?: AppUser | null): boolean {
-  return user?.role === 'accountant' || user?.role === 'warehouse';
+  return user?.role === 'accountant';
 }
 
 /**
  * Checks whether the user is allowed to create, edit, delete, import, or record transactions/follow-ups for customers.
- * Note: 'accountant' and 'warehouse' are read-only and cannot modify anything.
+ * Note: 'accountant' is read-only and 'warehouse' has no customer access.
  */
 export function canUserModifyCustomers(user?: AppUser | null): boolean {
-  if (!user || isReadOnlyUser(user)) return false;
+  if (!user || isReadOnlyUser(user) || isWarehouseUser(user)) return false;
   return user.role === 'admin' || Boolean(user.permissions?.canAccessAdmin) || Boolean(user.permissions?.canManageCustomers);
 }
 
 /**
  * Checks whether the user is allowed to create or edit purchase/service invoices.
- * Note: 'accountant' and 'warehouse' roles are strictly read-only and cannot create/edit purchase or service invoices.
+ * Note: 'accountant' is strictly read-only and 'warehouse' cannot create/edit purchase invoices.
  */
 export function canUserCreatePurchase(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
-  if (isReadOnlyUser(user)) return false;
+  if (isReadOnlyUser(user) || isWarehouseUser(user)) return false;
   if (user.permissions.canCreatePurchaseInvoice !== undefined) {
     return Boolean(user.permissions.canCreatePurchaseInvoice);
   }
@@ -114,6 +141,7 @@ export function canUserCreatePurchase(user?: AppUser | null): boolean {
 export function canUserViewPurchases(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
+  if (isWarehouseUser(user)) return false;
   if (user.permissions.canViewPurchaseInvoices !== undefined) {
     return Boolean(user.permissions.canViewPurchaseInvoices || user.permissions.canCreatePurchaseInvoice);
   }
@@ -125,12 +153,12 @@ export function canUserViewPurchases(user?: AppUser | null): boolean {
 
 /**
  * Checks whether the user is allowed to register payments / settle sales & purchase invoices.
- * Note: 'accountant' and 'warehouse' roles are strictly read-only and cannot register payments or settle invoices.
+ * Note: 'accountant' is strictly read-only and 'warehouse' has no financial settlement access.
  */
 export function canUserSettleInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
-  if (isReadOnlyUser(user)) return false;
+  if (isReadOnlyUser(user) || isWarehouseUser(user)) return false;
   if (user.permissions.canSettleInvoices !== undefined) {
     return Boolean(user.permissions.canSettleInvoices);
   }
@@ -147,7 +175,7 @@ export function canUserSettleInvoice(user?: AppUser | null): boolean {
 export function canUserCreateSalesInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
-  if (isReadOnlyUser(user)) return false;
+  if (isReadOnlyUser(user) || isWarehouseUser(user)) return false;
   return Boolean(user.permissions.canCreateInvoice);
 }
 
@@ -157,7 +185,7 @@ export function canUserCreateSalesInvoice(user?: AppUser | null): boolean {
 export function canUserDeleteInvoice(user?: AppUser | null): boolean {
   if (!user) return false;
   if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
-  if (isReadOnlyUser(user)) return false;
+  if (isReadOnlyUser(user) || isWarehouseUser(user)) return false;
   return Boolean(user.permissions.canDeleteInvoice);
 }
 
@@ -240,7 +268,7 @@ export function getRoleBadgeConfig(role: UserRole): {
       };
     case 'warehouse':
       return {
-        label: 'انباردار (فقط مشاهده)',
+        label: 'انباردار (ورود، خروج و امانی)',
         badgeBg: 'bg-amber-100 dark:bg-amber-950/70',
         badgeText: 'text-amber-800 dark:text-amber-300',
         borderColor: 'border-amber-200 dark:border-amber-800/70',

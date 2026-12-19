@@ -265,11 +265,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navSections = [
     {
-      title: 'عملیات اصلی',
+      title: 'عملیات روزانه',
       items: [
         {
           id: 'dashboard',
-          label: 'پیشخوان و داشبورد',
+          label: 'پیشخوان',
           title: 'پیشخوان و داشبورد',
           icon: LayoutDashboard,
           enabled: isTabPermitted('dashboard', currentUser, safeSettings),
@@ -280,7 +280,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'invoices',
-          label: 'لیست و مدیریت فاکتورها',
+          label: 'فاکتورهای فروش',
           title: 'لیست و مدیریت فاکتورها',
           icon: ReceiptText,
           enabled: isTabPermitted('invoices', currentUser, safeSettings),
@@ -291,7 +291,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'purchases',
-          label: 'فاکتورهای خرید کالا',
+          label: 'فاکتورهای خرید',
           title: 'فاکتورهای خرید کالا',
           icon: ShoppingCart,
           enabled: isTabPermitted('purchases', currentUser, safeSettings),
@@ -302,7 +302,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'inventory',
-          label: inventoryBaseLabel,
+          label: isWarehouse ? 'حواله‌ها و امانی' : 'انبار و کالا',
           title: inventoryTooltip,
           icon: Boxes,
           enabled: isTabPermitted('inventory', currentUser, safeSettings),
@@ -314,7 +314,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ],
     },
     {
-      title: 'حسابداری و تحلیل',
+      title: 'مالی و مشتریان',
       items: [
         {
           id: 'customers',
@@ -329,7 +329,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'payments',
-          label: 'دریافت و پرداخت‌ها',
+          label: 'دریافت و پرداخت',
           title: 'دریافت و پرداخت‌ها',
           icon: Wallet,
           enabled: isTabPermitted('payments', currentUser, safeSettings),
@@ -340,7 +340,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'reports',
-          label: 'گزارشات و سود و زیان',
+          label: 'گزارشات و سود',
           title: 'گزارشات و سود و زیان',
           icon: BarChart3,
           enabled: isTabPermitted('reports', currentUser, safeSettings),
@@ -349,6 +349,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onCloseMobile();
           },
         },
+      ],
+    },
+    {
+      title: 'سیستم و ارتباطات',
+      items: [
         {
           id: 'messages',
           label: 'پیام‌ها و اعلانات',
@@ -366,7 +371,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'admin',
-          label: 'پنل مدیریت و کاربران',
+          label: 'مدیریت و کاربران',
           title: 'پنل مدیریت و کاربران',
           icon: ShieldCheck,
           enabled: isTabPermitted('admin', currentUser, safeSettings),
@@ -380,6 +385,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const roleBadge = currentUser?.role ? getRoleBadgeConfig(currentUser.role) : null;
+  const canOpenSettings = Boolean(
+    currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin)
+  );
+  const userDisplayName = currentUser?.fullName || currentUser?.name || '';
+  const userInitial = userDisplayName ? userDisplayName.trim().charAt(0) : '';
+  const brandTitle = safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME;
 
   const handleUpdateAppCache = async () => {
     try {
@@ -488,82 +499,103 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* ========================================================================= */}
-      {/* 1. DESKTOP SIDEBAR (Compact, High-Density, Zero Unnecessary Scroll)        */}
+      {/* 1. DESKTOP SIDEBAR (Calm, Single-Elevation, Aligned with h-16 Header)     */}
       {/* ========================================================================= */}
       <aside
         id="desktop-sidebar"
         aria-label="سایدبار ناوبری اصلی"
         className={`no-print hidden md:flex flex-col bg-white dark:bg-slate-900 border-l border-slate-200/80 dark:border-slate-800 h-screen sticky top-0 z-40 transition-all duration-200 ease-out shrink-0 select-none ${
-          isCollapsedDesktop ? 'w-[68px]' : 'w-60'
+          isCollapsedDesktop ? 'w-[72px]' : 'w-[248px]'
         }`}
       >
-        {/* Top Brand Header */}
-        <div className="h-14 px-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Top Brand Header — Aligned to 64px (h-16) matching Top Header */}
+        <div
+          className={`h-16 border-b border-slate-100 dark:border-slate-800/80 flex items-center shrink-0 ${
+            isCollapsedDesktop ? 'justify-center px-2' : 'justify-between px-4 gap-2'
+          }`}
+        >
+          {isCollapsedDesktop ? (
             <button
               type="button"
-              onClick={() => setActiveTab('dashboard')}
-              className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 flex items-center justify-center text-white shadow-xs shrink-0 cursor-pointer hover:opacity-95 transition-opacity"
-              title={safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME}
+              id="btn-toggle-sidebar-collapse"
+              onClick={onToggleCollapseDesktop}
+              title={`باز کردن سایدبار — ${brandTitle}`}
+              aria-label="باز کردن سایدبار"
+              className="group relative w-10 h-10 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
             >
-              <FileSpreadsheet className="w-4 h-4 stroke-[2.2]" />
+              <FileSpreadsheet className="w-4.5 h-4.5 transition-opacity group-hover:opacity-0" />
+              <ChevronLeft className="w-4.5 h-4.5 absolute opacity-0 group-hover:opacity-100 transition-opacity stroke-[2.4]" />
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                className="flex items-center gap-2.5 min-w-0 text-right cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 rounded-lg"
+                title={brandTitle}
+              >
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 group-hover:bg-emerald-700 transition-colors flex items-center justify-center text-white shrink-0">
+                  <FileSpreadsheet className="w-4.5 h-4.5 stroke-[2.1]" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="font-bold text-[13.5px] text-slate-900 dark:text-slate-100 truncate leading-tight">
+                    {brandTitle}
+                  </h1>
+                  <p className="text-[11px] text-slate-400 dark:text-slate-400 truncate mt-0.5 leading-none">
+                    {safeSettings?.storeName && safeSettings.storeName !== brandTitle
+                      ? safeSettings.storeName
+                      : 'فروش و انبارداری'}
+                  </p>
+                </div>
+              </button>
 
-            {!isCollapsedDesktop && (
-              <div className="min-w-0 flex-1">
-                <h1 className="font-black text-xs text-slate-800 dark:text-slate-100 truncate leading-tight">
-                  {safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME}
-                </h1>
-                <p className="text-[10px] text-slate-400 dark:text-slate-400 truncate mt-0.5 font-medium">
-                  {safeSettings?.storeName || 'فروش و انبارداری'}
-                </p>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            id="btn-toggle-sidebar-collapse"
-            onClick={onToggleCollapseDesktop}
-            className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            title={isCollapsedDesktop ? 'باز کردن سایدبار' : 'جمع کردن سایدبار'}
-          >
-            {isCollapsedDesktop ? (
-              <ChevronLeft className="w-4 h-4 stroke-[2.2]" />
-            ) : (
-              <ChevronRight className="w-4 h-4 stroke-[2.2]" />
-            )}
-          </button>
+              <button
+                type="button"
+                id="btn-toggle-sidebar-collapse"
+                onClick={onToggleCollapseDesktop}
+                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                title="جمع کردن سایدبار"
+                aria-label="جمع کردن سایدبار"
+              >
+                <ChevronRight className="w-4 h-4 stroke-[2.2]" />
+              </button>
+            </>
+          )}
         </div>
 
         {/* Primary CTA: صدور فاکتور جدید */}
         {isTabPermitted('new-invoice', currentUser, safeSettings) && (
-          <div className="px-2.5 pt-2.5 pb-1.5 shrink-0">
+          <div className={`shrink-0 pt-3.5 pb-1 ${isCollapsedDesktop ? 'px-3' : 'px-3.5'}`}>
             <button
               type="button"
               id="sidebar-btn-new-invoice"
               onClick={onOpenNewInvoice}
-              className={`w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition-all shadow-xs active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 ${
-                isCollapsedDesktop ? 'h-10 px-0' : 'h-10 px-3 text-xs'
+              className={`w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 ${
+                isCollapsedDesktop ? 'px-0' : 'px-4 text-[13px]'
               }`}
               title="صدور فاکتور جدید [F4]"
             >
-              <PlusCircle className="w-4 h-4 shrink-0 stroke-[2.4]" />
-              {!isCollapsedDesktop && <span className="truncate">صدور فاکتور جدید</span>}
+              <PlusCircle className="w-4 h-4 shrink-0 stroke-[2.2]" />
+              {!isCollapsedDesktop && <span className="truncate whitespace-nowrap">صدور فاکتور جدید</span>}
             </button>
           </div>
         )}
 
         {/* Navigation Groups */}
-        <div className="flex-1 overflow-y-auto px-2.5 py-1.5 space-y-3 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-700">
+        <nav
+          aria-label="بخش‌های برنامه"
+          className={`flex-1 overflow-y-auto py-3 space-y-5 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-700 ${
+            isCollapsedDesktop ? 'px-3' : 'px-3.5'
+          }`}
+        >
           {navSections.map((section) => {
             const visibleItems = section.items.filter((it) => it.enabled);
             if (visibleItems.length === 0) return null;
 
             return (
-              <div key={section.title} className="space-y-0.5">
+              <div key={section.title} className="space-y-1">
                 {!isCollapsedDesktop && (
-                  <div className="px-2.5 pb-1 text-[10px] font-bold text-slate-400 dark:text-slate-500 tracking-wide">
+                  <div className="px-2.5 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500">
                     {section.title}
                   </div>
                 )}
@@ -571,8 +603,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {visibleItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
+                  const badgeCount = (item as { badgeCount?: number }).badgeCount || 0;
 
-                  // Special Inventory Accordion / Flyout
+                  // Inventory Accordion / Flyout
                   if (item.id === 'inventory') {
                     if (isCollapsedDesktop) {
                       return (
@@ -586,35 +619,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <button
                             type="button"
                             id="sidebar-item-inventory-collapsed"
+                            aria-current={isActive ? 'page' : undefined}
                             onClick={() => {
                               item.onClick();
                               setIsInventoryFlyoutOpen((prev) => !prev);
                             }}
                             title={item.title}
-                            className={`w-full flex items-center justify-center h-10 rounded-xl transition-all cursor-pointer relative ${
+                            className={`w-full h-10 flex items-center justify-center rounded-xl transition-colors cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
                               isActive
-                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/80 dark:border-emerald-800/70'
-                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/80'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/80 dark:hover:bg-slate-800/70'
                             }`}
                           >
-                            {isActive && (
-                              <span className="absolute right-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-l-full" />
-                            )}
-                            <Icon className="w-4 h-4 stroke-[2.1]" />
+                            <Icon className="w-[18px] h-[18px] stroke-[1.9]" />
                             {totalPendingSlips > 0 && (
-                              <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-md bg-amber-400 text-amber-950 border border-white dark:border-slate-900 text-[9px] font-black font-mono tabular-nums flex items-center justify-center shadow-2xs">
+                              <span className="absolute -top-0.5 -left-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold font-mono tabular-nums flex items-center justify-center ring-2 ring-white dark:ring-slate-900">
                                 {toPersianDigits(totalPendingSlips)}
                               </span>
                             )}
                           </button>
 
                           {isInventoryFlyoutOpen && (
-                            <div className="absolute right-full top-0 pr-2 z-50">
-                              <div className="w-60 bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 p-1.5 text-right">
-                                <div className="px-2.5 py-1.5 border-b border-slate-100 dark:border-slate-800 mb-1 flex items-center justify-between">
-                                  <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
-                                    مدیریت انبار و کالا
-                                  </span>
+                            <div className="absolute right-full top-0 pr-2.5 z-50">
+                              <div className="w-56 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200/80 dark:border-slate-700/80 p-2 text-right">
+                                <div className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800 mb-1">
+                                  {inventoryBaseLabel}
                                 </div>
                                 <div className="space-y-0.5">
                                   {inventorySubItems.map((sub) => {
@@ -634,28 +663,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                           onSelectInventorySubTab?.(sub.id);
                                           setIsInventoryFlyoutOpen(false);
                                         }}
-                                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-colors cursor-pointer ${
+                                        className={`w-full flex items-center justify-between gap-2 px-2.5 h-9 rounded-xl text-right text-[12.5px] transition-colors cursor-pointer ${
                                           isSubActive
-                                            ? 'bg-emerald-600 text-white font-bold'
-                                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 font-medium'
                                         }`}
                                       >
                                         <span className="flex items-center gap-2 min-w-0">
                                           <SubIcon
-                                            className={`w-3.5 h-3.5 shrink-0 ${
-                                              isSubActive ? 'text-white' : 'text-slate-400'
+                                            className={`w-4 h-4 shrink-0 ${
+                                              isSubActive
+                                                ? 'text-emerald-600 dark:text-emerald-400'
+                                                : 'text-slate-400'
                                             }`}
                                           />
                                           <span className="truncate">{sub.label}</span>
                                         </span>
                                         {pending > 0 && (
-                                          <span
-                                            className={`shrink-0 min-w-[20px] h-[18px] px-1 rounded-md text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center border ${
-                                              isSubActive
-                                                ? 'bg-amber-300 text-amber-950 border-amber-200'
-                                                : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-800'
-                                            }`}
-                                          >
+                                          <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-md bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center">
                                             {toPersianDigits(pending)}
                                           </span>
                                         )}
@@ -671,21 +696,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }
 
                     return (
-                      <div key={item.id} className="space-y-0.5">
+                      <div key={item.id} className="space-y-1">
                         <div
-                          className={`w-full flex items-center justify-between rounded-xl transition-all relative px-2.5 py-2 text-right ${
+                          className={`w-full h-10 flex items-center justify-between rounded-xl transition-colors px-2.5 text-right ${
                             isActive
-                              ? 'bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-200 font-bold border border-emerald-200/70 dark:border-emerald-800/70'
-                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-slate-800/70 font-medium'
+                              ? 'bg-emerald-50/90 dark:bg-emerald-950/55 text-emerald-800 dark:text-emerald-300 font-semibold'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/75 dark:hover:bg-slate-800/60 font-medium'
                           }`}
                         >
-                          {isActive && (
-                            <span className="absolute right-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-l-full" />
-                          )}
-
                           <button
                             type="button"
                             id="sidebar-item-inventory"
+                            aria-current={isActive ? 'page' : undefined}
                             title={item.title}
                             onClick={() => {
                               if (activeTab !== 'inventory') {
@@ -695,17 +717,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 setIsInventoryExpanded(!isInventoryExpanded);
                               }
                             }}
-                            className="flex items-center gap-2.5 flex-1 min-w-0 text-right cursor-pointer"
+                            className="flex items-center gap-2.5 flex-1 min-w-0 h-full text-right cursor-pointer focus-visible:outline-none"
                           >
                             <Icon
-                              className={`w-4 h-4 shrink-0 ${
-                                isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
+                              className={`w-[18px] h-[18px] shrink-0 stroke-[1.9] ${
+                                isActive
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-slate-400 dark:text-slate-400'
                               }`}
                             />
-                            <span className="text-xs truncate flex-1">{item.label}</span>
+                            <span className="text-[13px] truncate flex-1">{item.label}</span>
                             {totalPendingSlips > 0 && (
                               <span
-                                className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center"
+                                className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-md bg-amber-100/90 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 text-[10.5px] font-bold font-mono tabular-nums inline-flex items-center justify-center"
                                 title={`${toPersianDigits(totalPendingSlips)} حواله تاییدنشده`}
                               >
                                 {toPersianDigits(totalPendingSlips)}
@@ -721,19 +745,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               e.stopPropagation();
                               setIsInventoryExpanded(!isInventoryExpanded);
                             }}
-                            className="w-5 h-5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center transition-transform shrink-0 cursor-pointer mr-1"
+                            className="w-6 h-6 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer mr-1"
                             title={isInventoryExpanded ? 'بستن زیرمنو' : 'باز کردن زیرمنو'}
                           >
                             <ChevronDown
                               className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                                isInventoryExpanded ? 'rotate-180 text-emerald-700 dark:text-emerald-400' : ''
+                                isInventoryExpanded ? 'rotate-180 text-emerald-600 dark:text-emerald-400' : ''
                               }`}
                             />
                           </button>
                         </div>
 
                         {isInventoryExpanded && (
-                          <div className="mr-3.5 pr-2 border-r border-slate-200 dark:border-slate-700 space-y-0.5 py-0.5">
+                          <div className="mr-4 pr-3 border-r border-slate-200/80 dark:border-slate-800 space-y-0.5 py-0.5">
                             {inventorySubItems.map((sub) => {
                               const isSubActive =
                                 activeTab === 'inventory' &&
@@ -745,31 +769,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   key={sub.id}
                                   type="button"
                                   id={`sidebar-subitem-${sub.id}`}
+                                  aria-current={isSubActive ? 'page' : undefined}
                                   title={sub.title}
                                   onClick={() => {
                                     setActiveTab('inventory');
                                     onSelectInventorySubTab?.(sub.id);
                                   }}
-                                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg text-right transition-colors cursor-pointer text-[11px] ${
+                                  className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg text-right transition-colors cursor-pointer text-[12px] ${
                                     isSubActive
-                                      ? 'bg-emerald-600 text-white font-bold shadow-xs'
-                                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/80 font-medium'
+                                      ? 'bg-emerald-600/10 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 font-medium'
                                   }`}
                                 >
                                   <span className="flex items-center gap-2 min-w-0">
                                     <SubIcon
                                       className={`w-3.5 h-3.5 shrink-0 ${
-                                        isSubActive ? 'text-white' : 'text-slate-400'
+                                        isSubActive
+                                          ? 'text-emerald-600 dark:text-emerald-400'
+                                          : 'text-slate-400'
                                       }`}
                                     />
                                     <span className="truncate">{sub.label}</span>
                                   </span>
                                   {pending > 0 && (
                                     <span
-                                      className={`shrink-0 min-w-[20px] h-[18px] px-1 rounded-md text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center border ${
+                                      className={`shrink-0 min-w-[18px] h-[18px] px-1 rounded-md text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center ${
                                         isSubActive
-                                          ? 'bg-amber-300 text-amber-950 border-amber-200'
-                                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                                          ? 'bg-amber-200/90 dark:bg-amber-900/80 text-amber-900 dark:text-amber-200'
+                                          : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
                                       }`}
                                     >
                                       {toPersianDigits(pending)}
@@ -790,40 +817,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       key={item.id}
                       type="button"
                       id={`sidebar-item-${item.id}`}
+                      aria-current={isActive ? 'page' : undefined}
                       onClick={item.onClick}
                       title={isCollapsedDesktop ? item.title : undefined}
-                      className={`w-full flex items-center rounded-xl transition-all cursor-pointer relative ${
-                        isCollapsedDesktop
-                          ? 'justify-center h-10 px-0'
-                          : 'gap-2.5 px-2.5 py-2 text-right'
+                      className={`w-full h-10 flex items-center rounded-xl transition-colors cursor-pointer relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
+                        isCollapsedDesktop ? 'justify-center px-0' : 'gap-2.5 px-2.5 text-right'
                       } ${
                         isActive
-                          ? 'bg-emerald-50/90 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-200 font-bold border border-emerald-200/70 dark:border-emerald-800/70'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-slate-800/70 font-medium'
+                          ? 'bg-emerald-50/90 dark:bg-emerald-950/55 text-emerald-800 dark:text-emerald-300 font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/75 dark:hover:bg-slate-800/60 font-medium'
                       }`}
                     >
-                      {isActive && (
-                        <span className="absolute right-0 top-2 bottom-2 w-1 bg-emerald-600 rounded-l-full" />
-                      )}
-
                       <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
+                        className={`w-[18px] h-[18px] shrink-0 stroke-[1.9] ${
+                          isActive
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-slate-400 dark:text-slate-400'
                         }`}
                       />
 
-                      {isCollapsedDesktop && ((item as { badgeCount?: number }).badgeCount || 0) > 0 && (
-                        <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-md bg-rose-600 text-white border border-white dark:border-slate-900 text-[9px] font-black font-mono tabular-nums flex items-center justify-center shadow-2xs">
-                          {toPersianDigits((item as { badgeCount?: number }).badgeCount || 0)}
+                      {isCollapsedDesktop && badgeCount > 0 && (
+                        <span className="absolute -top-0.5 -left-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold font-mono tabular-nums flex items-center justify-center ring-2 ring-white dark:ring-slate-900">
+                          {toPersianDigits(badgeCount)}
                         </span>
                       )}
 
                       {!isCollapsedDesktop && (
                         <>
-                          <span className="text-xs truncate flex-1">{item.label}</span>
-                          {((item as { badgeCount?: number }).badgeCount || 0) > 0 && (
-                            <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center">
-                              {toPersianDigits((item as { badgeCount?: number }).badgeCount || 0)}
+                          <span className="text-[13px] truncate flex-1">{item.label}</span>
+                          {badgeCount > 0 && (
+                            <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-md bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 text-[10.5px] font-bold font-mono tabular-nums inline-flex items-center justify-center">
+                              {toPersianDigits(badgeCount)}
                             </span>
                           )}
                         </>
@@ -834,23 +858,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             );
           })}
-        </div>
+        </nav>
 
-        {/* Consolidated Footer: Quick Tools Row + User Bar */}
-        <div className="p-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/90 shrink-0 space-y-2 relative">
+        {/* Clean Unboxed Footer */}
+        <div
+          className={`border-t border-slate-100 dark:border-slate-800/80 shrink-0 space-y-2 relative ${
+            isCollapsedDesktop ? 'p-2.5' : 'px-3.5 py-3'
+          }`}
+        >
           {/* Compact Update Status Banner */}
           {desktopUpdateNotice && (
             <div
-              className={`rounded-xl border p-2 text-[11px] leading-relaxed shadow-xs transition-all ${
+              className={`rounded-xl border p-2.5 text-[11px] leading-relaxed shadow-sm transition-all ${
                 isCollapsedDesktop
-                  ? 'absolute bottom-full right-2 left-auto w-56 mb-2 z-50 shadow-lg'
+                  ? 'absolute bottom-full right-2 left-auto w-56 mb-2 z-50 shadow-xl'
                   : ''
               } ${
                 desktopUpdateNotice.type === 'error'
-                  ? 'bg-rose-50 dark:bg-rose-950/80 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                  ? 'bg-rose-50 dark:bg-rose-950/90 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
                   : desktopUpdateNotice.type === 'success'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/80 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                  : 'bg-sky-50 dark:bg-sky-950/80 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                  : 'bg-sky-50 dark:bg-sky-950/90 border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200'
               }`}
             >
               <div className="flex items-start justify-between gap-1.5">
@@ -862,13 +890,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5 text-sky-600 shrink-0 mt-0.5 animate-spin" />
                   )}
-                  <span className="font-semibold break-words">{desktopUpdateNotice.message}</span>
+                  <span className="font-medium break-words">{desktopUpdateNotice.message}</span>
                 </div>
                 {!isUpdatingApp && (
                   <button
                     type="button"
                     onClick={() => setDesktopUpdateNotice(null)}
-                    className="text-slate-400 hover:text-slate-700 shrink-0 cursor-pointer"
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0 cursor-pointer"
                     aria-label="بستن پیام بروزرسانی"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -879,7 +907,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   onClick={handleForceDesktopReload}
-                  className="mt-1.5 w-full py-1 px-2 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 border border-emerald-200/80 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 font-bold text-[10px] transition-colors cursor-pointer"
+                  className="mt-2 w-full py-1.5 px-2 rounded-lg bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-slate-700 border border-emerald-200/80 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 font-semibold text-[10.5px] transition-colors cursor-pointer"
                 >
                   نوسازی کامل کش و بارگذاری مجدد
                 </button>
@@ -887,25 +915,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           )}
 
-          {/* Compact Utility Row (Settings + Update + Theme) */}
+          {/* Minimal Utility Actions Row */}
           <div
-            className={`grid gap-1.5 ${
+            className={`grid gap-1 ${
               isCollapsedDesktop
                 ? 'grid-cols-1'
-                : (currentUser?.role === 'admin' || currentUser?.permissions?.canAccessAdmin)
+                : canOpenSettings
                 ? 'grid-cols-3'
                 : 'grid-cols-2'
             }`}
           >
-            {(currentUser?.role === 'admin' || currentUser?.permissions?.canAccessAdmin) && (
+            {canOpenSettings && (
               <button
                 type="button"
                 id="sidebar-btn-settings"
                 onClick={onOpenSettings}
-                className="flex items-center justify-center gap-1 h-8 px-2 rounded-lg bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium transition-colors cursor-pointer"
                 title="تنظیمات سیستم"
               >
-                <Settings className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                <Settings className="w-3.5 h-3.5 shrink-0" />
                 {!isCollapsedDesktop && <span className="truncate">تنظیمات</span>}
               </button>
             )}
@@ -915,10 +943,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
               id="sidebar-btn-update-desktop"
               onClick={handleDesktopUpdateClick}
               disabled={isUpdatingApp || isCheckingUpdate}
-              className={`relative flex items-center justify-center gap-1 h-8 px-2 rounded-lg border text-[11px] font-bold transition-all cursor-pointer disabled:opacity-75 ${
+              className={`relative flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-60 ${
                 hasAvailableUpdate
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 shadow-xs'
-                  : 'bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 dark:hover:bg-sky-900/60 text-sky-800 dark:text-sky-300 border-sky-200/80 dark:border-sky-800/70'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-sky-700 dark:hover:text-sky-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
               title={
                 hasAvailableUpdate
@@ -927,20 +955,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
             >
               {hasAvailableUpdate && !isUpdatingApp && (
-                <span aria-hidden="true" className="absolute -top-1 -left-1 flex h-2.5 w-2.5">
+                <span aria-hidden="true" className="absolute top-1 left-1 flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 ring-2 ring-white dark:ring-slate-900" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
                 </span>
               )}
               <RefreshCw
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  hasAvailableUpdate ? 'text-emerald-600 dark:text-emerald-400' : 'text-sky-600 dark:text-sky-400'
-                } ${isUpdatingApp || isCheckingUpdate ? 'animate-spin' : ''}`}
+                  isUpdatingApp || isCheckingUpdate ? 'animate-spin' : ''
+                }`}
               />
               {!isCollapsedDesktop && (
                 <span className="truncate">
                   {isUpdatingApp
-                    ? 'بروزرسانی...'
+                    ? 'آپدیت...'
                     : isCheckingUpdate
                     ? 'بررسی...'
                     : hasAvailableUpdate
@@ -955,38 +983,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
               id="sidebar-btn-theme-desktop"
               onClick={toggleTheme}
               title={isDark ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
-              className="flex items-center justify-center gap-1 h-8 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+              className="flex items-center justify-center gap-1.5 h-8 px-2 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-amber-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium transition-colors cursor-pointer"
             >
               {isDark ? (
                 <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               ) : (
-                <Moon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <Moon className="w-3.5 h-3.5 shrink-0" />
               )}
               {!isCollapsedDesktop && <span className="truncate">{isDark ? 'روشن' : 'تاریک'}</span>}
             </button>
           </div>
 
-          {/* User Profile Bar */}
+          {/* Unboxed User Profile Row */}
           {currentUser ? (
             <div
-              className={`rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-1.5 flex items-center ${
+              className={`pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center ${
                 isCollapsedDesktop ? 'justify-center' : 'justify-between gap-2'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 flex items-center justify-center font-bold text-xs shrink-0">
-                  {(currentUser.fullName || currentUser.name) ? (currentUser.fullName || currentUser.name)!.charAt(0) : <User className="w-3.5 h-3.5" />}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-8 h-8 rounded-full bg-emerald-600/12 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold text-xs shrink-0"
+                  title={isCollapsedDesktop ? `${userDisplayName}${roleBadge ? ` — ${roleBadge.label}` : ''}` : undefined}
+                >
+                  {userInitial || <User className="w-4 h-4" />}
                 </div>
 
                 {!isCollapsedDesktop && (
                   <div className="min-w-0 flex-1">
-                    <span className="font-bold text-[11px] text-slate-800 dark:text-slate-100 block truncate leading-tight">
-                      {currentUser.fullName || currentUser.name}
+                    <span className="font-semibold text-[12px] text-slate-800 dark:text-slate-100 block truncate leading-tight">
+                      {userDisplayName}
                     </span>
                     {roleBadge && (
-                      <span
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded inline-block max-w-full truncate mt-0.5 ${roleBadge.badgeBg} ${roleBadge.badgeText}`}
-                      >
+                      <span className="text-[10.5px] text-slate-400 dark:text-slate-400 block truncate leading-tight mt-0.5">
                         {roleBadge.label}
                       </span>
                     )}
@@ -1001,7 +1030,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       type="button"
                       onClick={() => onRequestLogin(null)}
                       title="تغییر کاربر"
-                      className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+                      aria-label="تغییر کاربر"
+                      className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
                     >
                       <ArrowRightLeft className="w-3.5 h-3.5" />
                     </button>
@@ -1011,7 +1041,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       type="button"
                       onClick={onLogout}
                       title="خروج از حساب"
-                      className="p-1.5 text-rose-400 hover:text-rose-600 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg cursor-pointer"
+                      aria-label="خروج از حساب"
+                      className="w-7 h-7 flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg transition-colors cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                     </button>
@@ -1024,8 +1055,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onRequestLogin(null)}
-                className={`w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center justify-center cursor-pointer transition-colors ${
-                  isCollapsedDesktop ? 'h-8 px-0' : 'h-8 px-3 text-xs gap-1.5'
+                className={`w-full h-9 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold flex items-center justify-center cursor-pointer transition-colors ${
+                  isCollapsedDesktop ? 'px-0' : 'px-3 text-xs gap-1.5'
                 }`}
                 title="ورود کاربر"
               >
@@ -1035,38 +1066,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )
           )}
 
-          {/* App Name & Version Footer */}
-          <div
-            className={`pt-1.5 border-t border-slate-200/70 dark:border-slate-800 flex items-center ${
-              isCollapsedDesktop ? 'flex-col justify-center gap-0.5' : 'justify-between px-1'
-            }`}
-            title={`${APP_BRAND_NAME} — نسخه ${APP_VERSION_FA}`}
-          >
-            {isCollapsedDesktop ? (
-              <>
-                <span className="text-[10px] font-black text-slate-700 dark:text-slate-200 leading-none">
-                  {APP_BRAND_NAME}
-                </span>
-                <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 font-mono leading-none">
-                  نسخه {APP_VERSION_FA}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="text-[11px] font-black text-slate-700 dark:text-slate-200 truncate">
-                  {APP_BRAND_NAME}
-                </span>
-                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700 px-1.5 py-0.5 rounded-md font-mono shrink-0">
-                  نسخه {APP_VERSION_FA}
-                </span>
-              </>
-            )}
-          </div>
+          {/* Quiet Unboxed Brand & Version Metadata */}
+          {!isCollapsedDesktop && (
+            <div
+              className="flex items-center justify-center gap-1.5 text-[10.5px] text-slate-400 dark:text-slate-500 pt-0.5 tabular-nums"
+              title={`${APP_BRAND_NAME} — نسخه ${APP_VERSION_FA}`}
+            >
+              <span className="font-medium text-slate-500 dark:text-slate-400">{APP_BRAND_NAME}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">نسخه {APP_VERSION_FA}</span>
+            </div>
+          )}
         </div>
       </aside>
 
       {/* ========================================================================= */}
-      {/* 2. MOBILE SIDEBAR DRAWER                                                  */}
+      {/* 2. MOBILE SIDEBAR DRAWER (Touch-Friendly ≥44px Targets, Clean Hierarchy)  */}
       {/* ========================================================================= */}
       {isOpenMobile && (
         <div
@@ -1076,34 +1091,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label="منوی سایدبار موبایل"
         >
           <div
-            className="fixed inset-0 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-slate-900/50 dark:bg-black/70 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
 
-          <div className="relative w-72 max-w-[85vw] h-full bg-white dark:bg-slate-900 shadow-2xl flex flex-col z-10 border-l border-slate-200 dark:border-slate-800">
+          <div className="relative w-[288px] max-w-[85vw] h-full bg-white dark:bg-slate-900 shadow-2xl flex flex-col z-10 border-l border-slate-200/80 dark:border-slate-800">
             {/* Drawer Header */}
-            <div className="h-14 px-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0 bg-slate-50/70 dark:bg-slate-950/60">
+            <div className="h-16 px-4 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-emerald-600 flex items-center justify-center text-white shrink-0">
-                  <FileSpreadsheet className="w-4 h-4" />
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shrink-0">
+                  <FileSpreadsheet className="w-4.5 h-4.5" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="font-black text-xs text-slate-800 dark:text-slate-100 truncate">
-                    {safeSettings?.appName || safeSettings?.storeName || APP_BRAND_NAME}
+                  <h2 className="font-bold text-[13.5px] text-slate-900 dark:text-slate-100 truncate leading-tight">
+                    {brandTitle}
                   </h2>
-                  <p className="text-[10px] text-slate-400 truncate">
+                  <p className="text-[11px] text-slate-400 truncate mt-0.5 tabular-nums">
                     {toPersianDigits(currentDate)}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-amber-300 flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-xl text-slate-500 dark:text-amber-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors"
                   title={isDark ? 'تم روشن' : 'تم تاریک'}
+                  aria-label={isDark ? 'تغییر به تم روشن' : 'تغییر به تم تاریک'}
                 >
                   {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
                 </button>
@@ -1111,17 +1127,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   id="btn-close-mobile-sidebar"
                   onClick={onCloseMobile}
-                  className="w-8 h-8 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-xl text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer transition-colors"
                   title="بستن منو"
+                  aria-label="بستن منو"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-4.5 h-4.5" />
                 </button>
               </div>
             </div>
 
-            {/* Fast Action: New Invoice Button */}
+            {/* Primary Action: New Invoice */}
             {isTabPermitted('new-invoice', currentUser, safeSettings) && (
-              <div className="p-3 pb-1 shrink-0">
+              <div className="px-4 pt-3.5 pb-1 shrink-0">
                 <button
                   type="button"
                   id="mobile-drawer-new-invoice-btn"
@@ -1129,43 +1146,45 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onOpenNewInvoice();
                     onCloseMobile();
                   }}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-3.5 rounded-xl transition-all shadow-xs cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full h-11 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] px-4 rounded-xl transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-2"
                 >
-                  <PlusCircle className="w-4 h-4 stroke-[2.4]" />
+                  <PlusCircle className="w-4.5 h-4.5 stroke-[2.2]" />
                   <span>صدور فاکتور جدید</span>
                 </button>
               </div>
             )}
 
             {/* Navigation Links */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-3">
+            <nav aria-label="منوی اصلی موبایل" className="flex-1 overflow-y-auto px-4 py-3 space-y-5">
               {navSections.map((section) => {
                 const visibleItems = section.items.filter((it) => it.enabled);
                 if (visibleItems.length === 0) return null;
 
                 return (
                   <div key={section.title} className="space-y-1">
-                    <span className="px-2 text-[10px] font-bold text-slate-400 dark:text-slate-500 block">
+                    <span className="px-2.5 pb-1 text-[11px] font-medium text-slate-400 dark:text-slate-500 block">
                       {section.title}
                     </span>
 
                     {visibleItems.map((item) => {
                       const Icon = item.icon;
                       const isActive = activeTab === item.id;
+                      const badgeCount = (item as { badgeCount?: number }).badgeCount || 0;
 
                       if (item.id === 'inventory') {
                         return (
                           <div key={item.id} className="space-y-1">
                             <div
-                              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-right transition-all ${
+                              className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 rounded-xl text-right transition-colors ${
                                 isActive
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-200 font-bold border border-emerald-200 dark:border-emerald-800/70'
-                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70 font-medium'
+                                  ? 'bg-emerald-50/90 dark:bg-emerald-950/55 text-emerald-800 dark:text-emerald-300 font-semibold'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/75 dark:hover:bg-slate-800/60 font-medium'
                               }`}
                             >
                               <button
                                 type="button"
                                 id="mobile-drawer-item-inventory"
+                                aria-current={isActive ? 'page' : undefined}
                                 title={item.title}
                                 onClick={() => {
                                   if (activeTab !== 'inventory') {
@@ -1175,16 +1194,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     setIsInventoryExpanded(!isInventoryExpanded);
                                   }
                                 }}
-                                className="flex items-center gap-2.5 flex-1 min-w-0 text-right cursor-pointer"
+                                className="flex items-center gap-3 flex-1 min-w-0 min-h-[44px] text-right cursor-pointer"
                               >
                                 <Icon
-                                  className={`w-4 h-4 shrink-0 ${
-                                    isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
+                                  className={`w-[18px] h-[18px] shrink-0 stroke-[1.9] ${
+                                    isActive
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-slate-400 dark:text-slate-400'
                                   }`}
                                 />
-                                <span className="text-xs truncate flex-1">{item.label}</span>
+                                <span className="text-[13px] truncate flex-1">{item.label}</span>
                                 {totalPendingSlips > 0 && (
-                                  <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center">
+                                  <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-md bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 text-[10.5px] font-bold font-mono tabular-nums inline-flex items-center justify-center">
                                     {toPersianDigits(totalPendingSlips)}
                                   </span>
                                 )}
@@ -1198,18 +1219,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   e.stopPropagation();
                                   setIsInventoryExpanded(!isInventoryExpanded);
                                 }}
-                                className="w-6 h-6 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+                                className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+                                aria-label={isInventoryExpanded ? 'بستن زیرمنو' : 'باز کردن زیرمنو'}
                               >
                                 <ChevronDown
-                                  className={`w-4 h-4 transition-transform ${
-                                    isInventoryExpanded ? 'rotate-180 text-emerald-700 dark:text-emerald-400' : ''
+                                  className={`w-4 h-4 transition-transform duration-200 ${
+                                    isInventoryExpanded ? 'rotate-180 text-emerald-600 dark:text-emerald-400' : ''
                                   }`}
                                 />
                               </button>
                             </div>
 
                             {isInventoryExpanded && (
-                              <div className="mr-3.5 pr-2.5 border-r border-slate-200 dark:border-slate-700 space-y-0.5">
+                              <div className="mr-4 pr-3 border-r border-slate-200/80 dark:border-slate-800 space-y-0.5 py-0.5">
                                 {inventorySubItems.map((sub) => {
                                   const isSubActive =
                                     activeTab === 'inventory' &&
@@ -1221,32 +1243,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       key={sub.id}
                                       type="button"
                                       id={`mobile-drawer-subitem-${sub.id}`}
+                                      aria-current={isSubActive ? 'page' : undefined}
                                       title={sub.title}
                                       onClick={() => {
                                         setActiveTab('inventory');
                                         onSelectInventorySubTab?.(sub.id);
                                         onCloseMobile();
                                       }}
-                                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-right text-xs transition-all cursor-pointer ${
+                                      className={`w-full min-h-[40px] flex items-center justify-between gap-2 px-3 rounded-lg text-right text-[12.5px] transition-colors cursor-pointer ${
                                         isSubActive
-                                          ? 'bg-emerald-600 text-white font-bold'
-                                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium'
+                                          ? 'bg-emerald-600/10 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 font-medium'
                                       }`}
                                     >
-                                      <span className="flex items-center gap-2 min-w-0">
+                                      <span className="flex items-center gap-2.5 min-w-0">
                                         <SubIcon
-                                          className={`w-3.5 h-3.5 shrink-0 ${
-                                            isSubActive ? 'text-white' : 'text-slate-400'
+                                          className={`w-4 h-4 shrink-0 ${
+                                            isSubActive
+                                              ? 'text-emerald-600 dark:text-emerald-400'
+                                              : 'text-slate-400'
                                           }`}
                                         />
                                         <span className="truncate">{sub.label}</span>
                                       </span>
                                       {pending > 0 && (
                                         <span
-                                          className={`shrink-0 min-w-[20px] h-[18px] px-1 rounded-md text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center border ${
+                                          className={`shrink-0 min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-bold font-mono tabular-nums inline-flex items-center justify-center ${
                                             isSubActive
-                                              ? 'bg-amber-300 text-amber-950 border-amber-200'
-                                              : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border-amber-300 dark:border-amber-800'
+                                              ? 'bg-amber-200/90 dark:bg-amber-900/80 text-amber-900 dark:text-amber-200'
+                                              : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
                                           }`}
                                         >
                                           {toPersianDigits(pending)}
@@ -1266,22 +1291,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           key={item.id}
                           type="button"
                           id={`mobile-drawer-item-${item.id}`}
+                          aria-current={isActive ? 'page' : undefined}
                           onClick={item.onClick}
-                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-right transition-all cursor-pointer ${
+                          className={`w-full min-h-[44px] flex items-center gap-3 px-3 rounded-xl text-right transition-colors cursor-pointer ${
                             isActive
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-200 font-bold border border-emerald-200 dark:border-emerald-800/70'
-                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/70 font-medium'
+                              ? 'bg-emerald-50/90 dark:bg-emerald-950/55 text-emerald-800 dark:text-emerald-300 font-semibold'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/75 dark:hover:bg-slate-800/60 font-medium'
                           }`}
                         >
                           <Icon
-                            className={`w-4 h-4 shrink-0 ${
-                              isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'
+                            className={`w-[18px] h-[18px] shrink-0 stroke-[1.9] ${
+                              isActive
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-slate-400 dark:text-slate-400'
                             }`}
                           />
-                          <span className="text-xs truncate flex-1">{item.label}</span>
-                          {((item as { badgeCount?: number }).badgeCount || 0) > 0 && (
-                            <span className="shrink-0 min-w-[20px] h-[18px] px-1.5 rounded-md bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-black font-mono tabular-nums inline-flex items-center justify-center">
-                              {toPersianDigits((item as { badgeCount?: number }).badgeCount || 0)}
+                          <span className="text-[13px] truncate flex-1">{item.label}</span>
+                          {badgeCount > 0 && (
+                            <span className="shrink-0 min-w-[20px] h-5 px-1.5 rounded-md bg-rose-100 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 text-[10.5px] font-bold font-mono tabular-nums inline-flex items-center justify-center">
+                              {toPersianDigits(badgeCount)}
                             </span>
                           )}
                         </button>
@@ -1290,19 +1318,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 );
               })}
-            </div>
+            </nav>
 
-            {/* Mobile Drawer Footer */}
-            <div className="p-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2 shrink-0">
-              <div className={`grid gap-2 ${(currentUser?.role === 'admin' || currentUser?.permissions?.canAccessAdmin) ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                {(currentUser?.role === 'admin' || currentUser?.permissions?.canAccessAdmin) && (
+            {/* Mobile Drawer Footer — Clean Unboxed Style */}
+            <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5 shrink-0">
+              <div className={`grid gap-1.5 ${canOpenSettings ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {canOpenSettings && (
                   <button
                     type="button"
                     onClick={() => {
                       onCloseMobile();
                       onOpenSettings();
                     }}
-                    className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    className="flex items-center justify-center gap-1.5 h-10 px-3 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer transition-colors"
                   >
                     <Settings className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                     <span>تنظیمات</span>
@@ -1314,38 +1342,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   id="sidebar-btn-update-mobile"
                   onClick={handleUpdateAppCache}
                   disabled={isUpdatingApp}
-                  className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 rounded-xl text-xs font-bold text-sky-800 dark:text-sky-300 cursor-pointer"
+                  className={`relative flex items-center justify-center gap-1.5 h-10 px-3 rounded-xl text-xs font-medium cursor-pointer transition-colors disabled:opacity-60 ${
+                    hasAvailableUpdate
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
                 >
+                  {hasAvailableUpdate && !isUpdatingApp && (
+                    <span aria-hidden="true" className="absolute top-1.5 left-1.5 flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                    </span>
+                  )}
                   <RefreshCw
-                    className={`w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0 ${
-                      isUpdatingApp ? 'animate-spin' : ''
-                    }`}
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      hasAvailableUpdate ? 'text-emerald-600 dark:text-emerald-400' : 'text-sky-600 dark:text-sky-400'
+                    } ${isUpdatingApp ? 'animate-spin' : ''}`}
                   />
-                  <span>{isUpdatingApp ? 'در حال آپدیت' : 'آپدیت برنامه'}</span>
+                  <span>
+                    {isUpdatingApp
+                      ? 'در حال آپدیت'
+                      : hasAvailableUpdate
+                      ? 'نسخه جدید'
+                      : 'آپدیت برنامه'}
+                  </span>
                 </button>
               </div>
 
               {currentUser && (
-                <div className="p-2 bg-white dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
-                      {(currentUser.fullName || currentUser.name) ? (currentUser.fullName || currentUser.name)!.charAt(0) : <User className="w-3.5 h-3.5" />}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-full bg-emerald-600/12 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold text-xs shrink-0">
+                      {userInitial || <User className="w-4 h-4" />}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <span className="text-xs font-bold text-slate-900 dark:text-slate-100 block truncate">
-                        {currentUser.fullName || currentUser.name}
+                      <span className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 block truncate leading-tight">
+                        {userDisplayName}
                       </span>
                       {roleBadge && (
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded inline-block max-w-full truncate ${roleBadge.badgeBg} ${roleBadge.badgeText}`}
-                        >
+                        <span className="text-[10.5px] text-slate-400 dark:text-slate-400 block truncate leading-tight mt-0.5">
                           {roleBadge.label}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     {onRequestLogin && (
                       <button
                         type="button"
@@ -1353,10 +1395,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onCloseMobile();
                           onRequestLogin(null);
                         }}
-                        className="p-1.5 text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg cursor-pointer"
+                        className="w-9 h-9 flex items-center justify-center text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer transition-colors"
                         title="تعویض کاربر"
+                        aria-label="تعویض کاربر"
                       >
-                        <ArrowRightLeft className="w-3.5 h-3.5" />
+                        <ArrowRightLeft className="w-4 h-4" />
                       </button>
                     )}
                     {onLogout && (
@@ -1366,24 +1409,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onCloseMobile();
                           onLogout();
                         }}
-                        className="p-1.5 text-rose-500 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg cursor-pointer"
+                        className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-xl cursor-pointer transition-colors"
                         title="خروج"
+                        aria-label="خروج از حساب"
                       >
-                        <LogOut className="w-3.5 h-3.5" />
+                        <LogOut className="w-4 h-4" />
                       </button>
                     )}
                   </div>
                 </div>
               )}
 
-              {/* App Name & Version Footer */}
-              <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between px-1">
-                <span className="text-[11px] font-black text-slate-700 dark:text-slate-200">
-                  {APP_BRAND_NAME}
-                </span>
-                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700 px-1.5 py-0.5 rounded-md font-mono">
-                  نسخه {APP_VERSION_FA}
-                </span>
+              {/* Quiet Unboxed Brand & Version */}
+              <div className="flex items-center justify-center gap-1.5 text-[10.5px] text-slate-400 dark:text-slate-500 pt-0.5 tabular-nums">
+                <span className="font-medium text-slate-500 dark:text-slate-400">{APP_BRAND_NAME}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">نسخه {APP_VERSION_FA}</span>
               </div>
             </div>
           </div>

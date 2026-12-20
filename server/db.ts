@@ -323,6 +323,7 @@ export async function loadStateFromPostgres(): Promise<any | null> {
             })),
           },
           users: [],
+          _relationalFallbackMissingState: true,
           categories: ['عمومی'],
           purchaseInvoices: [],
           inboundReceipts: [],
@@ -335,7 +336,9 @@ export async function loadStateFromPostgres(): Promise<any | null> {
           updatedAt: new Date().toISOString(),
         };
       }
-    } catch (_) {}
+    } catch (fallbackErr: any) {
+      console.warn('[PostgreSQL Load Fallback Notice]:', fallbackErr?.message || fallbackErr);
+    }
   } catch (err: any) {
     isConnected = false;
     console.warn('[PostgreSQL Load Notice]:', err.message);
@@ -640,7 +643,9 @@ export async function saveStateToPostgres(data: any): Promise<boolean> {
       console.warn('[PostgreSQL Relational Tables Sync Warning - system_state is safe]:', relationalErr.message);
       try {
         await client.query('ROLLBACK TO SAVEPOINT relational_sync');
-      } catch (_) {}
+      } catch (spErr: any) {
+        console.warn('[PostgreSQL Savepoint Rollback Warning]:', spErr?.message || spErr);
+      }
     }
 
     await client.query('COMMIT');
@@ -651,7 +656,9 @@ export async function saveStateToPostgres(data: any): Promise<boolean> {
     if (client) {
       try {
         await client.query('ROLLBACK');
-      } catch (_) {}
+      } catch (rbErr: any) {
+        console.warn('[PostgreSQL Rollback Warning]:', rbErr?.message || rbErr);
+      }
     }
     lastPostgresSaveError = err.message || 'خطای نامشخص در ثبت اطلاعات در دیتابیس PostgreSQL';
     console.error('[PostgreSQL Save Notice Error]:', err.message);
@@ -1021,7 +1028,9 @@ export async function executeRawSql(sqlContent: string): Promise<{ success: bool
     if (client) {
       try {
         await client.query('ROLLBACK');
-      } catch (_) {}
+      } catch (rbErr: any) {
+        console.warn('[PostgreSQL SQL Rollback Warning]:', rbErr?.message || rbErr);
+      }
     }
     return { success: false, message: `خطا در اجرای اسکریپت SQL: ${err.message}` };
   } finally {
@@ -1087,7 +1096,9 @@ export async function exportLiveDatabaseDump(fallbackDataGetter?: () => Promise<
         if (res.rows.length > 0 && res.rows[0].data) {
           liveData = res.rows[0].data;
         }
-      } catch (_) {}
+      } catch (stateErr: any) {
+        console.warn('[PostgreSQL Live Dump State Read Warning]:', stateErr?.message || stateErr);
+      }
 
       // Query live relational tables directly
       try {
@@ -1101,14 +1112,18 @@ export async function exportLiveDatabaseDump(fallbackDataGetter?: () => Promise<
         liveProducts = pRes.rows;
         liveCustomers = cRes.rows;
         liveInvoices = iRes.rows;
-      } catch (_) {}
+      } catch (relErr: any) {
+        console.warn('[PostgreSQL Live Dump Relational Read Warning]:', relErr?.message || relErr);
+      }
 
       await client.query('COMMIT');
     } catch (e: any) {
       if (client) {
         try {
           await client.query('ROLLBACK');
-        } catch (_) {}
+        } catch (rbErr: any) {
+          console.warn('[PostgreSQL Live Dump Rollback Warning]:', rbErr?.message || rbErr);
+        }
       }
       console.warn('[PostgreSQL Live Dump Read Warning]:', e.message);
     } finally {

@@ -302,16 +302,38 @@ export function hasPermission(
   requireAll: boolean = false
 ): boolean {
   if (!user) return false;
-  if (user.role === 'admin' || user.permissions?.canAccessAdmin) return true;
+  if (user.role === 'admin') return true;
   if (!permission) return true;
+
+  const isRestrictedRole = isWarehouseUser(user) || isReadOnlyUser(user);
+  if (!isRestrictedRole && user.permissions?.canAccessAdmin) return true;
+
+  const checkSingle = (p: keyof AppUser['permissions']): boolean => {
+    if (isReadOnlyUser(user)) {
+      const readOnlyAllowed: (keyof AppUser['permissions'])[] = [
+        'canViewInvoices',
+        'canViewPurchaseInvoices',
+        'canViewPayments',
+        'canViewReports',
+        'canViewBuyPrices',
+      ];
+      return readOnlyAllowed.includes(p) && Boolean(user.permissions?.[p]);
+    }
+    if (isWarehouseUser(user)) {
+      return p === 'canManageInventory' || p === 'canViewInvoices'
+        ? Boolean(user.permissions?.[p])
+        : false;
+    }
+    return Boolean(user.permissions?.[p]);
+  };
 
   if (Array.isArray(permission)) {
     if (permission.length === 0) return true;
     return requireAll
-      ? permission.every((p) => Boolean(user.permissions?.[p]))
-      : permission.some((p) => Boolean(user.permissions?.[p]));
+      ? permission.every((p) => checkSingle(p))
+      : permission.some((p) => checkSingle(p));
   }
 
-  return Boolean(user.permissions?.[permission]);
+  return checkSingle(permission);
 }
 

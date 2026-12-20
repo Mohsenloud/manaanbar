@@ -2228,7 +2228,12 @@ export const StorageService = {
         entityType: 'product',
         entityId: 'batch_update',
         entityLabel: `${updatedCount} کالا`,
-        metadata: { updatedCount, category: canonicalCat, unit: cleanUnit, minStockAlert: cleanMinStock },
+        metadata: {
+          updatedCount,
+          category: canonicalCat ?? null,
+          unit: cleanUnit ?? null,
+          minStockAlert: cleanMinStock ?? null,
+        },
       });
       this.notifyChange();
     }
@@ -2588,7 +2593,7 @@ export const StorageService = {
         entityType: 'category',
         entityId: 'cleanup_empty',
         entityLabel: `${removedCategories.length} دسته‌بندی خالی`,
-        metadata: { removedCategories },
+        metadata: { removedCategories: removedCategories.join('، ') },
       });
       this.notifyChange();
     }
@@ -4636,6 +4641,18 @@ export const StorageService = {
     localStorage.removeItem(STORAGE_KEYS.USER_MESSAGES);
     localStorage.removeItem(STORAGE_KEYS.MESSAGE_RECIPIENTS);
     localStorage.removeItem(STORAGE_KEYS.PURCHASE_INVOICES);
+    localStorage.removeItem(STORAGE_KEYS.INVOICES);
+    localStorage.removeItem(STORAGE_KEYS.CUSTOMERS);
+    localStorage.removeItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS);
+    localStorage.removeItem(STORAGE_KEYS.PRODUCTS);
+    localStorage.removeItem(STORAGE_KEYS.INBOUND_RECEIPTS);
+    localStorage.removeItem(STORAGE_KEYS.DIRECT_TRANSFERS);
+    localStorage.removeItem(STORAGE_KEYS.MOVEMENTS);
+    localStorage.removeItem(STORAGE_KEYS.EXIT_SLIP_LOGS);
+    localStorage.removeItem(STORAGE_KEYS.SAVED_VEHICLES);
+    localStorage.removeItem(STORAGE_KEYS.CATEGORIES);
+    localStorage.removeItem(STORAGE_KEYS.TOMBSTONES);
+    localStorage.removeItem(STORAGE_KEYS.DELETED_INVOICES);
     try {
       const rawSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
       if (rawSettings) {

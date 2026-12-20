@@ -2326,7 +2326,16 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
 
             <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
               {products
-                .flatMap((p) =>
+                .flatMap<{
+                  key: string;
+                  productId: string;
+                  variantId?: string;
+                  name: string;
+                  code: string;
+                  unit: string;
+                  systemStock: number;
+                  isVariant: boolean;
+                }>((p) =>
                   hasActiveVariants(p)
                     ? p.variants!.map((v) => ({
                         key: `${p.id}::${v.id}`,

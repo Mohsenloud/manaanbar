@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { Product, Customer, Invoice, ExitSlipData, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, CustomerTransaction, PaymentMethod, UserMessage, MessageRecipientOption } from './types';
 import { StorageService, canUserViewBuyPrices } from './utils/storage';
 import {
@@ -39,17 +39,8 @@ import {
 import { ConfirmDialogHost } from './components/ConfirmDialogHost';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
-import { InvoiceBuilder } from './components/InvoiceBuilder';
-import { InvoicesList } from './components/InvoicesList';
-import { InventoryManager } from './components/InventoryManager';
 import { QuickDashboard } from './components/QuickDashboard';
-import { PurchaseInvoiceManager } from './components/PurchaseInvoiceManager';
-import { CustomersManager } from './components/CustomersManager';
-import { CustomerPaymentsLedger } from './components/CustomerPaymentsLedger';
-import { ReportsDashboard } from './components/ReportsDashboard';
 import { InvoiceViewModal } from './components/InvoiceViewModal';
-import { SettingsModal } from './components/SettingsModal';
-import { AdminPanel } from './components/AdminPanel';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { UserLoginModal } from './components/UserLoginModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -65,14 +56,34 @@ import {
   autoSendCustomerPaymentReportToTelegram,
   autoSendSupplierPaymentReportToTelegram
 } from './utils/telegramService';
-import { PublicWebInvoiceView } from './components/PublicWebInvoiceView';
-import { StandaloneLivePreviewView } from './components/StandaloneLivePreviewView';
 import { InvoiceShareLinkModal } from './components/InvoiceShareLinkModal';
-import { MessagesCenter, ComposeRequestState } from './components/MessagesCenter';
+import type { ComposeRequestState } from './components/MessagesCenter';
 import { LoginMessagesModal } from './components/LoginMessagesModal';
-import { CheckCircle2, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Loader2, ShieldAlert } from 'lucide-react';
 import { isPureServiceInvoice, hasPhysicalGoods, isServiceItem } from './utils/serviceHelper';
 import { useTheme } from './utils/theme';
+
+const InvoiceBuilder = lazy(() => import('./components/InvoiceBuilder').then((m) => ({ default: m.InvoiceBuilder })));
+const InvoicesList = lazy(() => import('./components/InvoicesList').then((m) => ({ default: m.InvoicesList })));
+const InventoryManager = lazy(() => import('./components/InventoryManager').then((m) => ({ default: m.InventoryManager })));
+const PurchaseInvoiceManager = lazy(() => import('./components/PurchaseInvoiceManager').then((m) => ({ default: m.PurchaseInvoiceManager })));
+const CustomersManager = lazy(() => import('./components/CustomersManager').then((m) => ({ default: m.CustomersManager })));
+const CustomerPaymentsLedger = lazy(() => import('./components/CustomerPaymentsLedger').then((m) => ({ default: m.CustomerPaymentsLedger })));
+const ReportsDashboard = lazy(() => import('./components/ReportsDashboard').then((m) => ({ default: m.ReportsDashboard })));
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const AdminPanel = lazy(() => import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel })));
+const PublicWebInvoiceView = lazy(() => import('./components/PublicWebInvoiceView').then((m) => ({ default: m.PublicWebInvoiceView })));
+const StandaloneLivePreviewView = lazy(() => import('./components/StandaloneLivePreviewView').then((m) => ({ default: m.StandaloneLivePreviewView })));
+const MessagesCenter = lazy(() => import('./components/MessagesCenter').then((m) => ({ default: m.MessagesCenter })));
+
+function LazySectionFallback() {
+  return (
+    <div className="flex flex-col items-center justify-center py-20 gap-3 text-slate-500 dark:text-slate-400">
+      <Loader2 className="w-7 h-7 animate-spin text-emerald-600 dark:text-emerald-400" />
+      <span className="text-xs font-medium">در حال بارگذاری بخش...</span>
+    </div>
+  );
+}
 
 export default function App() {
   useTheme();
@@ -3012,25 +3023,29 @@ export default function App() {
   // 0. Dedicated Customer Public Web Invoice view (Zero login required for customers)
   if (publicInvoiceToken) {
     return (
-      <PublicWebInvoiceView
-        token={publicInvoiceToken}
-        onBackToApp={() => {
-          window.history.pushState({}, '', '/');
-          setPublicInvoiceToken(null);
-        }}
-      />
+      <Suspense fallback={<LazySectionFallback />}>
+        <PublicWebInvoiceView
+          token={publicInvoiceToken}
+          onBackToApp={() => {
+            window.history.pushState({}, '', '/');
+            setPublicInvoiceToken(null);
+          }}
+        />
+      </Suspense>
     );
   }
 
   // 0.1 Dedicated Standalone Live Preview in separate window / browser tab
   if (isStandalonePreview) {
     return (
-      <StandaloneLivePreviewView
-        onBackToApp={() => {
-          window.history.pushState({}, '', '/');
-          setIsStandalonePreview(false);
-        }}
-      />
+      <Suspense fallback={<LazySectionFallback />}>
+        <StandaloneLivePreviewView
+          onBackToApp={() => {
+            window.history.pushState({}, '', '/');
+            setIsStandalonePreview(false);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -3177,6 +3192,7 @@ export default function App() {
           />
         )}
 
+        <Suspense fallback={<LazySectionFallback />}>
         {activeTab === 'new-invoice' && isTabPermitted('new-invoice', currentUser, settings) && (
           <InvoiceBuilder
             key={
@@ -3435,6 +3451,7 @@ export default function App() {
             }}
           />
         )}
+        </Suspense>
 
         {/* Fallback unauthorized notice if a tab is not permitted for this user */}
         {!isTabPermitted(activeTab, currentUser, settings) && (
@@ -3486,23 +3503,25 @@ export default function App() {
 
       {/* Settings & Quick Branding Modal */}
       {isSettingsOpen && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin) && (
-        <SettingsModal
-          settings={settings}
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          onSaveSettings={handleSaveSettings}
-          onReloadData={() => loadData(true)}
-          onNavigateToAdminSection={(section) => {
-            try {
-              localStorage.setItem('sepehr_admin_active_section', section);
-            } catch {}
-            setActiveTab('admin');
-            window.dispatchEvent(
-              new CustomEvent('sepehr-admin-navigate-section', { detail: section })
-            );
-            setIsSettingsOpen(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            settings={settings}
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            onSaveSettings={handleSaveSettings}
+            onReloadData={() => loadData(true)}
+            onNavigateToAdminSection={(section) => {
+              try {
+                localStorage.setItem('sepehr_admin_active_section', section);
+              } catch {}
+              setActiveTab('admin');
+              window.dispatchEvent(
+                new CustomEvent('sepehr-admin-navigate-section', { detail: section })
+              );
+              setIsSettingsOpen(false);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Password Authentication Modal */}

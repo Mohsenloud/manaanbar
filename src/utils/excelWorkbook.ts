@@ -83,7 +83,12 @@ function toSafeCellValue(value: any): ExcelJS.CellValue {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
   if (typeof value === 'boolean' || value instanceof Date) return value;
-  return String(value);
+  const text = String(value);
+  // Neutralize spreadsheet formula injection (CWE-1236) for cells starting with formula prefixes
+  if (/^[=+\-@\t\r]/.test(text)) {
+    return `'${text}`;
+  }
+  return text;
 }
 
 export function downloadExcelWorkbook(wb: ExcelWorkbook, fileName: string): void {
@@ -259,7 +264,15 @@ function extractExcelCellValue(raw: any): any {
   return String(raw);
 }
 
+const MAX_SPREADSHEET_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_SPREADSHEET_ROWS = 10000;
+const MAX_SPREADSHEET_COLS = 100;
+
 export async function readSpreadsheetRows(file: File): Promise<any[][]> {
+  if (file.size > MAX_SPREADSHEET_FILE_BYTES) {
+    throw new Error('حجم فایل انتخاب‌شده بیش از حد مجاز (۱۰ مگابایت) است.');
+  }
+
   const lowerName = (file.name || '').toLowerCase();
   if (lowerName.endsWith('.xls') && !lowerName.endsWith('.xlsx')) {
     throw new Error(
@@ -273,7 +286,10 @@ export async function readSpreadsheetRows(file: File): Promise<any[][]> {
     if (rows.length === 0) {
       throw new Error('فایل CSV انتخاب شده خالی است.');
     }
-    return rows;
+    if (rows.length > MAX_SPREADSHEET_ROWS) {
+      throw new Error(`تعداد سطرهای فایل CSV بیش از حد مجاز (${MAX_SPREADSHEET_ROWS.toLocaleString('fa-IR')} سطر) است.`);
+    }
+    return rows.map((r) => r.slice(0, MAX_SPREADSHEET_COLS));
   }
 
   const buffer = await file.arrayBuffer();
@@ -287,7 +303,10 @@ export async function readSpreadsheetRows(file: File): Promise<any[][]> {
   const extractSheetRows = (ws: ExcelJS.Worksheet): any[][] => {
     const out: any[][] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
-      const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+      if (out.length >= MAX_SPREADSHEET_ROWS) {
+        return;
+      }
+      const values = Array.isArray(row.values) ? row.values.slice(1, 1 + MAX_SPREADSHEET_COLS) : [];
       const mapped = values.map(extractExcelCellValue);
       if (mapped.some((cell) => String(cell ?? '').trim().length > 0)) {
         out.push(mapped);

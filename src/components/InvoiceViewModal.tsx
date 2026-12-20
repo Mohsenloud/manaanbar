@@ -2161,7 +2161,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const shareToken = activeInvoice.shareLink?.token;
+                      const shareToken = activeInvoice?.shareLink?.token;
                       if (shareToken) {
                         const url = StorageService.buildInvoicePublicUrl(shareToken, settings.webInvoiceCustomDomain);
                         navigator.clipboard.writeText(url).then(() => showToast('پیوند آنلاین کپی شد.'));

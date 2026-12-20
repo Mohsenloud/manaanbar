@@ -23,7 +23,7 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 
 # Install tzdata so TZ=Asia/Tehran applies accurately to logs and Jalali timestamps
-RUN apk add --no-cache tzdata && mkdir -p /app/data/backups
+RUN apk add --no-cache tzdata && mkdir -p /app/data/backups && chown -R node:node /app/data
 
 ENV NODE_ENV=production
 ENV TZ=Asia/Tehran
@@ -31,10 +31,12 @@ ENV PORT=3000
 ENV DATA_DIR=/app/data
 
 # Copy package metadata and cached production node_modules before dist
-COPY package.json ./
-COPY --from=prod-deps /app/node_modules ./node_modules
-COPY scripts/reset-admin-password.mjs ./scripts/reset-admin-password.mjs
-COPY --from=builder /app/dist ./dist
+COPY --chown=node:node package.json ./
+COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
+COPY --chown=node:node scripts/reset-admin-password.mjs ./scripts/reset-admin-password.mjs
+COPY --chown=node:node --from=builder /app/dist ./dist
+
+USER node
 
 VOLUME ["/app/data"]
 

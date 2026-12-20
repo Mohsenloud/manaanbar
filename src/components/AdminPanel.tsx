@@ -2125,7 +2125,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           {/* ACTIVITY LOGS (لاگ فعالیت و رویدادها) */}
           {canAccessFullAdmin && activeSection === 'logs' && (
-            <ActivityLogsViewer currentUser={currentUser} users={users} />
+            <ActivityLogsViewer currentUser={currentUser ?? null} users={users} />
           )}
 
           {/* WAREHOUSE SETTINGS & DEFINITIONS SECTION (تنظیمات و تعریف انبارها) */}
@@ -6831,7 +6831,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           )}
 
           {/* 6. USERS & ACCESS CONTROL (کاربران و سطوح دسترسی) */}
-          {canManageUsers && activeSection === 'users' && (
+          {canManageUsers && activeSection === 'users' && currentUser && (
             <UsersManager
               users={users}
               currentUser={currentUser}

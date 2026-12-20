@@ -4,8 +4,24 @@ import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
 
+const WEAK_PASSWORDS = new Set([
+  '1234', '12345', '123456', '0000', '1111', '111111', '000000',
+  '1234567', '12345678', 'abcdef', 'password', 'admin', 'admin123',
+]);
+
+function normalizePersianDigits(input) {
+  return String(input || '')
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+}
+
+function computeCanonicalChecksum(stateObj) {
+  const { checksum: _prevChecksum, ...withoutChecksum } = stateObj || {};
+  return crypto.createHash('sha256').update(JSON.stringify(withoutChecksum)).digest('hex');
+}
+
 function parseArgs(argv) {
-  const args = { username: 'admin', password: '' };
+  const args = { username: 'admin', password: process.env.ADMIN_RESET_PASSWORD || '' };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if ((a === '--username' || a === '-u') && argv[i + 1]) {
@@ -93,7 +109,7 @@ function applyAdminResetToState(state, targetUsername, newHash) {
   next.revision = (typeof next.revision === 'number' ? next.revision : 1) + 1;
   next.updatedAt = new Date().toISOString();
   next.lastUpdated = Date.now();
-  next.checksum = crypto.createHash('sha256').update(JSON.stringify(next, null, 2)).digest('hex');
+  next.checksum = computeCanonicalChecksum(next);
   return { state: next, updatedUser: users[idx] };
 }
 
@@ -103,11 +119,15 @@ async function main() {
   let newPassword = (args.password || '').trim();
 
   if (!newPassword) {
-    newPassword = await promptQuestion(`🔑 رمز عبور جدید برای کاربر «${username}» را وارد کنید (حداقل ۴ کاراکتر): `);
+    newPassword = await promptQuestion(`🔑 رمز عبور جدید برای کاربر «${username}» را وارد کنید (حداقل ۶ کاراکتر): `);
   }
 
-  if (!newPassword || newPassword.length < 4) {
-    console.error('❌ خطا: رمز عبور جدید باید حداقل ۴ کاراکتر باشد.');
+  if (!newPassword || newPassword.length < 6) {
+    console.error('❌ خطا: رمز عبور جدید باید حداقل ۶ کاراکتر باشد.');
+    process.exit(1);
+  }
+  if (WEAK_PASSWORDS.has(normalizePersianDigits(newPassword).toLowerCase())) {
+    console.error('❌ خطا: استفاده از رمز عبور ساده و پیش‌فرض مجاز نیست. لطفاً رمز قویتری انتخاب کنید.');
     process.exit(1);
   }
 
@@ -163,7 +183,7 @@ async function main() {
           updatedUsername = updatedUser.username || updatedUsername;
           const nextRev = Math.max(Number(res.rows[0].revision || 1) + 1, Number(nextState.revision || 1));
           nextState.revision = nextRev;
-          nextState.checksum = crypto.createHash('sha256').update(JSON.stringify(nextState, null, 2)).digest('hex');
+          nextState.checksum = computeCanonicalChecksum(nextState);
 
           await pool.query(
             "UPDATE system_state SET data = $1::jsonb, revision = $2, checksum = $3, updated_at = NOW() WHERE id = $4",

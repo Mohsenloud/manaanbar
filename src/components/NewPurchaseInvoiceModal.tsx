@@ -1156,7 +1156,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       console.error('Failed to sync supplier to customers list', e);
     }
 
-    onSavePurchase(purchaseInvoice, inboundReceipt, createdNewProducts);
+    onSavePurchase(purchaseInvoice, inboundReceipt ?? null, createdNewProducts);
   };
 
   return (

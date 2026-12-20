@@ -87,6 +87,9 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   if (requestToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${requestToken}`);
   }
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+  }
 
   const response = await globalThis.fetch(input, {
     ...init,
@@ -328,7 +331,8 @@ export async function verifySessionWithServer(): Promise<{ valid: boolean; user?
     return inFlightSessionVerification;
   }
   const verifyEpoch = sessionEpoch;
-  const currentPromise = (async () => {
+  let currentPromise!: Promise<{ valid: boolean; user?: AppUser; networkError?: boolean }>;
+  currentPromise = (async () => {
     try {
       const res = await apiFetch('/api/auth/me', { cache: 'no-store' });
       if (verifyEpoch !== sessionEpoch) {
@@ -375,7 +379,8 @@ export async function logoutFromServer(): Promise<void> {
   setAuthToken(null);
   bootstrapSettled = true;
 
-  const logoutTask = (async () => {
+  let logoutTask!: Promise<void>;
+  logoutTask = (async () => {
     try {
       const headers: Record<string, string> = {};
       if (outgoingToken) {

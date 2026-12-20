@@ -3,6 +3,10 @@
 # مسیر پیشنهادی: /etc/nginx/sites-available/factor.conf
 # پس از کپی، دامنه yourdomain.com را جایگزین کرده و گواهی SSL را با دستور زیر فعال کنید:
 #   sudo certbot --nginx -d factor.yourdomain.com
+# نکته امنیتی مهم برای تشخیص درست IP کاربران و Rate Limit:
+#   در فایل .env پروژه تنظیم کنید:
+#     BIND_IP=127.0.0.1
+#     TRUST_PROXY_HOPS=2   (یا 3 اگر پشت Cloudflare هم هستید)
 # ==============================================================================
 
 map $http_upgrade $connection_upgrade {

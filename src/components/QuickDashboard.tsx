@@ -160,7 +160,23 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     };
   }, [currentUser]);
 
-  const isWarehouse = isWarehouseUser(currentUser);
+  const isStrictWarehouse = isWarehouseUser(currentUser);
+  const isInventoryOnlyWarehouse = Boolean(
+    !isStrictWarehouse &&
+    currentUser &&
+    currentUser.role !== 'admin' &&
+    !userPerms.canAccessAdmin &&
+    userPerms.canManageInventory &&
+    !userPerms.canCreateInvoice &&
+    !userPerms.canViewInvoices &&
+    !userPerms.canManageCustomers &&
+    !userPerms.canSettleInvoices &&
+    !userPerms.canViewReports &&
+    !userPerms.canViewPayments &&
+    !userPerms.canCreatePurchaseInvoice &&
+    !userPerms.canViewPurchaseInvoices
+  );
+  const isWarehouse = isStrictWarehouse || isInventoryOnlyWarehouse;
   const isReadOnly = currentUser?.role === 'accountant';
   const canReports = Boolean(!isWarehouse && userPerms.canViewReports && settings.enableReports !== false);
   const canInvoice = Boolean(!isWarehouse && !isReadOnly && userPerms.canCreateInvoice);
@@ -175,6 +191,12 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
     (currentUser?.role === 'admin' || (!isReadOnly && userPerms.canCreatePurchaseInvoice))
   );
   const canPurchases = Boolean(!isWarehouse && isTabPermitted('purchases', currentUser, settings));
+  const isAdminOrFullAccess = Boolean(!isWarehouse && (currentUser?.role === 'admin' || userPerms.canAccessAdmin));
+  const canShowSalesKpi = Boolean(isAdminOrFullAccess || canInvoicesList || canInvoice || canReports);
+  const canShowReceivablesKpi = Boolean(isAdminOrFullAccess || canCustomers || canRecordCustomerDeposit || canReports);
+  const canShowInventoryKpi = Boolean(isAdminOrFullAccess || canInventory || canReports);
+  const visibleKpiCount =
+    (canShowSalesKpi ? 2 : 0) + (canShowReceivablesKpi ? 1 : 0) + (canShowInventoryKpi ? 1 : 0);
 
   const roleConfig = useMemo(() => {
     return currentUser ? getRoleBadgeConfig(currentUser.role) : null;
@@ -1431,8 +1453,20 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
           </div>
 
           {/* ===================== EXECUTIVE FINANCIAL & OPERATIONAL KPIS (BELOW HUB ON MOBILE, ABOVE HUB ON DESKTOP) ===================== */}
-          <div className="order-2 lg:order-1 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          {!isWarehouse && visibleKpiCount > 0 && (
+          <div
+            className={`order-2 lg:order-1 grid gap-3 sm:gap-4 ${
+              visibleKpiCount === 1
+                ? 'grid-cols-1'
+                : visibleKpiCount === 2
+                ? 'grid-cols-1 sm:grid-cols-2'
+                : visibleKpiCount === 3
+                ? 'grid-cols-2 lg:grid-cols-3'
+                : 'grid-cols-2 lg:grid-cols-4'
+            }`}
+          >
             {/* KPI 1: فروش امروز */}
+            {canShowSalesKpi && (
             <div
               onClick={() => canInvoicesList && onNavigate('invoices')}
               className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-all ${
@@ -1457,8 +1491,10 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             {/* KPI 2: کل فروش سامانه */}
+            {canShowSalesKpi && (
             <div
               onClick={() => canReports ? setActiveSubTab('charts') : (canInvoicesList && onNavigate('invoices'))}
               className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-all ${
@@ -1481,8 +1517,10 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             {/* KPI 3: مطالبات از مشتریان (بدهی طرف‌حساب‌ها) */}
+            {canShowReceivablesKpi && (
             <div
               onClick={() => {
                 if (canRecordCustomerDeposit) {
@@ -1512,8 +1550,10 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                 </div>
               </div>
             </div>
+            )}
 
             {/* KPI 4: سرمایه و موجودی اقلام انبار */}
+            {canShowInventoryKpi && (
             <div
               onClick={() => canInventory && onNavigate('inventory')}
               className={`bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-4 flex flex-col justify-between transition-all ${
@@ -1555,7 +1595,9 @@ export const QuickDashboard: React.FC<QuickDashboardProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </div>
+          )}
 
           {/* ===================== 2-COLUMN SPLIT WORKSPACE ===================== */}
           <div className="order-3 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

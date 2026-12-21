@@ -33,6 +33,25 @@ function normalizeIdDigits(val?: string): string {
   return toEnglishDigits(val || '').replace(/[^\d]/g, '').trim();
 }
 
+function normalizeJalaliSortKey(dateStr?: string): string {
+  const clean = toEnglishDigits(dateStr || '').trim().replace(/-/g, '/');
+  const parts = clean.split('/');
+  if (parts.length === 3) {
+    return `${parts[0].padStart(4, '0')}/${parts[1].padStart(2, '0')}/${parts[2].padStart(2, '0')}`;
+  }
+  return clean;
+}
+
+function getInvoiceTimestamp(inv: Invoice): number {
+  if (inv.createdAt) {
+    const parsed = Date.parse(toEnglishDigits(inv.createdAt));
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  const match = (inv.id || '').match(/(\d{10,})/);
+  if (match) return Number(match[1]) || 0;
+  return 0;
+}
+
 function isRealCustomerId(id?: string): boolean {
   const clean = (id || '').trim();
   return Boolean(
@@ -64,13 +83,13 @@ function computeDirectPaidForInvoice(inv: Invoice): {
 }
 
 /**
- * محاسبه «مانده» و «وضعیت پرداخت موثر» برای هر فاکتور فروش
- * صرفاً بر اساس واریزی‌های ثبت‌شده برای همان فاکتور:
+ * محاسبه «مانده» و «وضعیت پرداخت موثر» برای هر فاکتور فروش بر اساس صورتحساب مشتری
+ * (هم‌راستا با StorageService.buildCustomerLedger و purchaseDebtHelper):
  * ۱. پرداخت‌های مستقیم ثبت‌شده روی خود فاکتور فروش (paidAmount و جمع paymentHistory)
- * ۲. واریزی‌های ثبت‌شده در صورتحساب مشتری (CustomerTransaction با type='deposit') که صراحتاً به همین فاکتور (invoiceId / invoiceNumber) لینک شده‌اند
+ * ۲. واریزی‌ها و بدهی‌های دستی ثبت‌شده در صورتحساب مشتری (CustomerTransaction)
+ * ۳. فاکتورهای خرید کالا/خدمات همان طرف‌حساب (PurchaseInvoice) جهت لحاظ شدن تهاتر در صورتحساب
  *
- * واریزی‌های عمومی حساب مشتری یا فاکتورهای خرید/تهاتر روی مانده سایر فاکتورها سرشکن نمی‌شوند
- * تا ستون مبلغ کل و وضعیت/مانده هر فاکتور دقیقاً مطابق دریافتی‌های همان فاکتور نمایش داده شود.
+ * پیش‌فاکتورها در صورتحساب مشتری منظور نمی‌شوند و مانده مستقیم خودشان را حفظ می‌کنند.
  */
 export function computeSalesInvoicesDebtMap(
   invoices: Invoice[],
@@ -304,6 +323,7 @@ export function computeSalesInvoicesDebtMap(
 
     let totalSalesBilled = 0;
     let totalSalesDirectPaid = 0;
+    let totalDirectRemaining = 0;
     const salesInvoiceNumbers = new Set<string>();
 
     group.salesInvoices.forEach((inv) => {
@@ -312,6 +332,7 @@ export function computeSalesInvoicesDebtMap(
       directInfoMap.set(inv.id, { finalTotal, directPaid, directRemaining });
       totalSalesBilled += finalTotal;
       totalSalesDirectPaid += directPaid;
+      totalDirectRemaining += directRemaining;
 
       const normNum = toEnglishDigits(inv.invoiceNumber || '').trim().toLowerCase();
       if (normNum) salesInvoiceNumbers.add(normNum);
@@ -368,16 +389,72 @@ export function computeSalesInvoicesDebtMap(
       }
     });
 
-    // Overall customer net balance (informational only; never redistributed across unrelated invoices)
+    // Exact StorageService.buildCustomerLedger net balance:
+    // Positive = customer owes us (debtor), Negative = we owe customer (creditor)
     const totalDebit = totalSalesBilled + totalTxnDebt + totalPurchaseDirectPaid;
     const totalCredit = totalSalesDirectPaid + totalTxnDeposit + totalPurchaseFinal;
     const customerNetBalance = totalDebit - totalCredit;
 
-    // Count ONLY deposits explicitly linked to each specific sales invoice (no FIFO offset from general deposits or purchases)
+    const netDebtorDebt = Math.max(0, customerNetBalance);
+    const effectiveTotalSalesDebt = Math.min(totalDirectRemaining, netDebtorDebt);
+    let remainingOffsetPool = Math.max(0, totalDirectRemaining - effectiveTotalSalesDebt);
+
+    const ledgerAllocatedMap = new Map<string, number>();
+
+    // Pass A: Allocate deposits explicitly targeting specific sales invoices first
+    if (remainingOffsetPool > 0 && targetedDepositByInvoiceId.size > 0) {
+      group.salesInvoices.forEach((inv) => {
+        if (remainingOffsetPool <= 0) return;
+        const info = directInfoMap.get(inv.id);
+        if (!info || info.directRemaining <= 0) return;
+        const targetedAmt = targetedDepositByInvoiceId.get(inv.id) || 0;
+        if (targetedAmt <= 0) return;
+
+        const alloc = Math.min(info.directRemaining, targetedAmt, remainingOffsetPool);
+        if (alloc > 0) {
+          ledgerAllocatedMap.set(inv.id, alloc);
+          remainingOffsetPool -= alloc;
+        }
+      });
+    }
+
+    // Pass B: Allocate remaining net credit/offset pool FIFO (oldest sales invoices first)
+    if (remainingOffsetPool > 0) {
+      const chronologicalInvoices = [...group.salesInvoices].sort((a, b) => {
+        const dA = normalizeJalaliSortKey(a.date);
+        const dB = normalizeJalaliSortKey(b.date);
+        if (dA !== dB) return dA.localeCompare(dB);
+
+        const tA = getInvoiceTimestamp(a);
+        const tB = getInvoiceTimestamp(b);
+        if (tA !== tB) return tA - tB;
+
+        return toEnglishDigits(a.invoiceNumber || '').localeCompare(
+          toEnglishDigits(b.invoiceNumber || ''),
+          undefined,
+          { numeric: true }
+        );
+      });
+
+      chronologicalInvoices.forEach((inv) => {
+        if (remainingOffsetPool <= 0) return;
+        const info = directInfoMap.get(inv.id);
+        if (!info || info.directRemaining <= 0) return;
+        const alreadyAllocated = ledgerAllocatedMap.get(inv.id) || 0;
+        const stillNeeded = Math.max(0, info.directRemaining - alreadyAllocated);
+        if (stillNeeded <= 0) return;
+
+        const add = Math.min(stillNeeded, remainingOffsetPool);
+        if (add > 0) {
+          ledgerAllocatedMap.set(inv.id, alreadyAllocated + add);
+          remainingOffsetPool -= add;
+        }
+      });
+    }
+
     group.salesInvoices.forEach((inv) => {
       const info = directInfoMap.get(inv.id)!;
-      const targetedAmt = targetedDepositByInvoiceId.get(inv.id) || 0;
-      const ledgerAllocated = Math.min(info.directRemaining, targetedAmt);
+      const ledgerAllocated = ledgerAllocatedMap.get(inv.id) || 0;
       const effectivePaid = Math.min(info.finalTotal, info.directPaid + ledgerAllocated);
       const remainingDebt = Math.max(0, info.finalTotal - effectivePaid);
       const effectivePaymentStatus: PaymentStatus =

@@ -1481,33 +1481,19 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                           {formatPrice(inv.finalTotal, settings.currency)}
                         </span>
                         {!isPaid ? (
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono">
-                            {debtInfo.effectivePaid > 0 && (
-                              <span
-                                className="text-emerald-700 dark:text-emerald-300 font-bold whitespace-nowrap"
-                                title={
-                                  debtInfo.settledViaLedger
-                                    ? `مجموع واریزی‌های ثبت‌شده برای همین فاکتور (شامل ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی لینک‌شده به این فاکتور)`
-                                    : 'مجموع واریزی‌های ثبت‌شده برای همین فاکتور'
-                                }
-                              >
-                                واریزی: {formatPrice(debtInfo.effectivePaid, settings.currency)}
-                              </span>
-                            )}
-                            <span
-                              className="text-rose-600 dark:text-rose-400 font-bold whitespace-nowrap"
-                              title={
-                                debtInfo.settledViaLedger
-                                  ? `مانده بر اساس واریزی‌های همین فاکتور (با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی ثبت‌شده برای این فاکتور)`
-                                  : 'مانده بر اساس واریزی‌های ثبت‌شده برای همین فاکتور'
-                              }
-                            >
-                              مانده: {formatPrice(remainingDebt, settings.currency)}
-                            </span>
-                          </div>
+                          <span
+                            className="text-[10.5px] text-rose-600 dark:text-rose-400 font-bold font-mono whitespace-nowrap"
+                            title={
+                              debtInfo.settledViaLedger
+                                ? `محاسبه‌شده از صورتحساب مشتری (با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} از واریزی‌ها/گردش حساب)`
+                                : 'مانده بر اساس صورتحساب مشتری'
+                            }
+                          >
+                            مانده: {formatPrice(remainingDebt, settings.currency)}
+                          </span>
                         ) : debtInfo.settledViaLedger ? (
                           <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
-                            تسویه (واریزی فاکتور)
+                            تسویه از صورتحساب
                           </span>
                         ) : null}
                       </div>
@@ -1564,7 +1550,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 <th className="py-3 px-3 font-bold">خریدار / مشتری</th>
                 <th className="py-3 px-3 font-bold">ثبت‌کننده</th>
                 <th className="py-3 px-3 font-bold">تاریخ</th>
-                <th className="py-3 px-3 font-bold text-left">{isWarehouse ? 'تعداد اقلام' : 'مبلغ کل و وضعیت / مانده'}</th>
+                <th className="py-3 px-3 font-bold text-left">{isWarehouse ? 'تعداد اقلام' : 'مبلغ کل و وضعیت'}</th>
                 <th className="py-3 px-3 font-bold text-center w-36">عملیات</th>
               </tr>
             </thead>
@@ -1681,36 +1667,22 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                               {formatPrice(inv.finalTotal, settings.currency)}
                             </span>
                             {!isPaid ? (
-                              <div className="space-y-0.5">
-                                {debtInfo.effectivePaid > 0 && (
-                                  <span
-                                    className="text-[9.5px] text-emerald-700 dark:text-emerald-300 font-bold block font-mono"
-                                    title={
-                                      debtInfo.settledViaLedger
-                                        ? `مجموع واریزی‌های همین فاکتور (شامل ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی ثبت‌شده در صورتحساب بابت همین فاکتور)`
-                                        : 'مجموع واریزی‌های ثبت‌شده برای همین فاکتور'
-                                    }
-                                  >
-                                    واریزی: {formatPrice(debtInfo.effectivePaid, settings.currency)}
-                                  </span>
-                                )}
-                                <span
-                                  className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block font-mono"
-                                  title={
-                                    debtInfo.settledViaLedger
-                                      ? `مانده بر اساس واریزی‌های همین فاکتور (با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی لینک‌شده به این فاکتور)`
-                                      : 'مانده بر اساس واریزی‌های همین فاکتور'
-                                  }
-                                >
-                                  مانده: {formatPrice(remainingDebt, settings.currency)}
-                                </span>
-                              </div>
+                              <span
+                                className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block font-mono"
+                                title={
+                                  debtInfo.settledViaLedger
+                                    ? `مانده بر اساس صورتحساب مشتری (با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} از واریزی‌ها/تهاتر حساب)`
+                                    : 'مانده بر اساس صورتحساب مشتری'
+                                }
+                              >
+                                مانده: {formatPrice(remainingDebt, settings.currency)}
+                              </span>
                             ) : debtInfo.settledViaLedger ? (
                               <span
                                 className="text-[9.5px] text-emerald-700/90 dark:text-emerald-300/90 font-medium block"
-                                title={`تسویه‌شده بر اساس واریزی‌های ثبت‌شده برای همین فاکتور (${formatPrice(debtInfo.ledgerAllocated, settings.currency)} در صورتحساب)`}
+                                title={`تسویه‌شده با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} از گردش صورتحساب مشتری`}
                               >
-                                تسویه (واریزی فاکتور)
+                                تسویه از صورتحساب
                               </span>
                             ) : null}
                           </div>
@@ -1725,8 +1697,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                             title={
                               debtInfo.settledViaLedger
                                 ? isPaid
-                                  ? `تسویه شده با واریزی‌های ثبت‌شده برای همین فاکتور (${formatPrice(debtInfo.ledgerAllocated, settings.currency)})`
-                                  : `بخشی از فاکتور با واریزی‌های ثبت‌شده برای همین فاکتور پوشش داده شده است (${formatPrice(debtInfo.ledgerAllocated, settings.currency)})`
+                                  ? `تسویه شده از طریق گردش صورتحساب مشتری (${formatPrice(debtInfo.ledgerAllocated, settings.currency)})`
+                                  : `بخشی از فاکتور از طریق صورتحساب مشتری پوشش داده شده است (${formatPrice(debtInfo.ledgerAllocated, settings.currency)})`
                                 : undefined
                             }
                           >
@@ -1890,7 +1862,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               if (modalDebtInfo.ledgerAllocated <= 0) return null;
               return (
                 <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 text-[11px] font-bold text-sky-900 dark:text-sky-200 leading-relaxed">
-                  مبلغ {formatPrice(modalDebtInfo.ledgerAllocated, settings.currency)} واریزی مرتبط با همین فاکتور در صورتحساب مشتری «{paymentModalInvoice.customerName}» ثبت شده است؛ مانده با احتساب آن: {formatPrice(modalDebtInfo.remainingDebt, settings.currency)}.
+                  مبلغ {formatPrice(modalDebtInfo.ledgerAllocated, settings.currency)} از این فاکتور از طریق گردش صورتحساب مشتری «{paymentModalInvoice.customerName}» پوشش داده شده است؛ مانده واقعی طبق صورتحساب: {formatPrice(modalDebtInfo.remainingDebt, settings.currency)}.
                 </div>
               );
             })()}

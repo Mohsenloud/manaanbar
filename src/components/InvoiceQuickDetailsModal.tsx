@@ -98,7 +98,11 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
     invoice.invoiceNumber?.toUpperCase().startsWith('PRE') ||
     (invoice.type as string) === 'proforma'
   );
-  const remainingDebt = Math.max(0, invoice.finalTotal - (isPaid ? invoice.finalTotal : (invoice.paidAmount || 0)));
+  const historyPaidSum = Array.isArray(invoice.paymentHistory)
+    ? invoice.paymentHistory.reduce((sum, p) => sum + Math.max(0, Number(p?.amount) || 0), 0)
+    : 0;
+  const effectiveDirectPaid = Math.max(Number(invoice.paidAmount) || 0, historyPaidSum);
+  const remainingDebt = Math.max(0, invoice.finalTotal - (isPaid ? invoice.finalTotal : effectiveDirectPaid));
   const totalItemCount = invoice.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 
   return (
@@ -337,10 +341,10 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                   <span className="text-slate-500 dark:text-slate-400">مبلغ کل فاکتور:</span>
                   <span className="font-bold font-mono text-slate-900 dark:text-slate-100 text-sm">{formatPrice(invoice.finalTotal, settings.currency)}</span>
                 </div>
-                {(invoice.paidAmount > 0 || isPaid) && (
+                {(effectiveDirectPaid > 0 || isPaid) && (
                   <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-300 font-bold">
                     <span>پرداخت‌شده تا کنون:</span>
-                    <span className="font-mono">{formatPrice(isPaid ? invoice.finalTotal : invoice.paidAmount, settings.currency)}</span>
+                    <span className="font-mono">{formatPrice(isPaid ? invoice.finalTotal : effectiveDirectPaid, settings.currency)}</span>
                   </div>
                 )}
                 {!isPaid && (

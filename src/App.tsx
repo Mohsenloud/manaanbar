@@ -3364,6 +3364,9 @@ export default function App() {
           <InvoicesList
             invoices={invoices}
             products={products}
+            customers={customers}
+            customerTransactions={customerTransactions}
+            purchaseInvoices={purchaseInvoices}
             settings={settings}
             currentUser={currentUser || undefined}
             onViewInvoice={(inv) => setViewingInvoice(inv)}

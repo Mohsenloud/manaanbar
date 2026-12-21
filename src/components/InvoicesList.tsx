@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Invoice, StoreSettings, AppUser, Product, Customer, PaymentMethod } from '../types';
+import { Invoice, StoreSettings, AppUser, Product, Customer, CustomerTransaction, PurchaseInvoice, PaymentMethod } from '../types';
 import { formatPrice, toPersianDigits, formatNumber, getInvoiceDaysAge } from '../utils/jalali';
 import { exportInvoicesToCsv } from '../utils/csvExport';
 import { exportInvoicesListToExcel } from '../utils/excelHelper';
 import { StorageService } from '../utils/storage';
+import { computeSalesInvoicesDebtMap, SalesInvoiceDebtSummary } from '../utils/salesDebtHelper';
 import { canUserSettleInvoice, isReadOnlyUser } from '../utils/permissions';
 import { sendProformaFollowUpReminder } from '../utils/telegramService';
 import { isServiceItem } from '../utils/serviceHelper';
@@ -58,6 +59,9 @@ import {
 interface InvoicesListProps {
   invoices: Invoice[];
   products?: Product[];
+  customers?: Customer[];
+  customerTransactions?: CustomerTransaction[];
+  purchaseInvoices?: PurchaseInvoice[];
   settings: StoreSettings;
   currentUser?: AppUser;
   onViewInvoice: (invoice: Invoice) => void;
@@ -95,6 +99,9 @@ type SortOption = 'date-desc' | 'date-asc' | 'total-desc' | 'total-asc' | 'debt-
 export const InvoicesList: React.FC<InvoicesListProps> = ({
   invoices,
   products = [],
+  customers: customersProp,
+  customerTransactions: customerTransactionsProp,
+  purchaseInvoices: purchaseInvoicesProp,
   settings,
   currentUser,
   onViewInvoice,
@@ -257,7 +264,15 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
   // Customer Excel Export Modal
   const [isCustomerExportModalOpen, setIsCustomerExportModalOpen] = useState(false);
   const [customerExportSelected, setCustomerExportSelected] = useState<Customer | null>(null);
-  const [customersList, setCustomersList] = useState<Customer[]>(() => StorageService.getCustomers());
+  const [customersList, setCustomersList] = useState<Customer[]>(() =>
+    customersProp ?? StorageService.getCustomers()
+  );
+  const [transactionsList, setTransactionsList] = useState<CustomerTransaction[]>(() =>
+    customerTransactionsProp ?? StorageService.getCustomerTransactions()
+  );
+  const [purchaseInvoicesList, setPurchaseInvoicesList] = useState<PurchaseInvoice[]>(() =>
+    purchaseInvoicesProp ?? StorageService.getPurchaseInvoices()
+  );
 
   // UI declutter states
   const [showStats, setShowStats] = useState(false);
@@ -294,10 +309,58 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
 
   useEffect(() => {
     const unsub = StorageService.subscribe(() => {
-      setCustomersList(StorageService.getCustomers());
+      if (!customersProp) setCustomersList(StorageService.getCustomers());
+      if (!customerTransactionsProp) setTransactionsList(StorageService.getCustomerTransactions());
+      if (!purchaseInvoicesProp) setPurchaseInvoicesList(StorageService.getPurchaseInvoices());
     });
     return () => unsub();
-  }, []);
+  }, [customersProp, customerTransactionsProp, purchaseInvoicesProp]);
+
+  const effectiveCustomers = customersProp ?? customersList;
+  const effectiveTransactions = customerTransactionsProp ?? transactionsList;
+  const effectivePurchaseInvoices = purchaseInvoicesProp ?? purchaseInvoicesList;
+
+  // Reconcile every invoice's remaining debt & effective status against the customer statement
+  const salesDebtMap = useMemo(
+    () =>
+      computeSalesInvoicesDebtMap(
+        invoices,
+        effectiveCustomers,
+        effectiveTransactions,
+        effectivePurchaseInvoices
+      ),
+    [invoices, effectiveCustomers, effectiveTransactions, effectivePurchaseInvoices]
+  );
+
+  const getInvoiceDebtInfo = (inv: Invoice): SalesInvoiceDebtSummary => {
+    const found = salesDebtMap.get(inv.id);
+    if (found) return found;
+    const finalTotal = Math.max(0, Number(inv.finalTotal) || 0);
+    const rawPaid = Math.max(0, Number(inv.paidAmount) || 0);
+    const historySum = Array.isArray(inv.paymentHistory)
+      ? inv.paymentHistory.reduce((sum, p) => sum + Math.max(0, Number(p?.amount) || 0), 0)
+      : 0;
+    const paidBasis = Math.max(rawPaid, historySum);
+    const directPaid =
+      inv.paymentStatus === 'paid'
+        ? Math.max(finalTotal, paidBasis)
+        : Math.min(finalTotal, paidBasis);
+    const remainingDebt =
+      inv.paymentStatus === 'paid' ? 0 : Math.max(0, finalTotal - directPaid);
+    return {
+      invoiceId: inv.id,
+      finalTotal,
+      directPaid,
+      ledgerAllocated: 0,
+      effectivePaid: Math.min(finalTotal, directPaid),
+      remainingDebt,
+      effectivePaymentStatus:
+        remainingDebt <= 0 ? 'paid' : directPaid > 0 ? 'partial' : 'unpaid',
+      customerNetBalance: remainingDebt,
+      settledViaLedger: false,
+      isProforma: Boolean(inv.isProforma),
+    };
+  };
 
   // Counts for document types
   const regularInvoicesCount = useMemo(() => invoices.filter((i) => !i.isProforma).length, [invoices]);
@@ -306,18 +369,19 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
     return invoices.filter((i) => i.isProforma && !i.convertedAt && getInvoiceDaysAge(i.date, i.createdAt) >= 7).length;
   }, [invoices]);
 
-  // Counts for payment statuses
+  // Counts for payment statuses (reconciled with customer statement)
   const statusCounts = useMemo(() => {
     let paid = 0;
     let partial = 0;
     let unpaid = 0;
     invoices.forEach((inv) => {
-      if (inv.paymentStatus === 'paid') paid++;
-      else if (inv.paymentStatus === 'partial') partial++;
+      const effStatus = getInvoiceDebtInfo(inv).effectivePaymentStatus;
+      if (effStatus === 'paid') paid++;
+      else if (effStatus === 'partial') partial++;
       else unpaid++;
     });
     return { all: invoices.length, paid, partial, unpaid };
-  }, [invoices]);
+  }, [invoices, salesDebtMap]);
 
   // Unique creators list for filtering
   const availableCreators = useMemo(() => {
@@ -352,7 +416,9 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
           ? !!inv.isProforma
           : !inv.isProforma;
 
-      const matchesStatus = statusFilter === 'all' || inv.paymentStatus === statusFilter;
+      const matchesStatus =
+        statusFilter === 'all' ||
+        getInvoiceDebtInfo(inv).effectivePaymentStatus === statusFilter;
 
       const matchesCreator =
         creatorFilter === 'all' ||
@@ -373,8 +439,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
         case 'total-asc':
           return a.finalTotal - b.finalTotal;
         case 'debt-desc': {
-          const debtA = Math.max(0, a.finalTotal - (a.paymentStatus === 'paid' ? a.finalTotal : (a.paidAmount || 0)));
-          const debtB = Math.max(0, b.finalTotal - (b.paymentStatus === 'paid' ? b.finalTotal : (b.paidAmount || 0)));
+          const debtA = getInvoiceDebtInfo(a).remainingDebt;
+          const debtB = getInvoiceDebtInfo(b).remainingDebt;
           return debtB - debtA;
         }
         case 'customer-asc':
@@ -383,58 +449,60 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
           return 0;
       }
     });
-  }, [invoices, searchQuery, docTypeFilter, statusFilter, creatorFilter, sortBy]);
+  }, [invoices, salesDebtMap, searchQuery, docTypeFilter, statusFilter, creatorFilter, sortBy]);
 
-  // Filtered totals
+  // Filtered totals (reconciled with customer statement)
   const filteredSummary = useMemo(() => {
     const totalAmount = filteredInvoices.reduce((sum, inv) => sum + inv.finalTotal, 0);
     const totalCollected = filteredInvoices.reduce((sum, inv) => {
-      if (inv.paymentStatus === 'paid') return sum + inv.finalTotal;
-      if (inv.paymentStatus === 'partial') return sum + (inv.paidAmount || 0);
-      return sum;
+      return sum + getInvoiceDebtInfo(inv).effectivePaid;
     }, 0);
-    const totalDebt = Math.max(0, totalAmount - totalCollected);
+    const totalDebt = filteredInvoices.reduce((sum, inv) => {
+      return sum + getInvoiceDebtInfo(inv).remainingDebt;
+    }, 0);
     return { totalAmount, totalCollected, totalDebt };
-  }, [filteredInvoices]);
+  }, [filteredInvoices, salesDebtMap]);
 
-  // Overall KPI calculations (excluding proformas)
+  // Overall KPI calculations (excluding proformas, reconciled with customer statement)
   const regularInvoices = useMemo(() => invoices.filter((inv) => !inv.isProforma), [invoices]);
   const regularStatusCounts = useMemo(() => {
     let paid = 0;
     let partial = 0;
     let unpaid = 0;
     regularInvoices.forEach((inv) => {
-      if (inv.paymentStatus === 'paid') paid++;
-      else if (inv.paymentStatus === 'partial') partial++;
+      const effStatus = getInvoiceDebtInfo(inv).effectivePaymentStatus;
+      if (effStatus === 'paid') paid++;
+      else if (effStatus === 'partial') partial++;
       else unpaid++;
     });
     return { paid, partial, unpaid };
-  }, [regularInvoices]);
+  }, [regularInvoices, salesDebtMap]);
   const totalSalesVolume = useMemo(
     () => regularInvoices.reduce((sum, inv) => sum + inv.finalTotal, 0),
     [regularInvoices]
   );
   const totalReceivedCash = useMemo(() => {
     return regularInvoices.reduce((sum, inv) => {
-      if (inv.paymentStatus === 'paid') return sum + inv.finalTotal;
-      if (inv.paymentStatus === 'partial') {
-        return sum + Math.min(inv.finalTotal, Math.max(0, inv.paidAmount || 0));
-      }
-      return sum;
+      return sum + getInvoiceDebtInfo(inv).effectivePaid;
     }, 0);
-  }, [regularInvoices]);
-  const totalPendingDebt = Math.max(0, totalSalesVolume - totalReceivedCash);
+  }, [regularInvoices, salesDebtMap]);
+  const totalPendingDebt = useMemo(() => {
+    return regularInvoices.reduce((sum, inv) => {
+      return sum + getInvoiceDebtInfo(inv).remainingDebt;
+    }, 0);
+  }, [regularInvoices, salesDebtMap]);
 
-  // Debtor customers for bulk payment settlement
+  // Debtor customers for bulk payment settlement (based on customer statement balance)
   const debtorCustomers = useMemo(() => {
     const debtMap = new Map<string, { customer: Customer; debt: number; count: number }>();
     invoices.forEach((inv) => {
-      if (inv.isProforma || inv.paymentStatus === 'paid') return;
-      const remaining = Math.max(0, inv.finalTotal - (inv.paidAmount || 0));
+      if (inv.isProforma) return;
+      const debtInfo = getInvoiceDebtInfo(inv);
+      const remaining = debtInfo.remainingDebt;
       if (remaining <= 0) return;
       const key = inv.customerId || inv.customerName.trim().toLowerCase();
       if (!debtMap.has(key)) {
-        let matchedCust = customersList.find(
+        let matchedCust = effectiveCustomers.find(
           (c) => c.id === inv.customerId || c.name.trim().toLowerCase() === inv.customerName.trim().toLowerCase()
         );
         if (!matchedCust) {
@@ -453,7 +521,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
       }
     });
     return Array.from(debtMap.values()).sort((a, b) => b.debt - a.debt);
-  }, [invoices, customersList]);
+  }, [invoices, effectiveCustomers, salesDebtMap]);
 
   // Permission checks
   const canCreate = !isReadOnly && (!currentUser || currentUser.role === 'admin' || Boolean(currentUser.permissions.canCreateInvoice));
@@ -1316,9 +1384,10 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
           ) : (
             paginateArray(filteredInvoices, currentPage, pageSize).map((inv, index) => {
               const globalIndex = pageSize > 0 ? (currentPage - 1) * pageSize + index : index;
-              const isPaid = inv.paymentStatus === 'paid';
-              const isPartial = inv.paymentStatus === 'partial';
-              const remainingDebt = Math.max(0, inv.finalTotal - (inv.paidAmount || 0));
+              const debtInfo = getInvoiceDebtInfo(inv);
+              const isPaid = debtInfo.effectivePaymentStatus === 'paid';
+              const isPartial = debtInfo.effectivePaymentStatus === 'partial';
+              const remainingDebt = debtInfo.remainingDebt;
 
               return (
                 <div
@@ -1411,11 +1480,36 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                         <span className="font-black font-mono text-slate-800 dark:text-slate-100 whitespace-nowrap">
                           {formatPrice(inv.finalTotal, settings.currency)}
                         </span>
-                        {!isPaid && (
-                          <span className="text-[10.5px] text-rose-600 dark:text-rose-400 font-bold font-mono whitespace-nowrap">
-                            مانده: {formatPrice(remainingDebt, settings.currency)}
+                        {!isPaid ? (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono">
+                            {debtInfo.effectivePaid > 0 && (
+                              <span
+                                className="text-emerald-700 dark:text-emerald-300 font-bold whitespace-nowrap"
+                                title={
+                                  debtInfo.settledViaLedger
+                                    ? `مجموع واریزی‌های ثبت‌شده برای همین فاکتور (شامل ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی لینک‌شده به این فاکتور)`
+                                    : 'مجموع واریزی‌های ثبت‌شده برای همین فاکتور'
+                                }
+                              >
+                                واریزی: {formatPrice(debtInfo.effectivePaid, settings.currency)}
+                              </span>
+                            )}
+                            <span
+                              className="text-rose-600 dark:text-rose-400 font-bold whitespace-nowrap"
+                              title={
+                                debtInfo.settledViaLedger
+                                  ? `مانده بر اساس واریزی‌های همین فاکتور (با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی ثبت‌شده برای این فاکتور)`
+                                  : 'مانده بر اساس واریزی‌های ثبت‌شده برای همین فاکتور'
+                              }
+                            >
+                              مانده: {formatPrice(remainingDebt, settings.currency)}
+                            </span>
+                          </div>
+                        ) : debtInfo.settledViaLedger ? (
+                          <span className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
+                            تسویه (واریزی فاکتور)
                           </span>
-                        )}
+                        ) : null}
                       </div>
                     )}
                   </div>
@@ -1470,7 +1564,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 <th className="py-3 px-3 font-bold">خریدار / مشتری</th>
                 <th className="py-3 px-3 font-bold">ثبت‌کننده</th>
                 <th className="py-3 px-3 font-bold">تاریخ</th>
-                <th className="py-3 px-3 font-bold text-left">{isWarehouse ? 'تعداد اقلام' : 'مبلغ کل و وضعیت'}</th>
+                <th className="py-3 px-3 font-bold text-left">{isWarehouse ? 'تعداد اقلام' : 'مبلغ کل و وضعیت / مانده'}</th>
                 <th className="py-3 px-3 font-bold text-center w-36">عملیات</th>
               </tr>
             </thead>
@@ -1485,8 +1579,10 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               ) : (
                 paginateArray(filteredInvoices, currentPage, pageSize).map((inv, index) => {
                   const globalIndex = pageSize > 0 ? (currentPage - 1) * pageSize + index : index;
-                  const isPaid = inv.paymentStatus === 'paid';
-                  const isPartial = inv.paymentStatus === 'partial';
+                  const debtInfo = getInvoiceDebtInfo(inv);
+                  const isPaid = debtInfo.effectivePaymentStatus === 'paid';
+                  const isPartial = debtInfo.effectivePaymentStatus === 'partial';
+                  const remainingDebt = debtInfo.remainingDebt;
 
                   return (
                     <tr 
@@ -1584,11 +1680,39 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                             <span className="font-black text-slate-900 dark:text-slate-100 text-xs font-mono block">
                               {formatPrice(inv.finalTotal, settings.currency)}
                             </span>
-                            {!isPaid && (
-                              <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block font-mono">
-                                مانده: {formatPrice(Math.max(0, inv.finalTotal - (inv.paidAmount || 0)), settings.currency)}
+                            {!isPaid ? (
+                              <div className="space-y-0.5">
+                                {debtInfo.effectivePaid > 0 && (
+                                  <span
+                                    className="text-[9.5px] text-emerald-700 dark:text-emerald-300 font-bold block font-mono"
+                                    title={
+                                      debtInfo.settledViaLedger
+                                        ? `مجموع واریزی‌های همین فاکتور (شامل ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی ثبت‌شده در صورتحساب بابت همین فاکتور)`
+                                        : 'مجموع واریزی‌های ثبت‌شده برای همین فاکتور'
+                                    }
+                                  >
+                                    واریزی: {formatPrice(debtInfo.effectivePaid, settings.currency)}
+                                  </span>
+                                )}
+                                <span
+                                  className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block font-mono"
+                                  title={
+                                    debtInfo.settledViaLedger
+                                      ? `مانده بر اساس واریزی‌های همین فاکتور (با کسر ${formatPrice(debtInfo.ledgerAllocated, settings.currency)} واریزی لینک‌شده به این فاکتور)`
+                                      : 'مانده بر اساس واریزی‌های همین فاکتور'
+                                  }
+                                >
+                                  مانده: {formatPrice(remainingDebt, settings.currency)}
+                                </span>
+                              </div>
+                            ) : debtInfo.settledViaLedger ? (
+                              <span
+                                className="text-[9.5px] text-emerald-700/90 dark:text-emerald-300/90 font-medium block"
+                                title={`تسویه‌شده بر اساس واریزی‌های ثبت‌شده برای همین فاکتور (${formatPrice(debtInfo.ledgerAllocated, settings.currency)} در صورتحساب)`}
+                              >
+                                تسویه (واریزی فاکتور)
                               </span>
-                            )}
+                            ) : null}
                           </div>
                           <span
                             className={`px-2 py-0.5 rounded-full font-bold text-[10px] border shrink-0 ${
@@ -1598,6 +1722,13 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                                 ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/70'
                                 : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800/70'
                             }`}
+                            title={
+                              debtInfo.settledViaLedger
+                                ? isPaid
+                                  ? `تسویه شده با واریزی‌های ثبت‌شده برای همین فاکتور (${formatPrice(debtInfo.ledgerAllocated, settings.currency)})`
+                                  : `بخشی از فاکتور با واریزی‌های ثبت‌شده برای همین فاکتور پوشش داده شده است (${formatPrice(debtInfo.ledgerAllocated, settings.currency)})`
+                                : undefined
+                            }
                           >
                             {isPaid ? 'تسویه' : isPartial ? 'بیعانه' : 'نسیه'}
                           </span>
@@ -1754,6 +1885,15 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 </span>
               </div>
             </div>
+            {(() => {
+              const modalDebtInfo = getInvoiceDebtInfo(paymentModalInvoice);
+              if (modalDebtInfo.ledgerAllocated <= 0) return null;
+              return (
+                <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 text-[11px] font-bold text-sky-900 dark:text-sky-200 leading-relaxed">
+                  مبلغ {formatPrice(modalDebtInfo.ledgerAllocated, settings.currency)} واریزی مرتبط با همین فاکتور در صورتحساب مشتری «{paymentModalInvoice.customerName}» ثبت شده است؛ مانده با احتساب آن: {formatPrice(modalDebtInfo.remainingDebt, settings.currency)}.
+                </div>
+              );
+            })()}
 
             {/* Previous recorded payments list */}
             {modalHistory.length > 0 && (

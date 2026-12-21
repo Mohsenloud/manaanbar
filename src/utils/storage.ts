@@ -5443,30 +5443,48 @@ export const StorageService = {
     const cleanInfo = String(data?.vehicleInfo || '').trim();
     const cleanDriver = String(data?.driverName || '').trim();
     const cleanPhone = String(data?.driverPhone || '').trim();
+    const normInfo = cleanInfo.toLowerCase();
+    const normDriver = cleanDriver.toLowerCase();
+    const normPhone = cleanPhone.replace(/\D/g, '');
 
-    // جستجوی خودروی مشابه بر اساس آی‌دی یا متن مشخصات ماشین
+    // Match by id, or by vehicleInfo (+ driverName), or for driver-only entries by driverName (+ phone)
     const existingIdx = data?.id
       ? list.findIndex((v) => v.id === data.id)
-      : list.findIndex((v) => String(v?.vehicleInfo || '').trim() === cleanInfo && (!cleanDriver || String(v?.driverName || '') === cleanDriver));
+      : normInfo
+      ? list.findIndex((v) => {
+          const vInfo = String(v?.vehicleInfo || '').trim().toLowerCase();
+          const vDriver = String(v?.driverName || '').trim().toLowerCase();
+          return vInfo === normInfo && (!normDriver || !vDriver || vDriver === normDriver);
+        })
+      : normDriver
+      ? list.findIndex((v) => {
+          const vDriver = String(v?.driverName || '').trim().toLowerCase();
+          const vPhone = String(v?.driverPhone || '').replace(/\D/g, '');
+          return vDriver === normDriver && (!normPhone || !vPhone || vPhone === normPhone);
+        })
+      : -1;
 
     let savedVehicle: SavedVehicle;
 
     if (existingIdx !== -1) {
+      const existing = list[existingIdx];
       savedVehicle = {
-        ...list[existingIdx],
-        vehicleType: data?.vehicleType || list[existingIdx].vehicleType || 'وانت باربری',
-        vehicleInfo: cleanInfo || list[existingIdx].vehicleInfo || '',
-        driverName: cleanDriver || list[existingIdx].driverName || '',
-        driverPhone: cleanPhone || list[existingIdx].driverPhone || '',
-        plateNumber: data?.plateNumber?.trim() || list[existingIdx].plateNumber || '',
-        colorDesc: data?.colorDesc?.trim() || list[existingIdx].colorDesc || '',
-        notes: data?.notes?.trim() || list[existingIdx].notes || '',
+        ...existing,
+        vehicleType: data?.vehicleType || existing.vehicleType || 'وانت باربری',
+        vehicleInfo: cleanInfo || existing.vehicleInfo || '',
+        driverName: cleanDriver || existing.driverName || '',
+        driverPhone: cleanPhone || existing.driverPhone || '',
+        plateNumber: data?.plateNumber?.trim() || existing.plateNumber || '',
+        colorDesc: data?.colorDesc?.trim() || existing.colorDesc || '',
+        notes: data?.notes?.trim() || existing.notes || '',
       };
-      list[existingIdx] = savedVehicle;
+      // Move recently used driver/vehicle to the top for fast selection
+      list.splice(existingIdx, 1);
+      list.unshift(savedVehicle);
     } else {
       savedVehicle = {
         id: data?.id || `veh-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        vehicleType: data?.vehicleType || 'وانت باربری',
+        vehicleType: data?.vehicleType || (cleanInfo ? 'وانت باربری' : 'راننده / تحویل‌گیرنده'),
         vehicleInfo: cleanInfo,
         driverName: cleanDriver,
         driverPhone: cleanPhone,
@@ -5482,12 +5500,12 @@ export const StorageService = {
     this.logActivity({
       category: 'warehouse',
       actionType: existingIdx !== -1 ? 'edit_vehicle' : 'create_vehicle',
-      actionTitle: existingIdx !== -1 ? 'ویرایش مشخصات خودرو ناوگان' : 'ثبت خودرو جدید در ناوگان',
-      details: `${existingIdx !== -1 ? 'ویرایش' : 'ثبت'} خودرو «${savedVehicle.vehicleInfo}»${savedVehicle.driverName ? ` — راننده: ${savedVehicle.driverName}` : ''}${savedVehicle.plateNumber ? ` — پلاک: ${savedVehicle.plateNumber}` : ''}`,
+      actionTitle: existingIdx !== -1 ? 'ویرایش مشخصات راننده / خودرو' : 'ثبت راننده / خودرو جدید',
+      details: `${existingIdx !== -1 ? 'ویرایش' : 'ثبت'} ${savedVehicle.driverName ? `راننده «${savedVehicle.driverName}»` : 'خودرو'}${savedVehicle.vehicleInfo ? ` — ${savedVehicle.vehicleInfo}` : ''}${savedVehicle.plateNumber ? ` — پلاک: ${savedVehicle.plateNumber}` : ''}`,
       severity: existingIdx !== -1 ? 'warning' : 'info',
       entityType: 'vehicle',
       entityId: savedVehicle.id,
-      entityLabel: savedVehicle.vehicleInfo || savedVehicle.plateNumber || savedVehicle.id,
+      entityLabel: savedVehicle.driverName || savedVehicle.vehicleInfo || savedVehicle.plateNumber || savedVehicle.id,
       metadata: {
         vehicleType: savedVehicle.vehicleType || null,
         driverName: savedVehicle.driverName || null,
@@ -5560,7 +5578,7 @@ export const StorageService = {
     return this.getDeletedTombstones();
   },
 
-  // دریافت تمام خودروهای ثبت‌شده در حواله‌های خروج (هم ناوگان ذخیره‌شده و هم سوابق تحویل فاکتورها، به استثنای موارد حذف‌شده)
+  // دریافت تمام خودروها و رانندگان ثبت‌شده در حواله‌های خروج (هم ناوگان ذخیره‌شده و هم سوابق تحویل فاکتورها، به استثنای موارد حذف‌شده)
   getExitSlipVehicles(): Array<SavedVehicle & { sourceLabel?: string }> {
     try {
       const tombstones = this.getDeletedTombstones();
@@ -5582,35 +5600,74 @@ export const StorageService = {
         sourceLabel: 'ناوگان ثبت‌شده',
       }));
 
-      // همچنین بررسی تمام حواله‌های خروج ثبت‌شده در فاکتورهای فروش
+      // همچنین بررسی تمام حواله‌های خروج (و مراحل تحویل) ثبت‌شده در فاکتورهای فروش
       const invoices = this.getInvoices() || [];
-      const seenInfo = new Set(fleet.map((v) => String(v.vehicleInfo || '').trim().toLowerCase()));
+      const seenInfo = new Set(
+        fleet.map((v) => String(v.vehicleInfo || '').trim().toLowerCase()).filter(Boolean)
+      );
+      const seenDrivers = new Set(
+        fleet.map((v) => String(v.driverName || '').trim().toLowerCase()).filter(Boolean)
+      );
+
+      const maybePushDeliveryRecord = (
+        customId: string,
+        rawVehicleInfo: string | undefined,
+        rawDriverName: string | undefined,
+        rawDriverPhone: string | undefined,
+        createdAt: string,
+        sourceLabel: string
+      ) => {
+        const vInfo = String(rawVehicleInfo || '').trim();
+        const dName = String(rawDriverName || '').trim();
+        if (!vInfo && !dName) return;
+        const vKey = vInfo.toLowerCase();
+        const dKey = dName.toLowerCase();
+        if (vehDelSet.has(customId)) return;
+        if (vKey && (vehDelSet.has(`info::${vKey}`) || vehDelSet.has(vKey))) return;
+
+        if (vKey) {
+          if (seenInfo.has(vKey)) return;
+          seenInfo.add(vKey);
+          if (dKey) seenDrivers.add(dKey);
+        } else {
+          if (seenDrivers.has(dKey)) return;
+          seenDrivers.add(dKey);
+        }
+
+        result.push({
+          id: customId,
+          vehicleType: vInfo ? 'وانت / خودرو تحویل' : 'راننده / تحویل‌گیرنده',
+          vehicleInfo: vInfo,
+          driverName: dName,
+          driverPhone: String(rawDriverPhone || '').trim(),
+          createdAt,
+          sourceLabel,
+        });
+      };
 
       invoices.forEach((inv) => {
         const exitSlip = inv.exitSlip;
-        if (exitSlip && exitSlip.vehicleInfo && String(exitSlip.vehicleInfo).trim()) {
-          const key = String(exitSlip.vehicleInfo).trim().toLowerCase();
-          const customId = `inv-veh-${inv.id}`;
-          const infoKey = `info::${key}`;
-
-          // اگر توسط کاربر حذف شده باشد، نمایش داده نشود
-          if (vehDelSet.has(customId) || vehDelSet.has(infoKey) || vehDelSet.has(key)) {
-            return;
-          }
-
-          if (!seenInfo.has(key)) {
-            seenInfo.add(key);
-            result.push({
-              id: customId,
-              vehicleType: 'وانت / خودرو تحویل',
-              vehicleInfo: String(exitSlip.vehicleInfo).trim(),
-              driverName: exitSlip.receiverName || inv.customerName || '',
-              driverPhone: exitSlip.receiverPhone || inv.customerPhone || '',
-              createdAt: exitSlip.deliveredAt || inv.date,
-              sourceLabel: `حواله خروج فاکتور ${inv.invoiceNumber}`,
-            });
-          }
+        if (!exitSlip) return;
+        if (Array.isArray(exitSlip.deliveryBatches)) {
+          exitSlip.deliveryBatches.forEach((batch, idx) => {
+            maybePushDeliveryRecord(
+              `inv-veh-${inv.id}-b-${batch.id || idx}`,
+              batch.vehicleInfo,
+              batch.receiverName,
+              batch.receiverPhone,
+              batch.deliveredAt || inv.date,
+              `حواله خروج فاکتور ${inv.invoiceNumber}`
+            );
+          });
         }
+        maybePushDeliveryRecord(
+          `inv-veh-${inv.id}`,
+          exitSlip.vehicleInfo,
+          exitSlip.receiverName,
+          exitSlip.receiverPhone,
+          exitSlip.deliveredAt || inv.date,
+          `حواله خروج فاکتور ${inv.invoiceNumber}`
+        );
       });
 
       return result;

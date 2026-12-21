@@ -197,13 +197,18 @@ export const ServerSyncManager: React.FC<ServerSyncManagerProps> = ({
   };
 
   const handleSaveConfig = async () => {
+    const trimmedSecret = syncSecretInput.trim();
+    if (trimmedSecret && trimmedSecret.length < 8) {
+      notify('error', 'کلید امنیتی مشترک دو سرور باید حداقل ۸ کاراکتر باشد.');
+      return;
+    }
     setSavingConfig(true);
     try {
       const res = await saveServerSyncConfig({
         serverLabel: serverLabel.trim() || 'سرور فعلی',
         nodeRole,
         peerUrl: peerUrl.trim(),
-        syncSecret: syncSecretInput.trim() || undefined,
+        syncSecret: trimmedSecret || undefined,
         autoSyncEnabled,
         autoSyncIntervalMinutes,
         autoSyncDirection,
@@ -211,7 +216,12 @@ export const ServerSyncManager: React.FC<ServerSyncManagerProps> = ({
       if (res.success && res.config) {
         setNodeConfig(res.config);
         setSyncSecretInput('');
-        notify('success', res.message || 'تنظیمات همگام‌سازی ذخیره شد.');
+        setPeerTestResult(null);
+        if (!res.config.syncSecretConfigured) {
+          notify('error', 'تنظیمات ذخیره شد، اما کلید امنیتی همگام‌سازی (حداقل ۸ کاراکتر) هنوز تنظیم نشده است.');
+        } else {
+          notify('success', res.message || 'تنظیمات همگام‌سازی ذخیره شد.');
+        }
       } else {
         notify('error', res.message || 'خطا در ذخیره تنظیمات.');
       }
@@ -244,12 +254,21 @@ export const ServerSyncManager: React.FC<ServerSyncManagerProps> = ({
   };
 
   const handleTestPeer = async () => {
+    const trimmedSecret = syncSecretInput.trim();
+    if (trimmedSecret && trimmedSecret.length < 8) {
+      notify('error', 'کلید امنیتی مشترک دو سرور باید حداقل ۸ کاراکتر باشد.');
+      return;
+    }
+    if (!trimmedSecret && !nodeConfig?.syncSecretConfigured) {
+      notify('error', 'لطفاً ابتدا کلید امنیتی مشترک (حداقل ۸ کاراکتر) را وارد و ذخیره کنید.');
+      return;
+    }
     setTestingPeer(true);
     setPeerTestResult(null);
     try {
       const res = await testPeerServerConnection({
         peerUrl: peerUrl.trim() || undefined,
-        syncSecret: syncSecretInput.trim() || undefined,
+        syncSecret: trimmedSecret || undefined,
       });
       setPeerTestResult({
         success: res.success,
@@ -607,7 +626,13 @@ export const ServerSyncManager: React.FC<ServerSyncManagerProps> = ({
               <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 کلید امنیتی مشترک دو سرور (SYNC_SECRET)
               </label>
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+              <span
+                className={`text-[10px] font-bold ${
+                  nodeConfig?.syncSecretConfigured
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
                 {nodeConfig?.envSecretActive
                   ? 'اولویت با متغیر محیطی سرور (.env)'
                   : nodeConfig?.syncSecretConfigured
@@ -628,11 +653,21 @@ export const ServerSyncManager: React.FC<ServerSyncManagerProps> = ({
                     ? 'مقدار .env روی این سرور فعال است'
                     : nodeConfig?.syncSecretConfigured
                       ? '•••••••••••• (بدون تغییر)'
-                      : 'یک رمز مشترک قوی وارد کنید'
+                      : 'یک رمز مشترک قوی (حداقل ۸ کاراکتر) وارد کنید'
                 }
                 className="w-full bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-xl pr-9 pl-3 py-2 text-xs text-left font-mono text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500 disabled:opacity-60"
               />
             </div>
+            {nodeConfig?.envSecretTooShort && !nodeConfig?.envSecretActive && (
+              <p className="mt-1.5 text-[11px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
+                مقدار <code className="font-mono">SYNC_SECRET</code> در فایل <code className="font-mono">.env</code> این سرور کمتر از ۸ کاراکتر است و نادیده گرفته شد؛ یک کلید ۸+ کاراکتری اینجا وارد و ذخیره کنید یا فایل <code className="font-mono">.env</code> را اصلاح نمایید.
+              </p>
+            )}
+            {nodeConfig?.storageWritable === false && (
+              <p className="mt-1.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                هشدار مجوز دیسک: پوشه <code className="font-mono">./data</code> روی این سرور قابل نوشتن نیست و تنظیمات/کلید همگام‌سازی ذخیره نمی‌شود. در ترمینال سرور دستور <code className="font-mono" dir="ltr">chown -R 1000:1000 ./data</code> را اجرا کنید.
+              </p>
+            )}
           </div>
 
           {peerTestResult && (

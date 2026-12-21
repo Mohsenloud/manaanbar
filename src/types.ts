@@ -1067,6 +1067,8 @@ export interface ServerSyncNodeConfig {
   peerUrl: string;
   syncSecretConfigured: boolean;
   envSecretActive: boolean;
+  envSecretTooShort?: boolean;
+  storageWritable?: boolean;
   autoSyncEnabled: boolean;
   autoSyncIntervalMinutes: number;
   autoSyncDirection: AutoSyncDirection;

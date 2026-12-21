@@ -338,20 +338,55 @@ export function loadNodeSyncConfig(dataDir: string): StoredNodeSyncConfig {
   return defaults;
 }
 
-export function saveNodeSyncConfig(dataDir: string, cfg: StoredNodeSyncConfig): boolean {
+export function isNodeSyncStorageWritable(dataDir: string): boolean {
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    fs.accessSync(dataDir, fs.constants.W_OK);
+    const filePath = getNodeSyncConfigPath(dataDir);
+    if (fs.existsSync(filePath)) {
+      fs.accessSync(filePath, fs.constants.W_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function saveNodeSyncConfigWithError(
+  dataDir: string,
+  cfg: StoredNodeSyncConfig
+): { ok: boolean; code?: string; error?: string } {
+  let tmp = '';
   try {
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
     const filePath = getNodeSyncConfigPath(dataDir);
-    const tmp = `${filePath}.tmp.${Date.now()}`;
+    tmp = `${filePath}.tmp.${Date.now()}`;
     fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { encoding: 'utf-8', mode: 0o600 });
     fs.renameSync(tmp, filePath);
-    return true;
-  } catch (err) {
+    return { ok: true };
+  } catch (err: any) {
+    if (tmp) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
     console.error('[ServerSync] Failed to save node sync config:', err);
-    return false;
+    return {
+      ok: false,
+      code: typeof err?.code === 'string' ? err.code : undefined,
+      error: err?.message || 'Unknown filesystem error',
+    };
   }
+}
+
+export function saveNodeSyncConfig(dataDir: string, cfg: StoredNodeSyncConfig): boolean {
+  return saveNodeSyncConfigWithError(dataDir, cfg).ok;
 }
 
 export function loadNodeSyncBaseline(dataDir: string): NodeSyncBaseline | null {
@@ -394,10 +429,21 @@ export function saveNodeSyncBaseline(dataDir: string, db: any): boolean {
   }
 }
 
+export function getEnvSyncSecretStatus(): { raw: string; active: boolean; tooShort: boolean } {
+  const raw = String(process.env.SYNC_SECRET || '').trim();
+  return {
+    raw,
+    active: raw.length >= 8,
+    tooShort: raw.length > 0 && raw.length < 8,
+  };
+}
+
 export function getEffectiveSyncSecret(cfg: StoredNodeSyncConfig): string {
-  const envSecret = String(process.env.SYNC_SECRET || '').trim();
-  if (envSecret) return envSecret;
-  return String(cfg.syncSecret || '').trim();
+  const envStatus = getEnvSyncSecretStatus();
+  if (envStatus.active) return envStatus.raw;
+  const savedSecret = String(cfg.syncSecret || '').trim();
+  if (savedSecret.length >= 8) return savedSecret;
+  return savedSecret || envStatus.raw;
 }
 
 export function verifySyncSecretHeader(provided: string, expected: string): boolean {

@@ -23,6 +23,9 @@ import {
 import {
   loadNodeSyncConfig,
   saveNodeSyncConfig,
+  saveNodeSyncConfigWithError,
+  isNodeSyncStorageWritable,
+  getEnvSyncSecretStatus,
   loadNodeSyncBaseline,
   saveNodeSyncBaseline,
   getEffectiveSyncSecret,
@@ -5912,14 +5915,16 @@ const requirePeerSyncAuth: express.RequestHandler = (req, res, next) => {
 };
 
 function sanitizeNodeConfigForClient(cfg: StoredNodeSyncConfig) {
-  const envActive = Boolean(String(process.env.SYNC_SECRET || '').trim());
+  const envStatus = getEnvSyncSecretStatus();
   const effective = getEffectiveSyncSecret(cfg);
   return {
     serverLabel: cfg.serverLabel,
     nodeRole: cfg.nodeRole,
     peerUrl: cfg.peerUrl,
     syncSecretConfigured: effective.length >= 8,
-    envSecretActive: envActive,
+    envSecretActive: envStatus.active,
+    envSecretTooShort: envStatus.tooShort,
+    storageWritable: isNodeSyncStorageWritable(DATA_DIR),
     autoSyncEnabled: cfg.autoSyncEnabled,
     autoSyncIntervalMinutes: cfg.autoSyncIntervalMinutes,
     autoSyncDirection: cfg.autoSyncDirection,
@@ -6298,7 +6303,17 @@ app.post('/api/server-sync/config', requireAdmin, async (req, res) => {
       saveNodeSyncBaseline(DATA_DIR, currentDb);
     }
 
-    saveNodeSyncConfig(DATA_DIR, updated);
+    const saveResult = saveNodeSyncConfigWithError(DATA_DIR, updated);
+    if (!saveResult.ok) {
+      const isPermError = saveResult.code === 'EACCES' || saveResult.code === 'EPERM' || saveResult.code === 'EROFS';
+      return res.status(500).json({
+        success: false,
+        code: saveResult.code || 'CONFIG_SAVE_FAILED',
+        message: isPermError
+          ? 'خطا در ذخیره تنظیمات همگام‌سازی روی سرور: پوشه data مجوز نوشتن ندارد. روی سرور دستور «chown -R 1000:1000 ./data» را اجرا کنید یا SYNC_SECRET را داخل فایل .env قرار دهید.'
+          : `خطا در ذخیره فایل تنظیمات همگام‌سازی روی سرور (${saveResult.error || 'خطای دیسک'}).`,
+      });
+    }
     const authUser = (req as AuthenticatedRequest).authUser;
     await recordServerActivityLog(req, {
       userId: authUser?.userId || 'admin',

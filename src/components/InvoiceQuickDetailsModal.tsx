@@ -286,7 +286,7 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                   <Coins className="w-4 h-4 text-slate-600 dark:text-slate-300" />
                   <span>وضعیت تسویه و پرداخت:</span>
                 </div>
-                {onOpenPaymentModal && (
+                {onOpenPaymentModal && canSettle && !isPaid && (
                   <button
                     type="button"
                     onClick={() => {
@@ -337,6 +337,12 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                   <span className="text-slate-500 dark:text-slate-400">مبلغ کل فاکتور:</span>
                   <span className="font-bold font-mono text-slate-900 dark:text-slate-100 text-sm">{formatPrice(invoice.finalTotal, settings.currency)}</span>
                 </div>
+                {(invoice.paidAmount > 0 || isPaid) && (
+                  <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-300 font-bold">
+                    <span>پرداخت‌شده تا کنون:</span>
+                    <span className="font-mono">{formatPrice(isPaid ? invoice.finalTotal : invoice.paidAmount, settings.currency)}</span>
+                  </div>
+                )}
                 {!isPaid && (
                   <div className="flex items-center justify-between text-rose-700 dark:text-rose-300 font-bold">
                     <span>مانده طلب (بدهی):</span>
@@ -344,6 +350,42 @@ export const InvoiceQuickDetailsModal: React.FC<InvoiceQuickDetailsModalProps> =
                   </div>
                 )}
               </div>
+
+              {Array.isArray(invoice.paymentHistory) && invoice.paymentHistory.length > 0 && (
+                <div className="pt-2 mt-2 border-t border-slate-200/80 dark:border-slate-700/80 space-y-1">
+                  <div className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300">
+                    دریافتی‌های ثبت‌شده ({toPersianDigits(invoice.paymentHistory.length)} مورد):
+                  </div>
+                  <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                    {invoice.paymentHistory.map((p, idx) => (
+                      <div
+                        key={p.id || idx}
+                        className="flex items-center justify-between gap-2 text-[10.5px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/70 rounded-lg px-2 py-1"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                            {toPersianDigits(p.date || invoice.date)}
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-200 truncate">
+                            {p.paymentMethod === 'cheque'
+                              ? `چک${p.chequeNumber ? ` (${toPersianDigits(p.chequeNumber)})` : ''}`
+                              : p.paymentMethod === 'cash'
+                              ? 'نقد'
+                              : p.paymentMethod === 'pos'
+                              ? 'کارتخوان'
+                              : p.paymentMethod === 'transfer'
+                              ? 'حواله'
+                              : 'دریافتی'}
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+                          {formatPrice(p.amount, settings.currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
             )}
           </div>

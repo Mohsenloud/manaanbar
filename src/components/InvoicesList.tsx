@@ -73,6 +73,11 @@ interface InvoicesListProps {
       chequeNumber?: string;
       chequeDueDate?: string;
       chequeName?: string;
+      entryAmount?: number;
+      isNewInstallment?: boolean;
+      clearHistory?: boolean;
+      notes?: string;
+      trackingNumber?: string;
     }
   ) => void;
   onNewInvoice: () => void;
@@ -240,6 +245,8 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
   const [paymentChequeNumber, setPaymentChequeNumber] = useState<string>('');
   const [paymentChequeDueDate, setPaymentChequeDueDate] = useState<string>('');
   const [paymentChequeName, setPaymentChequeName] = useState<string>('');
+  const [paymentEntryMethod, setPaymentEntryMethod] = useState<PaymentMethod>('transfer');
+  const [paymentNote, setPaymentNote] = useState<string>('');
   const [paymentModalError, setPaymentModalError] = useState<string>('');
 
   // Bulk Payment state
@@ -483,20 +490,32 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
   // Payment Status Modal Handlers
   const handleOpenPaymentModal = (inv: Invoice) => {
     if (isReadOnly || !canSettle) return;
+    const prevPaid = Math.max(0, Number(inv.paidAmount) || 0);
+    const remainingDebt = Math.max(0, inv.finalTotal - prevPaid);
     setPaymentModalInvoice(inv);
     setPaymentModalError('');
-    setPaymentChequeNumber(inv.chequeNumber || '');
-    setPaymentChequeDueDate(inv.chequeDueDate || '');
-    setPaymentChequeName(inv.chequeName || '');
+    setPaymentChequeNumber('');
+    setPaymentChequeDueDate('');
+    setPaymentChequeName(inv.customerName || '');
+    setPaymentNote('');
+    setPaymentEntryMethod(
+      inv.paymentMethod && inv.paymentMethod !== 'credit' && inv.paymentMethod !== 'cheque'
+        ? inv.paymentMethod
+        : 'transfer'
+    );
 
-    if (inv.paymentMethod === 'cheque' && inv.paymentStatus !== 'unpaid') {
-      setPaymentReceiveMode('cheque');
-      setPaymentNewStatus(inv.paymentStatus);
-      setPaymentNewAmount(inv.paidAmount > 0 ? inv.paidAmount : inv.finalTotal);
+    if (remainingDebt <= 0) {
+      setPaymentReceiveMode('paid');
+      setPaymentNewStatus('paid');
+      setPaymentNewAmount(0);
+    } else if (inv.paymentStatus === 'partial') {
+      setPaymentReceiveMode('partial');
+      setPaymentNewStatus('partial');
+      setPaymentNewAmount(0);
     } else {
-      setPaymentReceiveMode(inv.paymentStatus);
-      setPaymentNewStatus(inv.paymentStatus);
-      setPaymentNewAmount(inv.paidAmount || 0);
+      setPaymentReceiveMode('paid');
+      setPaymentNewStatus('paid');
+      setPaymentNewAmount(remainingDebt);
     }
   };
 
@@ -504,48 +523,87 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
     if (isReadOnly || !canSettle) return;
     if (!paymentModalInvoice) return;
 
+    const prevPaid = Math.max(0, Number(paymentModalInvoice.paidAmount) || 0);
+    const remainingDebt = Math.max(0, paymentModalInvoice.finalTotal - prevPaid);
+    const trimmedNote = paymentNote.trim() || undefined;
+
+    if (paymentReceiveMode === 'unpaid') {
+      onUpdatePaymentStatus(paymentModalInvoice.id, 'unpaid', 0, {
+        clearHistory: true,
+      });
+      setPaymentModalInvoice(null);
+      return;
+    }
+
+    if (remainingDebt <= 0) {
+      setPaymentModalInvoice(null);
+      return;
+    }
+
     if (paymentReceiveMode === 'cheque') {
-      const clampedAmount = Math.min(Math.max(0, paymentNewAmount), paymentModalInvoice.finalTotal);
-      if (clampedAmount <= 0) {
-        setPaymentModalError('لطفاً مبلغ چک دریافتی را بیشتر از صفر وارد کنید.');
+      const clampedEntry = Math.min(Math.max(0, paymentNewAmount), remainingDebt);
+      if (clampedEntry <= 0) {
+        setPaymentModalError('لطفاً مبلغ چک دریافتی جدید را بیشتر از صفر وارد کنید.');
         return;
       }
       if (!paymentChequeNumber.trim() && !paymentChequeDueDate.trim()) {
         setPaymentModalError('لطفاً حداقل شماره چک (صیادی) یا تاریخ سررسید چک را وارد کنید.');
         return;
       }
+      const nextPaidTotal = Math.min(paymentModalInvoice.finalTotal, prevPaid + clampedEntry);
       const resolvedStatus: 'paid' | 'partial' =
-        clampedAmount >= paymentModalInvoice.finalTotal ? 'paid' : 'partial';
+        nextPaidTotal >= paymentModalInvoice.finalTotal ? 'paid' : 'partial';
 
-      onUpdatePaymentStatus(paymentModalInvoice.id, resolvedStatus, clampedAmount, {
+      onUpdatePaymentStatus(paymentModalInvoice.id, resolvedStatus, nextPaidTotal, {
         paymentMethod: 'cheque',
         chequeNumber: paymentChequeNumber.trim(),
         chequeDueDate: paymentChequeDueDate.trim(),
         chequeName: paymentChequeName.trim(),
+        entryAmount: clampedEntry,
+        isNewInstallment: true,
+        trackingNumber: paymentChequeNumber.trim() || undefined,
+        notes: trimmedNote,
       });
       setPaymentModalInvoice(null);
       return;
     }
 
-    let finalPaid = paymentNewAmount;
-    if (paymentNewStatus === 'paid') {
-      finalPaid = paymentModalInvoice.finalTotal;
-    } else if (paymentNewStatus === 'unpaid') {
-      finalPaid = 0;
-    } else {
-      finalPaid = Math.min(Math.max(0, paymentNewAmount), paymentModalInvoice.finalTotal);
+    if (paymentReceiveMode === 'paid') {
+      onUpdatePaymentStatus(
+        paymentModalInvoice.id,
+        'paid',
+        paymentModalInvoice.finalTotal,
+        {
+          paymentMethod: paymentEntryMethod,
+          entryAmount: remainingDebt,
+          isNewInstallment: true,
+          notes: trimmedNote,
+        }
+      );
+      setPaymentModalInvoice(null);
+      return;
     }
 
-    const fallbackMethod: PaymentMethod | undefined =
-      paymentModalInvoice.paymentMethod === 'cheque' && paymentNewStatus !== 'unpaid'
-        ? 'transfer'
-        : undefined;
+    // partial (new installment receipt)
+    const clampedEntry = Math.min(Math.max(0, paymentNewAmount), remainingDebt);
+    if (clampedEntry <= 0) {
+      setPaymentModalError('لطفاً مبلغ دریافتی جدید را بیشتر از صفر وارد کنید.');
+      return;
+    }
+    const nextPaidTotal = Math.min(paymentModalInvoice.finalTotal, prevPaid + clampedEntry);
+    const resolvedStatus: 'paid' | 'partial' =
+      nextPaidTotal >= paymentModalInvoice.finalTotal ? 'paid' : 'partial';
 
     onUpdatePaymentStatus(
       paymentModalInvoice.id,
-      paymentNewStatus,
-      finalPaid,
-      fallbackMethod ? { paymentMethod: fallbackMethod } : undefined
+      resolvedStatus,
+      nextPaidTotal,
+      {
+        paymentMethod: paymentEntryMethod,
+        entryAmount: clampedEntry,
+        isNewInstallment: true,
+        notes: trimmedNote,
+      }
     );
     setPaymentModalInvoice(null);
   };
@@ -1638,7 +1696,13 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
       </div>
 
       {/* MODAL 1: Quick Payment Status Update Modal */}
-      {paymentModalInvoice && (
+      {paymentModalInvoice && (() => {
+        const modalPrevPaid = Math.max(0, Number(paymentModalInvoice.paidAmount) || 0);
+        const modalRemaining = Math.max(0, paymentModalInvoice.finalTotal - modalPrevPaid);
+        const modalHistory = Array.isArray(paymentModalInvoice.paymentHistory)
+          ? paymentModalInvoice.paymentHistory
+          : [];
+        return (
         <div
           id="update-payment-modal"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150"
@@ -1669,18 +1733,65 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
               </button>
             </div>
 
-            {/* Total invoice info */}
-            <div className="bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 text-xs flex items-center justify-between">
-              <span className="text-slate-500 dark:text-slate-400">مبلغ کل فاکتور:</span>
-              <span className="font-bold text-slate-900 dark:text-slate-100 font-mono text-sm">
-                {formatPrice(paymentModalInvoice.finalTotal, settings.currency)}
-              </span>
+            {/* Invoice financial summary */}
+            <div className="grid grid-cols-3 gap-2 bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 text-xs">
+              <div>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">مبلغ کل:</span>
+                <span className="font-bold text-slate-900 dark:text-slate-100 font-mono text-[11px]">
+                  {formatPrice(paymentModalInvoice.finalTotal, settings.currency)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">پرداخت‌شده:</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-300 font-mono text-[11px]">
+                  {formatPrice(modalPrevPaid, settings.currency)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">مانده فعلی:</span>
+                <span className="font-bold text-rose-700 dark:text-rose-300 font-mono text-[11px]">
+                  {formatPrice(modalRemaining, settings.currency)}
+                </span>
+              </div>
             </div>
+
+            {/* Previous recorded payments list */}
+            {modalHistory.length > 0 && (
+              <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-700/70 space-y-1.5">
+                <div className="text-[10.5px] font-bold text-slate-600 dark:text-slate-300">
+                  دریافتی‌های ثبت‌شده قبلی ({toPersianDigits(modalHistory.length)} مورد):
+                </div>
+                <div className="max-h-24 overflow-y-auto space-y-1">
+                  {modalHistory.map((p, idx) => (
+                    <div
+                      key={p.id || idx}
+                      className="flex items-center justify-between gap-2 text-[10.5px] bg-white dark:bg-slate-900 rounded-lg px-2 py-1 border border-slate-200/70 dark:border-slate-700/60"
+                    >
+                      <span className="font-mono text-slate-500 dark:text-slate-400">
+                        {toPersianDigits(p.date || paymentModalInvoice.date)} •{' '}
+                        {p.paymentMethod === 'cheque'
+                          ? 'چک'
+                          : p.paymentMethod === 'cash'
+                          ? 'نقد'
+                          : p.paymentMethod === 'pos'
+                          ? 'کارتخوان'
+                          : p.paymentMethod === 'transfer'
+                          ? 'حواله'
+                          : 'دریافتی'}
+                      </span>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                        {formatPrice(p.amount, settings.currency)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Status & Receive Method Selection */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
-                وضعیت تسویه / نوع دریافت:
+                نوع ثبت دریافت جدید:
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -1688,7 +1799,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   onClick={() => {
                     setPaymentReceiveMode('paid');
                     setPaymentNewStatus('paid');
-                    setPaymentNewAmount(paymentModalInvoice.finalTotal);
+                    setPaymentNewAmount(modalRemaining);
                     setPaymentModalError('');
                   }}
                   className={`min-h-[44px] py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -1698,7 +1809,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   }`}
                 >
                   <CheckCircle className="w-4 h-4 shrink-0" />
-                  <span>تسویه کامل</span>
+                  <span>تسویه کامل مانده</span>
                 </button>
 
                 <button
@@ -1706,9 +1817,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   onClick={() => {
                     setPaymentReceiveMode('partial');
                     setPaymentNewStatus('partial');
-                    if (paymentNewAmount === 0 || paymentNewAmount === paymentModalInvoice.finalTotal) {
-                      setPaymentNewAmount(Math.round(paymentModalInvoice.finalTotal / 2));
-                    }
+                    setPaymentNewAmount(0);
                     setPaymentModalError('');
                   }}
                   className={`min-h-[44px] py-2 px-2 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -1718,19 +1827,15 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   }`}
                 >
                   <Clock className="w-4 h-4 shrink-0" />
-                  <span>بیعانه / قسط</span>
+                  <span>بیعانه / قسط جدید</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => {
                     setPaymentReceiveMode('cheque');
-                    const nextAmt =
-                      paymentNewAmount > 0 && paymentNewAmount <= paymentModalInvoice.finalTotal
-                        ? paymentNewAmount
-                        : paymentModalInvoice.finalTotal;
-                    setPaymentNewAmount(nextAmt);
-                    setPaymentNewStatus(nextAmt >= paymentModalInvoice.finalTotal ? 'paid' : 'partial');
+                    setPaymentNewAmount(modalRemaining);
+                    setPaymentNewStatus(modalRemaining > 0 ? 'paid' : paymentModalInvoice.paymentStatus);
                     if (!paymentChequeName && paymentModalInvoice.customerName) {
                       setPaymentChequeName(paymentModalInvoice.customerName);
                     }
@@ -1743,7 +1848,7 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   }`}
                 >
                   <CreditCard className="w-4 h-4 shrink-0" />
-                  <span>دریافت چک</span>
+                  <span>دریافت چک جدید</span>
                 </button>
 
                 <button
@@ -1761,51 +1866,119 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   }`}
                 >
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>نسیه</span>
+                  <span>بازگشت به نسیه</span>
                 </button>
               </div>
             </div>
 
-            {/* If partial (non-cheque), show amount input */}
-            {paymentReceiveMode === 'partial' && (
-              <div className="space-y-2 p-3 bg-amber-50/70 dark:bg-amber-950/45 border border-amber-200/80 dark:border-amber-800/70 rounded-xl">
-                <label htmlFor="partial-paid-amount-input" className="text-xs font-bold text-amber-900 dark:text-amber-200 block">
-                  مبلغ پرداخت‌شده تا کنون ({settings.currency}):
-                </label>
-                <NumericInput
-                  id="partial-paid-amount-input"
-                  value={paymentNewAmount}
-                  onChange={(num) => setPaymentNewAmount(num)}
-                  min={0}
-                  max={paymentModalInvoice.finalTotal}
-                  currency={settings.currency}
-                  showWords={true}
-                  className="w-full min-h-[44px] bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-xl px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 outline-none"
-                />
+            {/* Method + Note for paid or partial */}
+            {(paymentReceiveMode === 'paid' || paymentReceiveMode === 'partial') && modalRemaining > 0 && (
+              <div className="space-y-2.5 p-3 bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/80 rounded-xl">
+                <div className="space-y-1">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">روش دریافت وجه:</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {([
+                      { key: 'cash', label: 'نقد' },
+                      { key: 'pos', label: 'کارتخوان' },
+                      { key: 'transfer', label: 'حواله بانکی' },
+                    ] as const).map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => setPaymentEntryMethod(m.key)}
+                        className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                          paymentEntryMethod === m.key
+                            ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200 pt-1 font-['Vazirmatn']">
-                  <span>مانده طلب پس از این پرداخت:</span>
-                  <strong className="text-rose-700 dark:text-rose-300 font-mono">
-                    {formatPrice(Math.max(0, paymentModalInvoice.finalTotal - paymentNewAmount), settings.currency)}
-                  </strong>
+                {paymentReceiveMode === 'paid' && (
+                  <div className="flex items-center justify-between text-[11px] bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70 rounded-lg px-2.5 py-2 text-emerald-900 dark:text-emerald-200">
+                    <span>مبلغ این دریافت جدید (تسویه مانده):</span>
+                    <strong className="font-mono">{formatPrice(modalRemaining, settings.currency)}</strong>
+                  </div>
+                )}
+
+                {paymentReceiveMode === 'partial' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="partial-paid-amount-input" className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                        مبلغ این دریافت جدید ({settings.currency}):
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentNewAmount(modalRemaining);
+                          setPaymentModalError('');
+                        }}
+                        className="text-[10px] font-bold text-amber-700 dark:text-amber-300 underline cursor-pointer"
+                      >
+                        کل مانده
+                      </button>
+                    </div>
+                    <NumericInput
+                      id="partial-paid-amount-input"
+                      value={paymentNewAmount}
+                      onChange={(num) => {
+                        setPaymentNewAmount(num);
+                        setPaymentModalError('');
+                      }}
+                      min={0}
+                      max={modalRemaining}
+                      currency={settings.currency}
+                      showWords={true}
+                      className="w-full min-h-[44px] bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-xl px-3 py-2 text-sm font-mono font-bold text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 outline-none"
+                    />
+                    <div className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300 pt-0.5">
+                      <span>جمع پرداختی پس از این ثبت:</span>
+                      <strong className="text-emerald-700 dark:text-emerald-300 font-mono">
+                        {formatPrice(Math.min(paymentModalInvoice.finalTotal, modalPrevPaid + Math.max(0, paymentNewAmount)), settings.currency)}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-200">
+                      <span>مانده طلب پس از این دریافت:</span>
+                      <strong className="text-rose-700 dark:text-rose-300 font-mono">
+                        {formatPrice(Math.max(0, modalRemaining - Math.max(0, paymentNewAmount)), settings.currency)}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block">
+                    توضیح / شماره پیگیری (اختیاری):
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentNote}
+                    onChange={(e) => setPaymentNote(e.target.value)}
+                    placeholder="مثلاً شماره فیش، نام بانک یا توضیح قسط..."
+                    className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none"
+                  />
                 </div>
               </div>
             )}
 
             {/* If Receive Cheque mode, show cheque details + amount */}
-            {paymentReceiveMode === 'cheque' && (
+            {paymentReceiveMode === 'cheque' && modalRemaining > 0 && (
               <div className="space-y-3 p-3.5 bg-sky-50/70 dark:bg-sky-950/45 border border-sky-200/90 rounded-xl">
                 <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-sky-200/80 dark:border-sky-800/70">
                   <span className="text-xs font-bold text-sky-950 dark:text-sky-200 flex items-center gap-1.5">
                     <CreditCard className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-                    <span>مشخصات چک دریافتی (صیادی)</span>
+                    <span>مشخصات چک دریافتی جدید (صیادی)</span>
                   </span>
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                    paymentNewAmount >= paymentModalInvoice.finalTotal
+                    paymentNewAmount >= modalRemaining
                       ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
                       : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
                   }`}>
-                    {paymentNewAmount >= paymentModalInvoice.finalTotal ? 'تسویه کامل با چک' : 'بخشی از فاکتور'}
+                    {paymentNewAmount >= modalRemaining ? 'تسویه مانده با چک' : 'بخشی از مانده'}
                   </span>
                 </div>
 
@@ -1813,17 +1986,17 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <label htmlFor="cheque-paid-amount-input" className="text-[11px] font-bold text-sky-900 dark:text-sky-200">
-                      مبلغ دریافتی / چک ({settings.currency}):
+                      مبلغ این چک ({settings.currency}):
                     </label>
                     <button
                       type="button"
                       onClick={() => {
-                        setPaymentNewAmount(paymentModalInvoice.finalTotal);
+                        setPaymentNewAmount(modalRemaining);
                         setPaymentModalError('');
                       }}
                       className="text-[10px] font-bold text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 underline cursor-pointer"
                     >
-                      کل مبلغ فاکتور
+                      کل مانده فاکتور
                     </button>
                   </div>
                   <NumericInput
@@ -1834,19 +2007,17 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                       setPaymentModalError('');
                     }}
                     min={0}
-                    max={paymentModalInvoice.finalTotal}
+                    max={modalRemaining}
                     currency={settings.currency}
                     showWords={true}
                     className="w-full min-h-[40px] bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700/80 rounded-xl px-3 py-1.5 text-sm font-mono font-bold text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none"
                   />
-                  {paymentNewAmount < paymentModalInvoice.finalTotal && (
-                    <div className="flex items-center justify-between text-[11px] text-sky-900 dark:text-sky-200">
-                      <span>مانده طلب پس از ثبت چک:</span>
-                      <strong className="text-rose-700 dark:text-rose-300 font-mono">
-                        {formatPrice(Math.max(0, paymentModalInvoice.finalTotal - paymentNewAmount), settings.currency)}
-                      </strong>
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between text-[11px] text-sky-900 dark:text-sky-200">
+                    <span>مانده طلب پس از ثبت این چک:</span>
+                    <strong className="text-rose-700 dark:text-rose-300 font-mono">
+                      {formatPrice(Math.max(0, modalRemaining - Math.max(0, paymentNewAmount)), settings.currency)}
+                    </strong>
+                  </div>
                 </div>
 
                 {/* Cheque Number */}
@@ -1898,9 +2069,30 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                   </div>
                 </div>
 
-                <p className="text-[10.5px] text-sky-800/80 leading-relaxed">
-                  در صورت ثبت تاریخ سررسید، یادآوری خودکار تلگرام یک هفته قبل از سررسید چک برای شما ارسال می‌شود.
-                </p>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-sky-900 dark:text-sky-200 block">
+                    توضیحات (اختیاری):
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentNote}
+                    onChange={(e) => setPaymentNote(e.target.value)}
+                    placeholder="توضیح دلخواه درباره این چک..."
+                    className="w-full min-h-[38px] bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700/80 rounded-xl px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {paymentReceiveMode === 'unpaid' && modalPrevPaid > 0 && (
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200 text-xs leading-relaxed">
+                با ذخیره در حالت «بازگشت به نسیه»، تمام دریافتی‌های ثبت‌شده قبلی این فاکتور پاک شده و کل مبلغ به بدهی مشتری برمی‌گردد.
+              </div>
+            )}
+
+            {paymentReceiveMode !== 'unpaid' && modalRemaining <= 0 && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs">
+                این فاکتور قبلاً به طور کامل تسویه شده است.
               </div>
             )}
 
@@ -1927,16 +2119,25 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
                 className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold text-white shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   paymentReceiveMode === 'cheque'
                     ? 'bg-sky-600 hover:bg-sky-700 shadow-sky-200'
+                    : paymentReceiveMode === 'unpaid'
+                    ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-200'
                     : 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200 dark:shadow-emerald-950/50'
                 }`}
               >
                 <Check className="w-4 h-4" />
-                <span>{paymentReceiveMode === 'cheque' ? 'ثبت دریافت چک' : 'ذخیره تغییرات'}</span>
+                <span>
+                  {paymentReceiveMode === 'cheque'
+                    ? 'ثبت چک جدید'
+                    : paymentReceiveMode === 'unpaid'
+                    ? 'بازگشت به نسیه'
+                    : 'ثبت دریافت جدید'}
+                </span>
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MODAL 2: Delete Invoice Confirmation Modal */}
       {invoiceToDelete && (

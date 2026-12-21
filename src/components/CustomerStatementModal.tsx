@@ -77,7 +77,23 @@ interface CustomerStatementModalProps {
   onViewInvoice?: (invoice: Invoice) => void;
   onEditInvoice?: (invoice: Invoice) => void;
   onDeleteInvoice?: (invoiceId: string) => void;
-  onUpdatePaymentStatus?: (invoiceId: string, status: 'paid' | 'unpaid' | 'partial', paidAmount?: number) => void;
+  onUpdatePaymentStatus?: (
+    invoiceId: string,
+    status: 'paid' | 'unpaid' | 'partial',
+    paidAmount?: number,
+    paymentDetails?: {
+      paymentMethod?: any;
+      chequeNumber?: string;
+      chequeDueDate?: string;
+      chequeName?: string;
+      entryAmount?: number;
+      isNewInstallment?: boolean;
+      clearHistory?: boolean;
+      notes?: string;
+      trackingNumber?: string;
+      replaceHistory?: Invoice['paymentHistory'];
+    }
+  ) => void;
   initialFormType?: 'none' | 'deposit' | 'debt';
 }
 
@@ -193,11 +209,13 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     amount: number;
     title: string;
     invoice?: Invoice;
+    paymentRecordId?: string;
     transaction?: CustomerTransaction;
   } | null>(null);
 
   // Invoice payment edit modal state
   const [invoicePaymentToEdit, setInvoicePaymentToEdit] = useState<Invoice | null>(null);
+  const [editPaymentRecordId, setEditPaymentRecordId] = useState<string | undefined>(undefined);
   const [editPaymentAmount, setEditPaymentAmount] = useState<number>(0);
   const [editPaymentMethod, setEditPaymentMethod] = useState<string>('cash');
   const [editPaymentTracking, setEditPaymentTracking] = useState<string>('');
@@ -282,13 +300,24 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
   };
 
   // Open edit modal for invoice payment
-  const handleOpenEditInvoicePayment = (inv: Invoice) => {
+  const handleOpenEditInvoicePayment = (inv: Invoice, paymentRecordId?: string) => {
     if (isReadOnly) return;
     setInvoicePaymentToEdit(inv);
-    setEditPaymentAmount(inv.paidAmount || 0);
-    setEditPaymentMethod(inv.paymentMethod || 'cash');
-    setEditPaymentTracking(inv.chequeNumber || '');
-    setEditPaymentNote(inv.transferDescription || inv.notes || '');
+    setEditPaymentRecordId(paymentRecordId);
+    const rec = paymentRecordId && Array.isArray(inv.paymentHistory)
+      ? inv.paymentHistory.find((r) => r.id === paymentRecordId)
+      : undefined;
+    if (rec) {
+      setEditPaymentAmount(rec.amount || 0);
+      setEditPaymentMethod(rec.paymentMethod || inv.paymentMethod || 'cash');
+      setEditPaymentTracking(rec.trackingNumber || rec.chequeNumber || '');
+      setEditPaymentNote(rec.notes || '');
+    } else {
+      setEditPaymentAmount(inv.paidAmount || 0);
+      setEditPaymentMethod(inv.paymentMethod || 'cash');
+      setEditPaymentTracking(inv.chequeNumber || '');
+      setEditPaymentNote(inv.transferDescription || inv.notes || '');
+    }
   };
 
   // Save edited invoice payment
@@ -296,6 +325,57 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     if (isReadOnly) return;
     if (!invoicePaymentToEdit) return;
     const cleanAmount = Math.max(0, Number(editPaymentAmount) || 0);
+
+    if (editPaymentRecordId && Array.isArray(invoicePaymentToEdit.paymentHistory)) {
+      const nextHistory = invoicePaymentToEdit.paymentHistory
+        .map((r) =>
+          r.id === editPaymentRecordId
+            ? {
+                ...r,
+                amount: cleanAmount,
+                paymentMethod: editPaymentMethod as any,
+                trackingNumber: editPaymentTracking.trim() || undefined,
+                chequeNumber: editPaymentMethod === 'cheque' ? (editPaymentTracking.trim() || undefined) : r.chequeNumber,
+                notes: editPaymentNote.trim() || undefined,
+              }
+            : r
+        )
+        .filter((r) => Number(r.amount) > 0);
+      const nextTotalPaid = Math.min(
+        invoicePaymentToEdit.finalTotal,
+        nextHistory.reduce((s, r) => s + Math.max(0, Number(r.amount) || 0), 0)
+      );
+      const newStatus: 'paid' | 'partial' | 'unpaid' =
+        nextTotalPaid >= invoicePaymentToEdit.finalTotal
+          ? 'paid'
+          : nextTotalPaid > 0
+          ? 'partial'
+          : 'unpaid';
+      const updatedInv: Invoice = {
+        ...invoicePaymentToEdit,
+        paidAmount: nextTotalPaid,
+        paymentStatus: newStatus,
+        paymentHistory: nextHistory,
+        updatedAt: new Date().toISOString(),
+      };
+      StorageService.updateInvoice(updatedInv);
+      if (onUpdatePaymentStatus) {
+        onUpdatePaymentStatus(invoicePaymentToEdit.id, newStatus, nextTotalPaid, {
+          replaceHistory: nextHistory,
+        });
+      }
+      StorageService.logActivity({
+        category: 'sales',
+        actionType: 'update_payment',
+        actionTitle: 'ویرایش ردیف واریزی فاکتور',
+        details: `ویرایش یکی از دریافتی‌های فاکتور شماره ${invoicePaymentToEdit.invoiceNumber} به ${cleanAmount.toLocaleString('fa-IR')} ${settings.currency}`,
+      });
+      setLedgerVersion((v) => v + 1);
+      setInvoicePaymentToEdit(null);
+      setEditPaymentRecordId(undefined);
+      return;
+    }
+
     const newStatus = cleanAmount >= invoicePaymentToEdit.finalTotal ? 'paid' : cleanAmount > 0 ? 'partial' : 'unpaid';
     const updatedInv: Invoice = {
       ...invoicePaymentToEdit,
@@ -304,12 +384,15 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
       paymentMethod: editPaymentMethod as any,
       chequeNumber: editPaymentTracking.trim() || undefined,
       transferDescription: editPaymentNote.trim() || undefined,
-      updatedAt: getCurrentJalaliDate(),
+      paymentHistory: cleanAmount === 0 ? [] : invoicePaymentToEdit.paymentHistory,
+      updatedAt: new Date().toISOString(),
     };
 
     StorageService.updateInvoice(updatedInv);
     if (onUpdatePaymentStatus) {
-      onUpdatePaymentStatus(invoicePaymentToEdit.id, newStatus, cleanAmount);
+      onUpdatePaymentStatus(invoicePaymentToEdit.id, newStatus, cleanAmount, {
+        clearHistory: cleanAmount === 0,
+      });
     }
 
     StorageService.logActivity({
@@ -321,6 +404,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
 
     setLedgerVersion((v) => v + 1);
     setInvoicePaymentToEdit(null);
+    setEditPaymentRecordId(undefined);
   };
 
   // Universal deletion handler
@@ -331,15 +415,45 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
     if (itemToDelete.type === 'transaction') {
       onDeleteTransaction(itemToDelete.id);
     } else if (itemToDelete.type === 'invoice_payment' && itemToDelete.invoice) {
-      const updatedInv: Invoice = {
-        ...itemToDelete.invoice,
-        paidAmount: 0,
-        paymentStatus: 'unpaid',
-        updatedAt: getCurrentJalaliDate(),
-      };
-      StorageService.updateInvoice(updatedInv);
-      if (onUpdatePaymentStatus) {
-        onUpdatePaymentStatus(itemToDelete.invoice.id, 'unpaid', 0);
+      if (itemToDelete.paymentRecordId && Array.isArray(itemToDelete.invoice.paymentHistory)) {
+        const nextHistory = itemToDelete.invoice.paymentHistory.filter(
+          (r) => r.id !== itemToDelete.paymentRecordId
+        );
+        const nextTotalPaid = Math.min(
+          itemToDelete.invoice.finalTotal,
+          nextHistory.reduce((s, r) => s + Math.max(0, Number(r.amount) || 0), 0)
+        );
+        const nextStatus: 'paid' | 'partial' | 'unpaid' =
+          nextTotalPaid >= itemToDelete.invoice.finalTotal
+            ? 'paid'
+            : nextTotalPaid > 0
+            ? 'partial'
+            : 'unpaid';
+        const updatedInv: Invoice = {
+          ...itemToDelete.invoice,
+          paidAmount: nextTotalPaid,
+          paymentStatus: nextStatus,
+          paymentHistory: nextHistory,
+          updatedAt: new Date().toISOString(),
+        };
+        StorageService.updateInvoice(updatedInv);
+        if (onUpdatePaymentStatus) {
+          onUpdatePaymentStatus(itemToDelete.invoice.id, nextStatus, nextTotalPaid, {
+            replaceHistory: nextHistory,
+          });
+        }
+      } else {
+        const updatedInv: Invoice = {
+          ...itemToDelete.invoice,
+          paidAmount: 0,
+          paymentStatus: 'unpaid',
+          paymentHistory: [],
+          updatedAt: new Date().toISOString(),
+        };
+        StorageService.updateInvoice(updatedInv);
+        if (onUpdatePaymentStatus) {
+          onUpdatePaymentStatus(itemToDelete.invoice.id, 'unpaid', 0, { clearHistory: true });
+        }
       }
       StorageService.logActivity({
         category: 'sales',
@@ -1701,7 +1815,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
                             <>
                               <button
                                 type="button"
-                                onClick={() => handleOpenEditInvoicePayment(entry.rawInvoice!)}
+                                onClick={() => handleOpenEditInvoicePayment(entry.rawInvoice!, entry.rawPaymentRecordId)}
                                 className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 border border-teal-200/70 dark:border-teal-800/60 rounded-xl transition-colors cursor-pointer"
                                 title="ویرایش واریزی فاکتور"
                               >
@@ -1712,10 +1826,11 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
                                 type="button"
                                 onClick={() => setItemToDelete({
                                   type: 'invoice_payment',
-                                  id: entry.rawInvoice!.id,
+                                  id: entry.rawPaymentRecordId || entry.rawInvoice!.id,
                                   amount: entry.credit,
                                   title: `واریزی فاکتور شماره #${toPersianDigits(entry.rawInvoice!.invoiceNumber)}`,
                                   invoice: entry.rawInvoice,
+                                  paymentRecordId: entry.rawPaymentRecordId,
                                 })}
                                 className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200/70 dark:border-rose-800/60 rounded-xl transition-colors cursor-pointer"
                                 title="حذف واریزی فاکتور (بازگشت به بدهکاری)"
@@ -1949,7 +2064,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => handleOpenEditInvoicePayment(entry.rawInvoice!)}
+                                      onClick={() => handleOpenEditInvoicePayment(entry.rawInvoice!, entry.rawPaymentRecordId)}
                                       title="ویرایش مبلغ واریزی فاکتور"
                                       className="p-1.5 text-teal-600 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-200 hover:bg-teal-50 dark:hover:bg-teal-950/60 rounded-lg cursor-pointer transition-colors"
                                     >
@@ -1959,10 +2074,11 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = ({
                                       type="button"
                                       onClick={() => setItemToDelete({
                                         type: 'invoice_payment',
-                                        id: entry.rawInvoice!.id,
+                                        id: entry.rawPaymentRecordId || entry.rawInvoice!.id,
                                         amount: entry.credit,
                                         title: `واریزی فاکتور شماره #${toPersianDigits(entry.rawInvoice!.invoiceNumber)}`,
                                         invoice: entry.rawInvoice,
+                                        paymentRecordId: entry.rawPaymentRecordId,
                                       })}
                                       title="حذف واریزی فاکتور (بازگشت به بدهکاری)"
                                       className="p-1.5 text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/60 rounded-lg cursor-pointer transition-colors"

@@ -1340,6 +1340,12 @@ export default function App() {
       chequeNumber?: string;
       chequeDueDate?: string;
       chequeName?: string;
+      entryAmount?: number;
+      isNewInstallment?: boolean;
+      clearHistory?: boolean;
+      notes?: string;
+      trackingNumber?: string;
+      replaceHistory?: Invoice['paymentHistory'];
     }
   ) => {
     if (currentUser && (isReadOnlyUser(currentUser) || !canUserSettleInvoice(currentUser))) {
@@ -1347,6 +1353,11 @@ export default function App() {
       return;
     }
     const prevInv = invoices.find((i) => i.id === invoiceId);
+    const nowIso = new Date().toISOString();
+    const todayJalali = getCurrentJalaliDate();
+    const actorName = currentUser?.fullName || currentUser?.username || 'مدیر سیستم';
+    let lastRecordedDelta = 0;
+
     const updated = invoices.map((inv) => {
       if (inv.id === invoiceId) {
         const nextMethod: PaymentMethod =
@@ -1366,26 +1377,116 @@ export default function App() {
 
         const dueDateChanged = isChequeMethod && nextChequeDueDate !== inv.chequeDueDate;
 
-        const nextPaidAmount =
-          status === 'paid' ? inv.finalTotal : paidAmount !== undefined ? paidAmount : inv.paidAmount;
         const prevPaidAmount = Math.max(0, Number(inv.paidAmount) || 0);
+        const existingHistory = Array.isArray(inv.paymentHistory) ? [...inv.paymentHistory] : [];
+        const existingHistorySum = existingHistory.reduce((s, r) => s + Math.max(0, Number(r.amount) || 0), 0);
+
+        const buildSeededHistory = () => {
+          const seeded = [...existingHistory];
+          const baselineGap = Math.max(0, prevPaidAmount - existingHistorySum);
+          if (baselineGap > 0.01) {
+            seeded.unshift({
+              id: `legacy-${inv.id}`,
+              amount: baselineGap,
+              date: inv.paidDate || inv.date,
+              paymentMethod: inv.paymentMethod,
+              chequeNumber: inv.chequeNumber,
+              chequeDueDate: inv.chequeDueDate,
+              chequeName: inv.chequeName,
+              trackingNumber: inv.chequeNumber,
+              notes: inv.transferDescription,
+              recordedBy: inv.createdByName,
+              createdAt: inv.createdAt || nowIso,
+            });
+          }
+          return seeded;
+        };
+
+        let nextPaidAmount =
+          status === 'paid' ? inv.finalTotal : paidAmount !== undefined ? paidAmount : inv.paidAmount;
+        let nextHistory = inv.paymentHistory;
+
+        if (paymentDetails?.clearHistory || status === 'unpaid' || nextPaidAmount <= 0) {
+          nextPaidAmount = 0;
+          nextHistory = [];
+          lastRecordedDelta = 0;
+        } else if (Array.isArray(paymentDetails?.replaceHistory)) {
+          nextHistory = paymentDetails.replaceHistory;
+          const sumFromHistory = nextHistory.reduce((s, r) => s + Math.max(0, Number(r.amount) || 0), 0);
+          nextPaidAmount = Math.min(inv.finalTotal, sumFromHistory);
+          lastRecordedDelta = Math.max(0, nextPaidAmount - prevPaidAmount);
+        } else if (paymentDetails?.isNewInstallment) {
+          const delta = Math.max(
+            0,
+            Math.min(
+              inv.finalTotal - prevPaidAmount,
+              Number(paymentDetails.entryAmount ?? (nextPaidAmount - prevPaidAmount)) || 0
+            )
+          );
+          const seeded = buildSeededHistory();
+          if (delta > 0) {
+            seeded.push({
+              id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              amount: delta,
+              date: todayJalali,
+              paymentMethod: nextMethod,
+              chequeNumber: isChequeMethod ? nextChequeNumber : undefined,
+              chequeDueDate: isChequeMethod ? nextChequeDueDate : undefined,
+              chequeName: isChequeMethod ? nextChequeName : undefined,
+              trackingNumber: paymentDetails.trackingNumber || (isChequeMethod ? nextChequeNumber : undefined),
+              notes: paymentDetails.notes,
+              recordedBy: actorName,
+              createdAt: nowIso,
+            });
+          }
+          nextHistory = seeded;
+          nextPaidAmount = Math.min(inv.finalTotal, prevPaidAmount + delta);
+          lastRecordedDelta = delta;
+        } else if (nextPaidAmount > prevPaidAmount + 0.01) {
+          const delta = nextPaidAmount - prevPaidAmount;
+          const seeded = buildSeededHistory();
+          seeded.push({
+            id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            amount: delta,
+            date: todayJalali,
+            paymentMethod: nextMethod,
+            chequeNumber: isChequeMethod ? nextChequeNumber : undefined,
+            chequeDueDate: isChequeMethod ? nextChequeDueDate : undefined,
+            chequeName: isChequeMethod ? nextChequeName : undefined,
+            trackingNumber: paymentDetails?.trackingNumber || (isChequeMethod ? nextChequeNumber : undefined),
+            notes: paymentDetails?.notes,
+            recordedBy: actorName,
+            createdAt: nowIso,
+          });
+          nextHistory = seeded;
+          lastRecordedDelta = delta;
+        }
+
+        const resolvedStatus: 'paid' | 'unpaid' | 'partial' =
+          nextPaidAmount >= inv.finalTotal
+            ? 'paid'
+            : nextPaidAmount > 0
+            ? 'partial'
+            : 'unpaid';
+
         const nextPaidDate =
           nextPaidAmount > prevPaidAmount
-            ? getCurrentJalaliDate()
+            ? todayJalali
             : nextPaidAmount === 0
             ? undefined
             : inv.paidDate;
 
         return {
           ...inv,
-          paymentStatus: status,
+          paymentStatus: resolvedStatus,
           paymentMethod: nextMethod,
           paidAmount: nextPaidAmount,
           paidDate: nextPaidDate,
+          paymentHistory: nextHistory,
           chequeNumber: nextChequeNumber,
           chequeDueDate: nextChequeDueDate,
           chequeName: nextChequeName,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
           ...(dueDateChanged
             ? { chequeReminderSentAt: undefined, chequeReminderSentForDate: undefined }
             : {}),
@@ -1398,7 +1499,8 @@ export default function App() {
 
     const updatedInv = updated.find((i) => i.id === invoiceId);
     const inv = updatedInv || prevInv;
-    const nextPaid = status === 'paid' ? (inv?.finalTotal || 0) : (paidAmount !== undefined ? paidAmount : (inv?.paidAmount || 0));
+    const nextPaid = updatedInv?.paidAmount ?? (status === 'paid' ? (inv?.finalTotal || 0) : (paidAmount !== undefined ? paidAmount : (inv?.paidAmount || 0)));
+    const resolvedStatusForLog = updatedInv?.paymentStatus ?? status;
     const statusLabels: Record<string, string> = { paid: 'تسویه کامل', partial: 'پرداخت قسطی/بیعانه', unpaid: 'نسیه/پرداخت‌نشده' };
     const isChequeUpdate = inv?.paymentMethod === 'cheque';
     const chequeInfoText = isChequeUpdate
@@ -1409,7 +1511,7 @@ export default function App() {
       category: 'sales',
       actionType: isChequeUpdate ? 'update_payment_cheque' : 'update_payment',
       actionTitle: isChequeUpdate ? 'ثبت دریافت چک و تسویه فاکتور' : 'تغییر وضعیت تسویه فاکتور',
-      details: `تغییر وضعیت پرداخت فاکتور ${inv?.invoiceNumber || invoiceId} («${inv?.customerName || '-'}») به «${statusLabels[status] || status}»${chequeInfoText} — مبلغ پرداختی: ${nextPaid.toLocaleString('fa-IR')} ${settings.currency}`,
+      details: `تغییر وضعیت پرداخت فاکتور ${inv?.invoiceNumber || invoiceId} («${inv?.customerName || '-'}») به «${statusLabels[resolvedStatusForLog] || resolvedStatusForLog}»${chequeInfoText}${lastRecordedDelta > 0 ? ` — دریافت جدید: ${lastRecordedDelta.toLocaleString('fa-IR')} ${settings.currency}` : ''} — مجموع پرداختی: ${nextPaid.toLocaleString('fa-IR')} ${settings.currency}`,
       severity: 'warning',
       entityType: 'invoice',
       entityId: invoiceId,
@@ -1417,12 +1519,13 @@ export default function App() {
       metadata: {
         invoiceNumber: inv?.invoiceNumber || null,
         previousStatus: prevInv?.paymentStatus || null,
-        newStatus: status,
+        newStatus: resolvedStatusForLog,
         paymentMethod: inv?.paymentMethod || null,
         chequeNumber: inv?.chequeNumber || null,
         chequeDueDate: inv?.chequeDueDate || null,
         chequeName: inv?.chequeName || null,
         previousPaidAmount: prevInv?.paidAmount ?? null,
+        entryAmount: lastRecordedDelta || null,
         newPaidAmount: nextPaid,
         finalTotal: inv?.finalTotal ?? null,
       },
@@ -1430,14 +1533,16 @@ export default function App() {
 
     showToast(
       isChequeUpdate
-        ? 'دریافت چک و وضعیت تسویه فاکتور با موفقیت ثبت شد.'
-        : 'وضعیت تسویه فاکتور بروزرسانی شد.'
+        ? 'دریافت چک جدید با موفقیت ثبت و در صورتحساب مشتری درج شد.'
+        : resolvedStatusForLog === 'unpaid'
+        ? 'وضعیت فاکتور به نسیه بازگردانده شد.'
+        : 'دریافت جدید با موفقیت ثبت و در صورتحساب مشتری درج شد.'
     );
 
     // ارسال خودکار رسید دریافت مبلغ از مشتری به تلگرام
     const liveSettings = StorageService.getSettings() || settings;
-    if (liveSettings.telegramBotEnabled && liveSettings.telegramAutoSendCustomerPayment !== false && inv && (status === 'paid' || status === 'partial')) {
-      const paymentVal = status === 'paid' ? inv.finalTotal : (paidAmount || inv.paidAmount || 0);
+    if (liveSettings.telegramBotEnabled && liveSettings.telegramAutoSendCustomerPayment !== false && inv && (resolvedStatusForLog === 'paid' || resolvedStatusForLog === 'partial')) {
+      const paymentVal = lastRecordedDelta > 0 ? lastRecordedDelta : (resolvedStatusForLog === 'paid' ? inv.finalTotal : nextPaid);
       if (paymentVal > 0) {
         const cust = customers.find((c) => c.id === inv.customerId);
         let balanceAfter: number | undefined = undefined;
@@ -1461,7 +1566,7 @@ export default function App() {
             customerName: inv.customerName,
             type: 'deposit',
             amount: paymentVal,
-            date: getCurrentJalaliDate(),
+            date: todayJalali,
             title: isChequeUpdate
               ? `دریافت چک بابت فاکتور فروش شماره ${inv.invoiceNumber}`
               : `تسویه/دریافت وجه فاکتور فروش شماره ${inv.invoiceNumber}`,
@@ -1469,9 +1574,9 @@ export default function App() {
             trackingNumber: inv.chequeNumber || undefined,
             chequeDueDate: inv.chequeDueDate || undefined,
             invoiceNumber: inv.invoiceNumber,
-            notes: [extraChequeNotes, inv.notes].filter(Boolean).join('\n') || undefined,
-            recordedBy: currentUser?.fullName || currentUser?.username || 'مدیر سیستم',
-            createdAt: getCurrentJalaliDate(),
+            notes: [extraChequeNotes, paymentDetails?.notes, inv.notes].filter(Boolean).join('\n') || undefined,
+            recordedBy: actorName,
+            createdAt: todayJalali,
           },
           cust,
           liveSettings,
@@ -1501,16 +1606,49 @@ export default function App() {
       return sum + Math.max(0, (Number(u.paidAmount) || 0) - prevPaid);
     }, 0);
     const batchPayDate = getCurrentJalaliDate();
+    const batchNowIso = new Date().toISOString();
+    const batchActor = currentUser?.fullName || currentUser?.username || 'مدیر سیستم';
     const updated = invoices.map((inv) => {
       const up = updateMap.get(inv.id);
       if (up) {
         const prevPaid = Math.max(0, Number(inv.paidAmount) || 0);
+        const delta = Math.max(0, (Number(up.paidAmount) || 0) - prevPaid);
+        let nextHistory = inv.paymentHistory;
+        if (up.paidAmount <= 0) {
+          nextHistory = [];
+        } else if (delta > 0.01) {
+          const existing = Array.isArray(inv.paymentHistory) ? [...inv.paymentHistory] : [];
+          const existingSum = existing.reduce((s, r) => s + Math.max(0, Number(r.amount) || 0), 0);
+          const gap = Math.max(0, prevPaid - existingSum);
+          if (gap > 0.01) {
+            existing.unshift({
+              id: `legacy-${inv.id}`,
+              amount: gap,
+              date: inv.paidDate || inv.date,
+              paymentMethod: inv.paymentMethod,
+              notes: inv.transferDescription,
+              recordedBy: inv.createdByName,
+              createdAt: inv.createdAt || batchNowIso,
+            });
+          }
+          existing.push({
+            id: `pay-batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            amount: delta,
+            date: batchPayDate,
+            paymentMethod: inv.paymentMethod && inv.paymentMethod !== 'credit' ? inv.paymentMethod : 'transfer',
+            notes: details || 'تسویه تجمیعی فاکتورها',
+            recordedBy: batchActor,
+            createdAt: batchNowIso,
+          });
+          nextHistory = existing;
+        }
         return {
           ...inv,
           paymentStatus: up.status,
           paidAmount: up.paidAmount,
           paidDate: up.paidAmount > prevPaid ? batchPayDate : up.paidAmount === 0 ? undefined : inv.paidDate,
-          updatedAt: new Date().toISOString(),
+          paymentHistory: nextHistory,
+          updatedAt: batchNowIso,
         };
       }
       return inv;

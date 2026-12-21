@@ -1749,6 +1749,7 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
         vatPercent: 0,
         taxRate: 0,
         payments: [],
+        paymentHistory: [],
         paymentMethod: undefined,
         paymentStatus: undefined,
         notes: '',
@@ -4025,6 +4026,41 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
             }
             nextPaidAmount = Math.min(parsedPaid, maxTotal);
           }
+          let nextPaymentHistory = prevInv.paymentHistory;
+          if (Array.isArray(incInv.paymentHistory)) {
+            let sumHistory = 0;
+            const sanitizedHistory = incInv.paymentHistory
+              .filter((r: any) => r && typeof r === 'object')
+              .slice(0, 200)
+              .map((r: any, idx: number) => {
+                const amt = Number(r.amount);
+                if (!Number.isFinite(amt) || amt < 0 || amt > maxTotal + 0.01) {
+                  const err: any = new Error('مبلغ یکی از دریافتی‌های ثبت‌شده نامعتبر است.');
+                  err.statusCode = 400;
+                  throw err;
+                }
+                sumHistory += amt;
+                return {
+                  id: String(r.id || `pay-${prevInv.id}-${idx}`).slice(0, 120),
+                  amount: amt,
+                  date: String(r.date || prevInv.date || '').slice(0, 30),
+                  paymentMethod: r.paymentMethod,
+                  chequeNumber: r.chequeNumber ? String(r.chequeNumber).slice(0, 80) : undefined,
+                  chequeDueDate: r.chequeDueDate ? String(r.chequeDueDate).slice(0, 30) : undefined,
+                  chequeName: r.chequeName ? String(r.chequeName).slice(0, 120) : undefined,
+                  trackingNumber: r.trackingNumber ? String(r.trackingNumber).slice(0, 100) : undefined,
+                  notes: r.notes ? String(r.notes).slice(0, 500) : undefined,
+                  recordedBy: r.recordedBy ? String(r.recordedBy).slice(0, 120) : undefined,
+                  createdAt: String(r.createdAt || new Date().toISOString()).slice(0, 60),
+                };
+              });
+            if (sumHistory > maxTotal + 0.01) {
+              const err: any = new Error('جمع دریافتی‌های ثبت‌شده نمی‌تواند از مبلغ کل فاکتور بیشتر باشد.');
+              err.statusCode = 400;
+              throw err;
+            }
+            nextPaymentHistory = sanitizedHistory;
+          }
           const dueChanged =
             incInv.paymentMethod === 'cheque' &&
             normalizeJalaliDateServer(incInv.chequeDueDate) !== normalizeJalaliDateServer(prevInv.chequeDueDate);
@@ -4032,6 +4068,8 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
             ...prevInv,
             paymentStatus: incInv.paymentStatus ?? prevInv.paymentStatus,
             paidAmount: nextPaidAmount,
+            paidDate: incInv.paidDate !== undefined ? incInv.paidDate : prevInv.paidDate,
+            paymentHistory: nextPaymentHistory,
             paymentMethod: incInv.paymentMethod ?? prevInv.paymentMethod,
             chequeNumber: incInv.chequeNumber !== undefined ? incInv.chequeNumber : prevInv.chequeNumber,
             chequeDueDate: incInv.chequeDueDate !== undefined ? incInv.chequeDueDate : prevInv.chequeDueDate,
@@ -11139,27 +11177,70 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
         notes: tx.notes || '',
       }));
 
-    // Invoices with direct payment at issuance (excluding proformas)
-    const invoicePayments = invoices
+    // Invoices with direct/installment payments (excluding proformas)
+    const invoicePayments: any[] = [];
+    invoices
       .filter(
         (inv: any) =>
           !inv.isProforma &&
           isMatchCustomer(inv.customerId, inv.customerName, inv.customerPhone) &&
           Number(inv.paidAmount) > 0
       )
-      .map((inv: any) => ({
-        id: `inv-pay-${inv.id}`,
-        type: 'deposit' as const,
-        amount: Number(inv.paidAmount) || 0,
-        date: inv.date,
-        title: `پرداخت وجه فاکتور ${inv.invoiceNumber}`,
-        paymentMethod: inv.paymentMethod || 'cash',
-        trackingNumber: inv.chequeNumber || '',
-        bankName: inv.chequeName || (inv.transferDescription ? 'حساب بانکی' : ''),
-        chequeDueDate: inv.chequeDueDate || '',
-        invoiceNumber: inv.invoiceNumber,
-        notes: inv.transferDescription || inv.notes || '',
-      }));
+      .forEach((inv: any) => {
+        const historyList = Array.isArray(inv.paymentHistory)
+          ? inv.paymentHistory.filter((p: any) => p && Number(p.amount) > 0)
+          : [];
+        if (historyList.length > 0) {
+          let historySum = 0;
+          historyList.forEach((rec: any, idx: number) => {
+            const recAmount = Math.max(0, Number(rec.amount) || 0);
+            historySum += recAmount;
+            invoicePayments.push({
+              id: `inv-pay-${inv.id}-${rec.id || idx}`,
+              type: 'deposit' as const,
+              amount: recAmount,
+              date: rec.date || inv.paidDate || inv.date,
+              title: `دریافت وجه فاکتور ${inv.invoiceNumber}`,
+              paymentMethod: rec.paymentMethod || inv.paymentMethod || 'cash',
+              trackingNumber: rec.trackingNumber || rec.chequeNumber || '',
+              bankName: rec.chequeName || (rec.notes ? 'حساب بانکی' : ''),
+              chequeDueDate: rec.chequeDueDate || '',
+              invoiceNumber: inv.invoiceNumber,
+              notes: rec.notes || '',
+            });
+          });
+          const gap = Math.max(0, (Number(inv.paidAmount) || 0) - historySum);
+          if (gap > 0.01) {
+            invoicePayments.push({
+              id: `inv-pay-${inv.id}-legacy`,
+              type: 'deposit' as const,
+              amount: gap,
+              date: inv.paidDate || inv.date,
+              title: `پرداخت وجه فاکتور ${inv.invoiceNumber}`,
+              paymentMethod: inv.paymentMethod || 'cash',
+              trackingNumber: inv.chequeNumber || '',
+              bankName: inv.chequeName || (inv.transferDescription ? 'حساب بانکی' : ''),
+              chequeDueDate: inv.chequeDueDate || '',
+              invoiceNumber: inv.invoiceNumber,
+              notes: inv.transferDescription || inv.notes || '',
+            });
+          }
+        } else {
+          invoicePayments.push({
+            id: `inv-pay-${inv.id}`,
+            type: 'deposit' as const,
+            amount: Number(inv.paidAmount) || 0,
+            date: inv.paidDate || inv.date,
+            title: `پرداخت وجه فاکتور ${inv.invoiceNumber}`,
+            paymentMethod: inv.paymentMethod || 'cash',
+            trackingNumber: inv.chequeNumber || '',
+            bankName: inv.chequeName || (inv.transferDescription ? 'حساب بانکی' : ''),
+            chequeDueDate: inv.chequeDueDate || '',
+            invoiceNumber: inv.invoiceNumber,
+            notes: inv.transferDescription || inv.notes || '',
+          });
+        }
+      });
 
     const allDeposits = [...directDeposits, ...invoicePayments].sort((a: any, b: any) => (b.date || '').localeCompare(a.date || ''));
 
@@ -11299,7 +11380,60 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
         isOnlyService: isOnlyServices,
       });
 
-      if (Number(inv.paidAmount) > 0) {
+      const historyList = Array.isArray(inv.paymentHistory)
+        ? inv.paymentHistory.filter((p: any) => p && Number(p.amount) > 0)
+        : [];
+      if (historyList.length > 0) {
+        let historySum = 0;
+        historyList.forEach((rec: any, idx: number) => {
+          const recAmount = Math.max(0, Number(rec.amount) || 0);
+          historySum += recAmount;
+          const recMethodKey = rec.paymentMethod || inv.paymentMethod || 'cash';
+          const payMethodTxt = paymentMethodLabels[recMethodKey] || recMethodKey;
+          const effectivePayDate = rec.date || inv.paidDate || inv.date || '';
+          const isDeferredPay = Boolean(effectivePayDate && effectivePayDate !== inv.date);
+          rawLedgerEntries.push({
+            id: `inv-pay-${inv.id}-${rec.id || idx}`,
+            date: effectivePayDate,
+            documentNumber: String(rec.trackingNumber || rec.chequeNumber || inv.invoiceNumber || ''),
+            documentType: 'invoice_payment',
+            documentTypeLabel: isDeferredPay ? 'دریافت / تسویه فاکتور' : 'واریز همزمان با فاکتور',
+            description: `${isDeferredPay ? 'دریافت قسط / تسویه' : 'پرداخت وجه'} فاکتور شماره ${inv.invoiceNumber} [${payMethodTxt}]${rec.notes ? ` (${rec.notes})` : ''}`,
+            debit: 0,
+            credit: recAmount,
+            paymentMethod: payMethodTxt,
+            paymentMethodKey: recMethodKey,
+            trackingNumber: rec.trackingNumber || rec.chequeNumber || '',
+            chequeDueDate: rec.chequeDueDate || '',
+            bankName: rec.chequeName || '',
+            notes: rec.notes || inv.notes || '',
+            invoiceId: inv.id,
+          });
+        });
+        const gap = Math.max(0, (Number(inv.paidAmount) || 0) - historySum);
+        if (gap > 0.01) {
+          const payMethodTxt = inv.paymentMethod ? paymentMethodLabels[inv.paymentMethod] || inv.paymentMethod : 'نقدی';
+          const effectivePayDate = inv.paidDate || inv.date || '';
+          const isDeferredPay = Boolean(inv.paidDate && inv.paidDate !== inv.date);
+          rawLedgerEntries.push({
+            id: `inv-pay-${inv.id}-legacy`,
+            date: effectivePayDate,
+            documentNumber: String(inv.invoiceNumber || ''),
+            documentType: 'invoice_payment',
+            documentTypeLabel: isDeferredPay ? 'واریز تسویه فاکتور' : 'واریز همزمان با فاکتور',
+            description: `${isDeferredPay ? 'پرداخت و تسویه' : 'پرداخت وجه همزمان با صدور'} فاکتور شماره ${inv.invoiceNumber} [${payMethodTxt}]${inv.transferDescription ? ` (${inv.transferDescription})` : ''}`,
+            debit: 0,
+            credit: gap,
+            paymentMethod: payMethodTxt,
+            paymentMethodKey: inv.paymentMethod || 'cash',
+            trackingNumber: inv.chequeNumber || '',
+            chequeDueDate: inv.chequeDueDate || '',
+            bankName: inv.chequeName || '',
+            notes: inv.transferDescription || inv.notes || '',
+            invoiceId: inv.id,
+          });
+        }
+      } else if (Number(inv.paidAmount) > 0) {
         const payMethodTxt = inv.paymentMethod ? paymentMethodLabels[inv.paymentMethod] || inv.paymentMethod : 'نقدی';
         const effectivePayDate = inv.paidDate || inv.date || '';
         const isDeferredPay = Boolean(inv.paidDate && inv.paidDate !== inv.date);

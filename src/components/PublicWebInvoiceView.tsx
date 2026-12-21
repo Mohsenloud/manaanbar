@@ -296,7 +296,60 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
         itemsSummary,
       });
 
-      if (Number(inv.paidAmount) > 0) {
+      const historyList = Array.isArray(inv.paymentHistory)
+        ? inv.paymentHistory.filter((p) => p && Number(p.amount) > 0)
+        : [];
+      if (historyList.length > 0) {
+        let historySum = 0;
+        historyList.forEach((rec, idx) => {
+          const recAmount = Math.max(0, Number(rec.amount) || 0);
+          historySum += recAmount;
+          const recMethodKey = rec.paymentMethod || inv.paymentMethod || 'cash';
+          const payMethodTxt = paymentMethodLabels[recMethodKey] || recMethodKey;
+          const effectivePayDate = rec.date || inv.paidDate || inv.date || '';
+          const isDeferredPay = Boolean(effectivePayDate && effectivePayDate !== inv.date);
+          raw.push({
+            id: `inv-pay-${inv.id}-${rec.id || idx}`,
+            date: effectivePayDate,
+            documentNumber: String(rec.trackingNumber || rec.chequeNumber || inv.invoiceNumber || ''),
+            documentType: 'invoice_payment',
+            documentTypeLabel: isDeferredPay ? 'دریافت / تسویه فاکتور' : 'واریز همزمان با فاکتور',
+            description: `${isDeferredPay ? 'دریافت قسط / تسویه' : 'پرداخت وجه'} فاکتور شماره ${inv.invoiceNumber} [${payMethodTxt}]${rec.notes ? ` (${rec.notes})` : ''}`,
+            debit: 0,
+            credit: recAmount,
+            paymentMethod: payMethodTxt,
+            paymentMethodKey: recMethodKey,
+            trackingNumber: rec.trackingNumber || rec.chequeNumber,
+            chequeDueDate: rec.chequeDueDate,
+            bankName: rec.chequeName,
+            notes: rec.notes || inv.notes,
+            invoiceId: inv.id,
+          });
+        });
+        const gap = Math.max(0, (Number(inv.paidAmount) || 0) - historySum);
+        if (gap > 0.01) {
+          const payMethodTxt = inv.paymentMethod ? paymentMethodLabels[inv.paymentMethod] || inv.paymentMethod : 'نقدی';
+          const effectivePayDate = inv.paidDate || inv.date || '';
+          const isDeferredPay = Boolean(inv.paidDate && inv.paidDate !== inv.date);
+          raw.push({
+            id: `inv-pay-${inv.id}-legacy`,
+            date: effectivePayDate,
+            documentNumber: String(inv.invoiceNumber || ''),
+            documentType: 'invoice_payment',
+            documentTypeLabel: isDeferredPay ? 'واریز تسویه فاکتور' : 'واریز همزمان با فاکتور',
+            description: `${isDeferredPay ? 'پرداخت و تسویه' : 'پرداخت وجه همزمان با صدور'} فاکتور شماره ${inv.invoiceNumber} [${payMethodTxt}]${inv.transferDescription ? ` (${inv.transferDescription})` : ''}`,
+            debit: 0,
+            credit: gap,
+            paymentMethod: payMethodTxt,
+            paymentMethodKey: inv.paymentMethod || 'cash',
+            trackingNumber: inv.chequeNumber,
+            chequeDueDate: inv.chequeDueDate,
+            bankName: inv.chequeName,
+            notes: inv.transferDescription || inv.notes,
+            invoiceId: inv.id,
+          });
+        }
+      } else if (Number(inv.paidAmount) > 0) {
         const payMethodTxt = inv.paymentMethod ? paymentMethodLabels[inv.paymentMethod] || inv.paymentMethod : 'نقدی';
         const effectivePayDate = inv.paidDate || inv.date || '';
         const isDeferredPay = Boolean(inv.paidDate && inv.paidDate !== inv.date);

@@ -263,31 +263,97 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
       const method = normalizeMethod(inv.paymentMethod);
       const isFull = inv.paymentStatus === 'paid' || paid >= inv.finalTotal;
 
-      list.push({
-        id: `inv-pay-${inv.id}`,
-        direction: 'receipt',
-        source: 'invoice_payment',
-        sourceLabel: isFull ? 'تسویه فاکتور فروش' : 'دریافت علی‌الحساب فاکتور',
-        date: inv.date || '',
-        sortDate: normalizeJalaliComparable(inv.date),
-        createdAt: inv.createdAt,
-        customerId: matchedCustomer?.id || inv.customerId,
-        customerName: displayName,
-        customerPhone: matchedCustomer?.phone || inv.customerPhone,
-        amount: paid,
-        method,
-        methodLabel: method === 'cheque' ? 'چک دریافتی' : METHOD_LABELS[method],
-        title: isFull
-          ? `تسویه فاکتور شماره ${inv.invoiceNumber}`
-          : `دریافت بخشی از فاکتور شماره ${inv.invoiceNumber}`,
-        notes: inv.transferDescription || inv.notes,
-        trackingNumber: inv.chequeNumber,
-        chequeDueDate: inv.chequeDueDate,
-        chequeOwner: inv.chequeName,
-        invoiceNumber: inv.invoiceNumber,
-        recordedBy: inv.createdByName,
-        rawInvoice: inv,
-      });
+      const historyList = Array.isArray(inv.paymentHistory)
+        ? inv.paymentHistory.filter((p) => p && Number(p.amount) > 0)
+        : [];
+      if (historyList.length > 0) {
+        let historySum = 0;
+        historyList.forEach((rec, idx) => {
+          const recAmount = Math.max(0, Number(rec.amount) || 0);
+          historySum += recAmount;
+          const recMethod = normalizeMethod(rec.paymentMethod || inv.paymentMethod);
+          const recDate = rec.date || inv.paidDate || inv.date || '';
+          const isFull = historyList.length === 1 && recAmount >= inv.finalTotal;
+          list.push({
+            id: `inv-pay-${inv.id}-${rec.id || idx}`,
+            direction: 'receipt',
+            source: 'invoice_payment',
+            sourceLabel: isFull ? 'تسویه فاکتور فروش' : 'دریافت قسط / علی‌الحساب فاکتور',
+            date: recDate,
+            sortDate: normalizeJalaliComparable(recDate),
+            createdAt: rec.createdAt || inv.createdAt,
+            customerId: matchedCustomer?.id || inv.customerId,
+            customerName: displayName,
+            customerPhone: matchedCustomer?.phone || inv.customerPhone,
+            amount: recAmount,
+            method: recMethod,
+            methodLabel: recMethod === 'cheque' ? 'چک دریافتی' : METHOD_LABELS[recMethod],
+            title: isFull
+              ? `تسویه فاکتور شماره ${inv.invoiceNumber}`
+              : `دریافت وجه بابت فاکتور شماره ${inv.invoiceNumber}`,
+            notes: rec.notes || inv.transferDescription,
+            trackingNumber: rec.trackingNumber || rec.chequeNumber,
+            chequeDueDate: rec.chequeDueDate,
+            chequeOwner: rec.chequeName,
+            invoiceNumber: inv.invoiceNumber,
+            recordedBy: rec.recordedBy || inv.createdByName,
+            rawInvoice: inv,
+          });
+        });
+        const gap = Math.max(0, paid - historySum);
+        if (gap > 0.01) {
+          const effectiveDate = inv.paidDate || inv.date || '';
+          list.push({
+            id: `inv-pay-${inv.id}-legacy`,
+            direction: 'receipt',
+            source: 'invoice_payment',
+            sourceLabel: 'دریافت علی‌الحساب فاکتور',
+            date: effectiveDate,
+            sortDate: normalizeJalaliComparable(effectiveDate),
+            createdAt: inv.createdAt,
+            customerId: matchedCustomer?.id || inv.customerId,
+            customerName: displayName,
+            customerPhone: matchedCustomer?.phone || inv.customerPhone,
+            amount: gap,
+            method,
+            methodLabel: method === 'cheque' ? 'چک دریافتی' : METHOD_LABELS[method],
+            title: `دریافت بخشی از فاکتور شماره ${inv.invoiceNumber}`,
+            notes: inv.transferDescription || inv.notes,
+            trackingNumber: inv.chequeNumber,
+            chequeDueDate: inv.chequeDueDate,
+            chequeOwner: inv.chequeName,
+            invoiceNumber: inv.invoiceNumber,
+            recordedBy: inv.createdByName,
+            rawInvoice: inv,
+          });
+        }
+      } else {
+        list.push({
+          id: `inv-pay-${inv.id}`,
+          direction: 'receipt',
+          source: 'invoice_payment',
+          sourceLabel: isFull ? 'تسویه فاکتور فروش' : 'دریافت علی‌الحساب فاکتور',
+          date: inv.paidDate || inv.date || '',
+          sortDate: normalizeJalaliComparable(inv.paidDate || inv.date),
+          createdAt: inv.createdAt,
+          customerId: matchedCustomer?.id || inv.customerId,
+          customerName: displayName,
+          customerPhone: matchedCustomer?.phone || inv.customerPhone,
+          amount: paid,
+          method,
+          methodLabel: method === 'cheque' ? 'چک دریافتی' : METHOD_LABELS[method],
+          title: isFull
+            ? `تسویه فاکتور شماره ${inv.invoiceNumber}`
+            : `دریافت بخشی از فاکتور شماره ${inv.invoiceNumber}`,
+          notes: inv.transferDescription || inv.notes,
+          trackingNumber: inv.chequeNumber,
+          chequeDueDate: inv.chequeDueDate,
+          chequeOwner: inv.chequeName,
+          invoiceNumber: inv.invoiceNumber,
+          recordedBy: inv.createdByName,
+          rawInvoice: inv,
+        });
+      }
     });
 
     // 3. Direct payments recorded on purchase/service invoices (paidAmount > 0)

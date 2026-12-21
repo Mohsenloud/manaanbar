@@ -1917,6 +1917,89 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
     saveTypePromptModal.isOpen,
   ]);
 
+  const renderVatControlCard = (compact = false) => (
+    <div className={`${compact ? 'p-2.5' : 'p-3'} bg-slate-50 dark:bg-slate-800/70 rounded-xl border ${taxEnabled ? 'border-emerald-300 dark:border-emerald-700/80 bg-emerald-50/40 dark:bg-emerald-950/25' : 'border-slate-200 dark:border-slate-700/80'} space-y-2`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <span className="text-[11.5px] font-extrabold text-slate-900 dark:text-slate-100 block">
+            مالیات بر ارزش افزوده (فاکتور رسمی)
+          </span>
+          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+            {taxEnabled
+              ? `نرخ اعمال‌شده: ${toPersianDigits(safeTaxRate)}٪ (+ ${formatPrice(taxAmount)})`
+              : 'غیرفعال — برای صدور رسمی فعال کنید'}
+          </span>
+        </div>
+        <label className="relative inline-flex items-center cursor-pointer shrink-0">
+          <input
+            type="checkbox"
+            checked={taxEnabled}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setTaxEnabled(checked);
+              if (checked && safeTaxRate <= 0) {
+                setTaxRate(officialTaxPercent);
+              }
+              setWasAutoTaxApplied(false);
+            }}
+            className="sr-only peer"
+          />
+          <div className="w-10 h-5 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+        </label>
+      </div>
+
+      {taxEnabled && (
+        <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+              درصد ارزش افزوده:
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                value={safeTaxRate}
+                onChange={(e) => {
+                  const parsed = parseFloat(e.target.value);
+                  const next = Math.min(100, Math.max(0, Number.isNaN(parsed) ? 0 : parsed));
+                  setTaxRate(next);
+                  setWasAutoTaxApplied(false);
+                }}
+                className="w-16 bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700/80 rounded-lg px-2 py-1 text-center font-black text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500 font-mono"
+              />
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">٪</span>
+              {safeTaxRate !== officialTaxPercent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTaxRate(officialTaxPercent);
+                    setWasAutoTaxApplied(false);
+                  }}
+                  className="text-[10px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-1.5 py-1 rounded-md hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer shrink-0"
+                  title={`بازنشانی به درصد رسمی مصوب (${toPersianDigits(officialTaxPercent)}٪)`}
+                >
+                  مصوب ({toPersianDigits(officialTaxPercent)}٪)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {invoiceType !== 'official' && settings.enableOfficialTemplate !== false && (
+            <button
+              type="button"
+              onClick={() => setInvoiceType('official')}
+              className="w-full py-1.5 px-2.5 rounded-lg text-[10.5px] font-bold bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 cursor-pointer transition-colors"
+            >
+              تنظیم قالب چاپ روی «فاکتور رسمی دارایی»
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="w-full max-w-7xl mx-auto select-none h-full flex flex-col">
       {/* ========================================================================= */}
@@ -3491,6 +3574,9 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                     />
                   </div>
                 )}
+
+                {/* VAT / Official Invoice Control */}
+                {renderVatControlCard(true)}
 
                 {/* Payment Method */}
                 <div>
@@ -5476,64 +5562,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
               </div>
 
               {/* Tax Toggle */}
-              <div className="space-y-2 p-3 bg-slate-50 dark:bg-slate-800/70 rounded-2xl border border-slate-200 dark:border-slate-700/80">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 block">مالیات بر ارزش افزوده</span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                      {taxEnabled ? `نرخ اعمال شده: ${toPersianDigits(safeTaxRate)}٪` : 'غیرفعال'}
-                    </span>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={taxEnabled}
-                      onChange={(e) => {
-                        setTaxEnabled(e.target.checked);
-                        setWasAutoTaxApplied(false);
-                      }}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
-                  </label>
-                </div>
-
-                {taxEnabled && (
-                  <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200">درصد مالیات ارزش افزوده:</label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.5"
-                        value={safeTaxRate}
-                        onChange={(e) => {
-                          const parsed = parseFloat(e.target.value);
-                          const next = Math.min(100, Math.max(0, Number.isNaN(parsed) ? 0 : parsed));
-                          setTaxRate(next);
-                          setWasAutoTaxApplied(false);
-                        }}
-                        className="w-16 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1 text-center font-black text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
-                      />
-                      <span className="text-xs font-bold text-slate-600 dark:text-slate-300">٪</span>
-                      {safeTaxRate !== officialTaxPercent && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTaxRate(officialTaxPercent);
-                            setWasAutoTaxApplied(false);
-                          }}
-                          className="text-[10px] text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-1.5 py-1 rounded hover:bg-emerald-100 dark:hover:bg-emerald-900/60 cursor-pointer"
-                          title={`بازنشانی به درصد رسمی مصوب (${toPersianDigits(officialTaxPercent)}٪)`}
-                        >
-                          نرخ مصوب ({toPersianDigits(officialTaxPercent)}٪)
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {renderVatControlCard(false)}
             </div>
 
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -5615,6 +5644,9 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
                 />
               </div>
             )}
+
+            {/* VAT / Official Invoice Control */}
+            {renderVatControlCard(false)}
 
             {/* Payment Method Selector */}
             <div>

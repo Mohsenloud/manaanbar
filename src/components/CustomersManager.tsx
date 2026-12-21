@@ -73,7 +73,23 @@ interface CustomersManagerProps {
   onViewInvoice?: (invoice: Invoice) => void;
   onEditInvoice?: (invoice: Invoice) => void;
   onDeleteInvoice?: (invoiceId: string) => void;
-  onUpdatePaymentStatus?: (invoiceId: string, status: 'paid' | 'unpaid' | 'partial', paidAmount?: number) => void;
+  onUpdatePaymentStatus?: (
+    invoiceId: string,
+    status: 'paid' | 'unpaid' | 'partial',
+    paidAmount?: number,
+    paymentDetails?: {
+      paymentMethod?: any;
+      chequeNumber?: string;
+      chequeDueDate?: string;
+      chequeName?: string;
+      entryAmount?: number;
+      isNewInstallment?: boolean;
+      clearHistory?: boolean;
+      notes?: string;
+      trackingNumber?: string;
+      replaceHistory?: Invoice['paymentHistory'];
+    }
+  ) => void;
   onUpdatePurchaseInvoice?: (invoice: PurchaseInvoice) => void;
 }
 

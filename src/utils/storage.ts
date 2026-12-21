@@ -3146,13 +3146,61 @@ export const StorageService = {
         supplierNames: supplierNames.length > 0 ? supplierNames : undefined,
       });
 
-      // 1.2 Credit entry if payment occurred at invoice issuance
-      if (inv.paidAmount && inv.paidAmount > 0) {
-        const payDocTarget = isOnlyServices
-          ? `فاکتور خدماتی شماره ${inv.invoiceNumber}`
-          : hasServices
-          ? `فاکتور فروش و خدمات شماره ${inv.invoiceNumber}`
-          : `فاکتور شماره ${inv.invoiceNumber}`;
+      // 1.2 Credit entries for each separate payment recorded on this invoice
+      const payDocTarget = isOnlyServices
+        ? `فاکتور خدماتی شماره ${inv.invoiceNumber}`
+        : hasServices
+        ? `فاکتور فروش و خدمات شماره ${inv.invoiceNumber}`
+        : `فاکتور شماره ${inv.invoiceNumber}`;
+      const historyList = Array.isArray(inv.paymentHistory)
+        ? inv.paymentHistory.filter((p) => p && Number(p.amount) > 0)
+        : [];
+      if (historyList.length > 0) {
+        let historySum = 0;
+        historyList.forEach((rec, idx) => {
+          const recAmount = Math.max(0, Number(rec.amount) || 0);
+          historySum += recAmount;
+          const recDate = rec.date || inv.paidDate || inv.date;
+          const recMethod = rec.paymentMethod || inv.paymentMethod;
+          const recMethodLabel = recMethod ? PAYMENT_METHOD_LABELS[recMethod] || recMethod : undefined;
+          const isSameDay = recDate === inv.date;
+          const recNote = rec.notes || (idx === 0 ? inv.transferDescription : undefined);
+          rawEntries.push({
+            id: `inv-pay-${inv.id}-${rec.id || idx}`,
+            date: recDate,
+            documentNumber: rec.trackingNumber || rec.chequeNumber || inv.invoiceNumber,
+            documentType: 'invoice_payment',
+            documentTypeLabel: isSameDay ? 'واریز همزمان با فاکتور' : 'دریافت / تسویه فاکتور',
+            description: `${isSameDay ? 'پرداخت وجه' : 'دریافت قسط / تسویه'} ${payDocTarget}${recMethodLabel ? ` [${recMethodLabel}]` : ''}${rec.chequeNumber ? ` (چک: ${rec.chequeNumber}${rec.chequeDueDate ? ` سررسید ${rec.chequeDueDate}` : ''})` : ''}${recNote ? ` (${recNote})` : ''}`,
+            debit: 0,
+            credit: recAmount,
+            paymentMethod: recMethodLabel,
+            trackingNumber: rec.trackingNumber || rec.chequeNumber || undefined,
+            notes: recNote || inv.notes,
+            rawInvoice: inv,
+            rawPaymentRecordId: rec.id,
+          });
+        });
+        const baselineGap = Math.max(0, (Number(inv.paidAmount) || 0) - historySum);
+        if (baselineGap > 0.01) {
+          const paymentEffectiveDate = inv.paidDate || inv.date;
+          const isDeferredSettlement = Boolean(inv.paidDate && inv.paidDate !== inv.date);
+          rawEntries.push({
+            id: `inv-pay-${inv.id}-legacy`,
+            date: paymentEffectiveDate,
+            documentNumber: inv.invoiceNumber,
+            documentType: 'invoice_payment',
+            documentTypeLabel: isDeferredSettlement ? 'واریز تسویه فاکتور' : 'واریز همزمان با فاکتور',
+            description: `${isDeferredSettlement ? 'پرداخت و تسویه' : 'پرداخت وجه همزمان با صدور'} ${payDocTarget}${inv.paymentMethod ? ` [${PAYMENT_METHOD_LABELS[inv.paymentMethod] || inv.paymentMethod}]` : ''}${inv.transferDescription ? ` (${inv.transferDescription})` : ''}`,
+            debit: 0,
+            credit: baselineGap,
+            paymentMethod: inv.paymentMethod ? PAYMENT_METHOD_LABELS[inv.paymentMethod] || inv.paymentMethod : undefined,
+            trackingNumber: inv.chequeNumber || undefined,
+            notes: inv.transferDescription || inv.notes,
+            rawInvoice: inv,
+          });
+        }
+      } else if (inv.paidAmount && inv.paidAmount > 0) {
         const paymentEffectiveDate = inv.paidDate || inv.date;
         const isDeferredSettlement = Boolean(inv.paidDate && inv.paidDate !== inv.date);
         rawEntries.push({
@@ -3837,21 +3885,64 @@ export const StorageService = {
             notes: tx.notes,
           }));
 
-        const invoicePayments: PublicCustomerDeposit[] = localInvoices
+        const invoicePayments: PublicCustomerDeposit[] = [];
+        localInvoices
           .filter((inv) => !inv.isProforma && isMatchCustomer(inv.customerId, inv.customerName, inv.customerPhone) && Number(inv.paidAmount) > 0)
-          .map((inv) => ({
-            id: `inv-pay-${inv.id}`,
-            type: 'deposit' as const,
-            amount: Number(inv.paidAmount) || 0,
-            date: inv.date,
-            title: `پرداخت وجه فاکتور ${inv.invoiceNumber}`,
-            paymentMethod: inv.paymentMethod,
-            trackingNumber: inv.chequeNumber,
-            bankName: inv.chequeName || (inv.transferDescription ? 'حساب بانکی' : ''),
-            chequeDueDate: inv.chequeDueDate,
-            invoiceNumber: inv.invoiceNumber,
-            notes: inv.transferDescription || inv.notes,
-          }));
+          .forEach((inv) => {
+            const historyList = Array.isArray(inv.paymentHistory)
+              ? inv.paymentHistory.filter((p) => p && Number(p.amount) > 0)
+              : [];
+            if (historyList.length > 0) {
+              let historySum = 0;
+              historyList.forEach((rec, idx) => {
+                const recAmount = Math.max(0, Number(rec.amount) || 0);
+                historySum += recAmount;
+                invoicePayments.push({
+                  id: `inv-pay-${inv.id}-${rec.id || idx}`,
+                  type: 'deposit' as const,
+                  amount: recAmount,
+                  date: rec.date || inv.paidDate || inv.date,
+                  title: `دریافت وجه فاکتور ${inv.invoiceNumber}`,
+                  paymentMethod: rec.paymentMethod || inv.paymentMethod,
+                  trackingNumber: rec.trackingNumber || rec.chequeNumber,
+                  bankName: rec.chequeName || (rec.notes ? 'حساب بانکی' : ''),
+                  chequeDueDate: rec.chequeDueDate,
+                  invoiceNumber: inv.invoiceNumber,
+                  notes: rec.notes || '',
+                });
+              });
+              const gap = Math.max(0, (Number(inv.paidAmount) || 0) - historySum);
+              if (gap > 0.01) {
+                invoicePayments.push({
+                  id: `inv-pay-${inv.id}-legacy`,
+                  type: 'deposit' as const,
+                  amount: gap,
+                  date: inv.paidDate || inv.date,
+                  title: `پرداخت وجه فاکتور ${inv.invoiceNumber}`,
+                  paymentMethod: inv.paymentMethod,
+                  trackingNumber: inv.chequeNumber,
+                  bankName: inv.chequeName || (inv.transferDescription ? 'حساب بانکی' : ''),
+                  chequeDueDate: inv.chequeDueDate,
+                  invoiceNumber: inv.invoiceNumber,
+                  notes: inv.transferDescription || inv.notes,
+                });
+              }
+            } else {
+              invoicePayments.push({
+                id: `inv-pay-${inv.id}`,
+                type: 'deposit' as const,
+                amount: Number(inv.paidAmount) || 0,
+                date: inv.paidDate || inv.date,
+                title: `پرداخت وجه فاکتور ${inv.invoiceNumber}`,
+                paymentMethod: inv.paymentMethod,
+                trackingNumber: inv.chequeNumber,
+                bankName: inv.chequeName || (inv.transferDescription ? 'حساب بانکی' : ''),
+                chequeDueDate: inv.chequeDueDate,
+                invoiceNumber: inv.invoiceNumber,
+                notes: inv.transferDescription || inv.notes,
+              });
+            }
+          });
 
         const allDeposits = [...directDeposits, ...invoicePayments].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 

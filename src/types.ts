@@ -116,6 +116,7 @@ export interface CustomerLedgerEntry {
   notes?: string;
   rawTransaction?: CustomerTransaction;
   rawInvoice?: Invoice;
+  rawPaymentRecordId?: string;
   rawPurchaseInvoice?: PurchaseInvoice;
   supplierNames?: string[]; // نام تامین‌کنندگان یا فروشندگان کالاهای ورودی این فاکتور
 }
@@ -148,6 +149,20 @@ export interface InvoiceItem {
 
 export type PaymentStatus = 'paid' | 'unpaid' | 'partial';
 export type PaymentMethod = 'cheque' | 'cash' | 'transfer' | 'pos' | 'credit';
+
+export interface InvoicePaymentRecord {
+  id: string;
+  amount: number;
+  date: string; // تاریخ شمسی ثبت دریافت
+  paymentMethod?: PaymentMethod;
+  chequeNumber?: string;
+  chequeDueDate?: string;
+  chequeName?: string;
+  trackingNumber?: string;
+  notes?: string;
+  recordedBy?: string;
+  createdAt: string; // زمان دقیق ثبت (ISO)
+}
 
 export interface InvoiceShareLink {
   token: string; // شناسه رمزنگاری شده و یکتای عمومی لینک (مثلا inv_a7f9b2c3...)
@@ -288,6 +303,7 @@ export interface Invoice {
   createdAt: string;
   updatedAt?: string; // تاریخ آخرین ویرایش فاکتور
   paidDate?: string; // تاریخ آخرین پرداخت/تسویه فاکتور
+  paymentHistory?: InvoicePaymentRecord[]; // سوابق جداگانه هر بار ثبت دریافت/پرداخت فاکتور
   createdById?: string; // شناسه کاربر ایجادکننده فاکتور یا پیش‌فاکتور
   createdByName?: string; // نام و نام‌خانوادگی کاربر ایجادکننده فاکتور یا پیش‌فاکتور
   createdByRole?: string; // نقش یا عنوان سمت کاربر ایجادکننده

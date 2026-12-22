@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Invoice, StoreSettings } from '../types';
 import { formatPrice, toPersianDigits, getCurrentJalaliDate, cleanInvoiceNotes } from '../utils/jalali';
-import { exportElementToPdf, printElementDirectly, printElementInNewWindow, generatePdfBlob, getInvoicePdfFilename } from '../utils/pdfHelper';
+import { exportElementToPdf, exportElementToJpg, printElementDirectly, generatePdfBlob, generateJpgBlob, getInvoicePdfFilename, getInvoiceJpgFilename } from '../utils/pdfHelper';
 import { TelegramSendPdfModal } from './TelegramSendPdfModal';
 import { formatInvoiceTelegramCaption } from '../utils/telegramService';
 import { 
@@ -16,6 +16,7 @@ import {
   Copy, 
   Check, 
   FileDown, 
+  ImageDown,
   Loader2, 
   Globe, 
   ArrowRightLeft, 
@@ -59,6 +60,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
   });
   const [copied, setCopied] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [showSocialModal, setShowSocialModal] = useState(false);
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState(false);
   const [isShareLinkModalOpen, setIsShareLinkModalOpen] = useState(false);
@@ -252,19 +255,51 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
   const displayFooterNotes = cleanInvoiceNotes(currentPrintLayout.customFooterNotes || activeSettings.invoiceFooterText) || 'از اعتماد و همکاری شما صمیمانه متشکریم.';
 
   const handlePrint = () => {
+    if (isPrinting) return;
+    setIsPrinting(true);
+
     const docTitle = currentInvoice.isProforma
       ? `پیش‌فاکتور فروش شماره ${currentInvoice.invoiceNumber} (${currentTemplate === 'thermal' ? 'حرارتی ۸۰ میلی‌متر' : `${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'}`})`
       : `فاکتور فروش شماره ${currentInvoice.invoiceNumber} (${currentTemplate === 'thermal' ? 'حرارتی ۸۰ میلی‌متر' : `${pageSize.toUpperCase()} ${orientation === 'portrait' ? 'عمودی' : 'افقی'}`})`;
+
     const printOptions = {
       pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
       orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
       documentType: 'invoice' as const,
       marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
       printLayout: effectivePrintLayout,
+      title: docTitle,
+      author: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
+      creator: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
+      onPrintFinished: () => {
+        setIsPrinting(false);
+      },
+      onPrintBlocked: async () => {
+        try {
+          const filename = getInvoicePdfFilename(currentInvoice);
+          const res = await exportElementToPdf('printable-invoice', filename, {
+            pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+            orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
+            documentType: 'invoice',
+            marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+            printLayout: effectivePrintLayout,
+            author: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
+            creator: creatorInfo.hasCreator ? creatorInfo.name : settings.storeName,
+          });
+          if (res.success) {
+            showToast('پنجره چاپ مستقیم توسط مرورگر مسدود است؛ نسخه PDF آماده چاپ دانلود شد.');
+          } else {
+            showToast(res.error || 'خطا در آماده‌سازی خروجی چاپ');
+          }
+        } finally {
+          setIsPrinting(false);
+        }
+      },
     };
-    const opened = printElementInNewWindow('printable-invoice', docTitle, printOptions);
-    if (!opened) {
-      printElementDirectly('printable-invoice', printOptions);
+
+    const ok = printElementDirectly('printable-invoice', printOptions);
+    if (!ok) {
+      setIsPrinting(false);
     }
   };
 
@@ -285,6 +320,72 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
       });
     } finally {
       setIsExportingPdf(false);
+    }
+  };
+
+  const handleExportJpg = async () => {
+    try {
+      setIsExportingJpg(true);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const filename = getInvoiceJpgFilename(currentInvoice, { includeExtension: true });
+      const { success, error } = await exportElementToJpg('printable-invoice', filename, {
+        pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+        orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
+        documentType: 'invoice',
+        marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+        printLayout: effectivePrintLayout,
+      });
+      if (success) {
+        showToast('تصویر JPG فاکتور با موفقیت دانلود شد.');
+      } else {
+        showToast(error || 'خطا در تولید فایل JPG');
+      }
+    } finally {
+      setIsExportingJpg(false);
+    }
+  };
+
+  const handleShareJpgDirectly = async () => {
+    setIsExportingJpg(true);
+    try {
+      const filename = getInvoiceJpgFilename(currentInvoice, { includeExtension: true });
+      const { success, blob, file, error } = await generateJpgBlob('printable-invoice', filename, {
+        pageSize: currentTemplate === 'thermal' ? ('thermal' as const) : pageSize,
+        orientation: currentTemplate === 'thermal' ? ('portrait' as const) : orientation,
+        documentType: 'invoice',
+        marginMm: currentTemplate === 'thermal' ? 2 : currentPrintLayout.pageMarginMm,
+        printLayout: effectivePrintLayout,
+      });
+      if (!success || (!file && !blob)) {
+        showToast(error || 'خطا در تولید تصویر JPG');
+        return;
+      }
+      const shareFile = file || new File([blob!], filename, { type: 'image/jpeg' });
+      if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+        await navigator.share({
+          files: [shareFile],
+          title: currentInvoice.isProforma ? `پیش‌فاکتور شماره ${toPersianDigits(currentInvoice.invoiceNumber)}` : `فاکتور شماره ${toPersianDigits(currentInvoice.invoiceNumber)}`,
+          text: `تصویر ${currentInvoice.isProforma ? 'پیش‌فاکتور' : 'فاکتور'} برای ${currentInvoice.customerName}`,
+        });
+        showToast('تصویر JPG فاکتور با موفقیت به اشتراک گذاشته شد.');
+      } else {
+        const url = URL.createObjectURL(shareFile);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('تصویر JPG دانلود شد و آماده ارسال در پیام‌رسان‌هاست.');
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.error(err);
+        showToast('خطا در اشتراک‌گذاری تصویر JPG');
+      }
+    } finally {
+      setIsExportingJpg(false);
     }
   };
 
@@ -463,9 +564,9 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
         {/* Modal Top Control Bar (Hidden on Print) */}
         <div className="no-print shrink-0 flex flex-col">
           {/* Tier 1: Main Document Header Bar (Title, Number & Essential Action Tools) */}
-          <div className="bg-slate-900 dark:bg-slate-800 text-white px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 border-b border-slate-800">
+          <div className="bg-slate-900 dark:bg-slate-800 text-white px-2.5 sm:px-5 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-800">
             {/* Title & Document Badges */}
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
               <span className={`p-1.5 rounded-lg ${currentInvoice.isProforma ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'} shrink-0`}>
                 <Receipt className="w-4 h-4" />
               </span>
@@ -486,21 +587,21 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               </div>
             </div>
 
-            {/* Top Essential Action Buttons (PDF, Print, Close) - Always visible & Never clipped on mobile */}
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Top Essential Action Buttons (PDF, JPG, Print, Close) - Full tap targets on mobile, compact row on desktop */}
+            <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
               {/* PDF Export Button */}
               <button
                 type="button"
                 id="modal-pdf-btn"
                 onClick={handleExportPdf}
-                disabled={isExportingPdf}
+                disabled={isExportingPdf || isExportingJpg}
                 title="دانلود فایل PDF فاکتور"
-                className="flex items-center gap-1 bg-rose-700 hover:bg-rose-600 disabled:opacity-60 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
+                className="flex-1 sm:flex-initial flex items-center justify-center gap-1 bg-rose-700 hover:bg-rose-600 disabled:opacity-60 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
               >
                 {isExportingPdf ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>در حال ساخت...</span>
+                    <span className="hidden sm:inline">در حال ساخت...</span>
                   </>
                 ) : (
                   <>
@@ -510,16 +611,48 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                 )}
               </button>
 
+              {/* JPG Export Button */}
+              <button
+                type="button"
+                id="modal-jpg-btn"
+                onClick={handleExportJpg}
+                disabled={isExportingJpg || isExportingPdf}
+                title="دانلود تصویر JPG فاکتور"
+                className="flex-1 sm:flex-initial flex items-center justify-center gap-1 bg-sky-700 hover:bg-sky-600 disabled:opacity-60 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
+              >
+                {isExportingJpg ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span className="hidden sm:inline">در حال ساخت...</span>
+                  </>
+                ) : (
+                  <>
+                    <ImageDown className="w-3.5 h-3.5" />
+                    <span>JPG</span>
+                  </>
+                )}
+              </button>
+
               {/* Print Button (High priority) */}
               <button
                 type="button"
                 id="modal-print-btn"
                 onClick={handlePrint}
-                className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0"
-                title="چاپ فاکتور"
+                disabled={isPrinting}
+                className="flex-1 sm:flex-initial flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-70 text-white px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0"
+                title="چاپ مستقیم فاکتور"
               >
-                <Printer className="w-4 h-4" />
-                <span>چاپ</span>
+                {isPrinting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span className="hidden sm:inline">در حال چاپ...</span>
+                  </>
+                ) : (
+                  <>
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>چاپ</span>
+                  </>
+                )}
               </button>
 
               {/* Close Button */}
@@ -535,21 +668,21 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             </div>
           </div>
 
-          {/* Tier 2: Controls & Customization Bar (Visual Separation, Touch-friendly & Horizontal Scrolling on Mobile) */}
-          <div className="bg-slate-800/95 border-b border-slate-700/80 px-2.5 sm:px-4 py-1.5 text-slate-200">
-            <div className="flex items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar py-0.5">
-              
-              {/* Group 1: Templates (فروشگاهی، ساده، رسمی، حرارتی) */}
-              <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[10px] text-slate-400 font-bold ml-0.5 hidden md:inline">قالب:</span>
-                <div className="inline-flex items-center bg-slate-900 rounded-lg p-0.5 border border-slate-700/80 text-xs shrink-0">
+          {/* Tier 2: Clean, Decluttered Controls & Quick Social Bar */}
+          <div className="bg-slate-800/95 border-b border-slate-700/80 px-2.5 sm:px-3.5 py-1.5 text-slate-200 overflow-x-auto">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2 min-w-0">
+
+              {/* Right Group: Template & Paper Setup */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-start gap-1.5 w-full sm:w-auto shrink-0">
+                {/* Templates */}
+                <div className="flex sm:inline-flex items-center bg-slate-900/90 rounded-lg p-0.5 border border-slate-700/60 w-full sm:w-auto justify-between sm:justify-start">
                   {settings.enableStandardTemplate !== false && (
                     <button
                       id="modal-tpl-standard"
                       type="button"
                       onClick={() => setTemplate('standard')}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] whitespace-nowrap ${
-                        currentTemplate === 'standard' ? 'bg-emerald-600 text-white font-bold shadow-2xs' : 'text-slate-300 hover:text-white'
+                      className={`flex-1 sm:flex-initial px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] font-medium whitespace-nowrap text-center ${
+                        currentTemplate === 'standard' ? 'bg-emerald-600 text-white font-bold' : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       فروشگاهی
@@ -560,10 +693,10 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                       id="modal-tpl-simple"
                       type="button"
                       onClick={() => setTemplate('simple')}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] whitespace-nowrap ${
-                        currentTemplate === 'simple' ? 'bg-emerald-600 text-white font-bold shadow-2xs' : 'text-slate-300 hover:text-white'
+                      className={`flex-1 sm:flex-initial px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] font-medium whitespace-nowrap text-center ${
+                        currentTemplate === 'simple' ? 'bg-emerald-600 text-white font-bold' : 'text-slate-300 hover:text-white'
                       }`}
-                      title="قالب ساده و خوانا با حاشیه‌ها و فونت منظم"
+                      title="قالب ساده و خوانا"
                     >
                       ساده
                     </button>
@@ -573,15 +706,12 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                       id="modal-tpl-official"
                       type="button"
                       onClick={() => setTemplate('official')}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] whitespace-nowrap flex items-center gap-1 ${
-                        currentTemplate === 'official' ? 'bg-emerald-600 text-white font-bold shadow-2xs' : 'text-slate-300 hover:text-white'
+                      className={`flex-1 sm:flex-initial px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] font-medium whitespace-nowrap text-center ${
+                        currentTemplate === 'official' ? 'bg-emerald-600 text-white font-bold' : 'text-slate-300 hover:text-white'
                       }`}
-                      title={`قالب رسمی دارایی (افزودن ${toPersianDigits(officialTaxPercent)}٪ ارزش افزوده)`}
+                      title={`قالب رسمی (${toPersianDigits(effectiveTaxRate > 0 ? effectiveTaxRate : officialTaxPercent)}٪ ارزش افزوده)`}
                     >
-                      <span>رسمی</span>
-                      <span className={`text-[9px] px-1 py-0.2 rounded font-mono ${currentTemplate === 'official' ? 'bg-white/20 text-white' : 'bg-emerald-800 text-emerald-200'}`}>
-                        {toPersianDigits(effectiveTaxRate > 0 ? effectiveTaxRate : officialTaxPercent)}٪
-                      </span>
+                      رسمی ({toPersianDigits(effectiveTaxRate > 0 ? effectiveTaxRate : officialTaxPercent)}٪)
                     </button>
                   )}
                   {settings.enableThermalTemplate !== false && (
@@ -589,117 +719,84 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                       id="modal-tpl-thermal"
                       type="button"
                       onClick={() => setTemplate('thermal')}
-                      className={`px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] whitespace-nowrap ${
-                        currentTemplate === 'thermal' ? 'bg-emerald-600 text-white font-bold shadow-2xs' : 'text-slate-300 hover:text-white'
+                      className={`flex-1 sm:flex-initial px-2 py-1 rounded-md transition-all cursor-pointer text-[11px] font-medium whitespace-nowrap text-center ${
+                        currentTemplate === 'thermal' ? 'bg-emerald-600 text-white font-bold' : 'text-slate-300 hover:text-white'
                       }`}
                     >
                       حرارتی
                     </button>
                   )}
                 </div>
+
+                {/* Paper Size & Single Orientation Toggle */}
+                {currentTemplate !== 'thermal' && (
+                  <div className="flex sm:inline-flex items-center justify-between sm:justify-start gap-1.5 w-full sm:w-auto shrink-0">
+                    <div className="inline-flex items-center bg-slate-900/90 rounded-lg p-0.5 border border-slate-700/60 flex-1 sm:flex-initial justify-center">
+                      <button
+                        type="button"
+                        id="invoice-size-a4-btn"
+                        onClick={() => setPageSize('a4')}
+                        className={`flex-1 sm:flex-initial px-2 sm:px-1.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                          pageSize === 'a4' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        A4
+                      </button>
+                      <button
+                        type="button"
+                        id="invoice-size-a5-btn"
+                        onClick={() => setPageSize('a5')}
+                        className={`flex-1 sm:flex-initial px-2 sm:px-1.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                          pageSize === 'a5' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        A5
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      id={orientation === 'portrait' ? 'invoice-orientation-portrait-btn' : 'invoice-orientation-landscape-btn'}
+                      onClick={() => setOrientation((prev) => (prev === 'portrait' ? 'landscape' : 'portrait'))}
+                      className="flex-1 sm:flex-initial px-2 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-700 border border-slate-700/60 text-slate-200 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap text-center"
+                      title="تغییر جهت صفحه (عمودی / افقی)"
+                    >
+                      {orientation === 'portrait' ? 'عمودی' : 'افقی'}
+                    </button>
+
+                    <button
+                      type="button"
+                      id="invoice-table-dimensions-btn"
+                      onClick={() => setIsDimensionsPanelOpen((prev) => !prev)}
+                      className={`flex-1 sm:flex-initial justify-center px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1 border ${
+                        isDimensionsPanelOpen
+                          ? 'bg-emerald-600 border-emerald-500 text-white'
+                          : 'bg-slate-900/90 border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700'
+                      }`}
+                      title="تنظیم ابعاد و فونت جدول"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span className="sm:hidden md:inline">جدول</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {/* Group 2: Paper Size & Orientation (for non-thermal templates) */}
-              {currentTemplate !== 'thermal' && (
-                <>
-                  <div className="h-4 w-px bg-slate-700 shrink-0" />
-                  
-                  {/* Paper Size: A4 / A5 */}
-                  <div className="inline-flex items-center bg-slate-900 rounded-lg p-0.5 border border-slate-700/80 text-xs shrink-0">
-                    <button
-                      type="button"
-                      id="invoice-size-a4-btn"
-                      onClick={() => setPageSize('a4')}
-                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                        pageSize === 'a4'
-                          ? 'bg-blue-600 text-white shadow-2xs'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      A4
-                    </button>
-                    <button
-                      type="button"
-                      id="invoice-size-a5-btn"
-                      onClick={() => setPageSize('a5')}
-                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                        pageSize === 'a5'
-                          ? 'bg-blue-600 text-white shadow-2xs'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      A5
-                    </button>
-                  </div>
-
-                  {/* Orientation: عمودی / افقی */}
-                  <div className="inline-flex items-center bg-slate-900 rounded-lg p-0.5 border border-slate-700/80 text-xs shrink-0">
-                    <button
-                      type="button"
-                      id="invoice-orientation-portrait-btn"
-                      onClick={() => setOrientation('portrait')}
-                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                        orientation === 'portrait'
-                          ? 'bg-blue-600 text-white shadow-2xs'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                      title="چاپ عمودی"
-                    >
-                      عمودی
-                    </button>
-                    <button
-                      type="button"
-                      id="invoice-orientation-landscape-btn"
-                      onClick={() => setOrientation('landscape')}
-                      className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
-                        orientation === 'landscape'
-                          ? 'bg-blue-600 text-white shadow-2xs'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                      title="چاپ افقی"
-                    >
-                      افقی
-                    </button>
-                  </div>
-
-                  {/* Table Dimensions Adjustment Button */}
-                  <button
-                    type="button"
-                    id="invoice-table-dimensions-btn"
-                    onClick={() => setIsDimensionsPanelOpen((prev) => !prev)}
-                    className={`px-3 py-1 rounded-md text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 shrink-0 border shadow-xs ${
-                      isDimensionsPanelOpen
-                        ? 'bg-emerald-600 border-emerald-400 text-white shadow-emerald-900/50 ring-2 ring-emerald-500/40'
-                        : 'bg-emerald-950/70 border-emerald-600/50 text-emerald-300 hover:bg-emerald-900 hover:text-white'
-                    }`}
-                    title="تنظیم مستقیم ارتفاع ردیف‌ها و عرض ستون‌های جدول فاکتور"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>تنظیم ابعاد، ارتفاع و فونت جدول</span>
-                  </button>
-                </>
-              )}
-
-              {/* Divider before auxiliary tools */}
-              <div className="h-4 w-px bg-slate-700 shrink-0" />
-
-              {/* Group 3: Auxiliary Actions (Convert Proforma, Edit, WhatsApp, Share) */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                {/* Convert Proforma to Official Invoice button */}
+              {/* Left Group: Document Actions & 1-Click Social Sharing */}
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1 w-full sm:w-auto shrink-0">
                 {isProformaInvoice && onConvertProforma && (
                   <button
                     type="button"
                     id="modal-convert-proforma-btn"
                     onClick={() => onConvertProforma(currentInvoice)}
-                    className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs whitespace-nowrap shrink-0"
-                    title="تبدیل به فاکتور رسمی و کسر از انبار"
+                    className="flex items-center justify-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title="تبدیل به فاکتور رسمی"
                   >
                     <ArrowRightLeft className="w-3.5 h-3.5" />
-                    <span>تبدیل به فاکتور</span>
+                    <span>تبدیل</span>
                   </button>
                 )}
 
-                {/* Edit Invoice Button */}
                 {onEditInvoice && (
                   <button
                     type="button"
@@ -709,49 +806,63 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                       onEditInvoice(currentInvoice);
                     }}
                     title={currentInvoice.isProforma ? 'ویرایش پیش‌فاکتور' : 'ویرایش فاکتور'}
-                    className="flex items-center gap-1 bg-slate-700 hover:bg-slate-600 text-slate-200 hover:text-white px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-600 transition-all cursor-pointer whitespace-nowrap shrink-0"
+                    className="flex items-center justify-center gap-1 text-slate-300 hover:text-white bg-slate-900/60 sm:bg-transparent hover:bg-slate-700/80 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <Pencil className="w-3 h-3 text-blue-400" />
-                    <span>ویرایش</span>
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span className="sm:hidden lg:inline">ویرایش</span>
                   </button>
                 )}
 
-                {/* WhatsApp Quick Share */}
+                <div className="hidden sm:block h-4 w-px bg-slate-700/80 mx-0.5 shrink-0" />
+
+                {/* 1-Click WhatsApp */}
                 <button
                   type="button"
                   id="invoice-header-whatsapp-btn"
                   onClick={handleSendWhatsApp}
-                  title="ارسال فاکتور به واتساپ"
-                  className="flex items-center gap-1 bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 hover:text-white px-2 py-1 rounded-lg border border-emerald-600/40 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title="ارسال سریع به واتساپ"
+                  className="flex-1 sm:flex-initial flex items-center justify-center gap-1 bg-[#25D366]/15 hover:bg-[#25D366] text-[#4ADE80] hover:text-white px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="hidden xs:inline">واتساپ</span>
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>واتساپ</span>
                 </button>
 
-                {/* Customer Public Web Link Trigger */}
+                {/* 1-Click Telegram PDF */}
+                <button
+                  type="button"
+                  id="invoice-header-telegram-btn"
+                  onClick={() => setIsTelegramModalOpen(true)}
+                  title="ارسال مستقیم فایل به تلگرام"
+                  className="flex-1 sm:flex-initial flex items-center justify-center gap-1 bg-[#229ED9]/15 hover:bg-[#229ED9] text-[#38BDF8] hover:text-white px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>تلگرام</span>
+                </button>
+
+                {/* Online Customer Link */}
                 {settings.webInvoiceEnabled !== false && (
                   <button
                     type="button"
                     id="invoice-header-weblink-btn"
                     onClick={() => setIsShareLinkModalOpen(true)}
-                    title="ارسال و تنظیم لینک نسخه تحت وب برای مشتری"
-                    className="flex items-center gap-1 bg-indigo-950/70 hover:bg-indigo-900 text-indigo-300 hover:text-white px-2 py-1 rounded-lg border border-indigo-600/40 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title="لینک آنلاین برای مشتری"
+                    className="flex items-center justify-center gap-1 text-slate-300 hover:text-white bg-slate-900/60 sm:bg-transparent hover:bg-slate-700/80 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <Globe className="w-3.5 h-3.5 text-indigo-400" />
-                    <span className="hidden xs:inline">لینک آنلاین</span>
+                    <span className="hidden xl:inline">لینک</span>
                   </button>
                 )}
 
-                {/* Social Media & Messengers Modal Trigger */}
+                {/* Unified Easy Share Modal (JPG, PDF, Eitaa, Bale, Rubika, SMS) */}
                 <button
                   type="button"
                   id="invoice-header-social-btn"
                   onClick={() => setShowSocialModal(true)}
-                  title="ارسال به پیام‌رسان‌ها و شبکه‌های اجتماعی"
-                  className="flex items-center gap-1 bg-sky-950/70 hover:bg-sky-900 text-sky-300 hover:text-white px-2 py-1 rounded-lg border border-sky-600/40 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  title="سایر شبکه‌ها و ارسال تصویر یا PDF"
+                  className="flex-1 sm:flex-initial flex items-center justify-center gap-1 bg-slate-700/80 hover:bg-sky-600 text-white px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Share2 className="w-3.5 h-3.5 text-sky-400" />
-                  <span className="hidden xs:inline">ارسال</span>
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>ارسال</span>
                 </button>
               </div>
 
@@ -788,19 +899,21 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
               }
               #printable-invoice {
                 border: none !important;
+                border-width: 0 !important;
+                outline: none !important;
                 box-shadow: none !important;
-                padding: 0 !important;
+                padding: 0 0 ${isA5 ? '7mm' : '11mm'} 0 !important;
                 margin: 0 !important;
                 width: 100% !important;
                 max-width: none !important;
-                min-height: calc(100vh - ${isA5 ? '8mm' : '12mm'}) !important;
-                height: calc(100vh - ${isA5 ? '8mm' : '12mm'}) !important;
+                min-height: auto !important;
+                height: auto !important;
                 background: white !important;
                 display: flex !important;
                 flex-direction: column !important;
                 justify-content: space-between !important;
-                page-break-inside: avoid !important;
-                page-break-after: avoid !important;
+                page-break-inside: auto !important;
+                page-break-after: auto !important;
               }
               #printable-invoice button,
               #printable-invoice .no-print,
@@ -812,6 +925,10 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
 
             #printable-invoice {
               box-sizing: border-box !important;
+              border: none !important;
+              border-width: 0 !important;
+              outline: none !important;
+              box-shadow: none !important;
               background-color: ${currentPrintLayout.pageBgColor || '#ffffff'} !important;
               background: ${currentPrintLayout.pageBgColor || '#ffffff'} !important;
               margin: 0 auto;
@@ -903,8 +1020,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             #printable-invoice.paper-a4.paper-portrait {
               width: 100% !important;
               max-width: 820px !important;
-              min-height: 1175px !important;
-              padding: 18px 22px !important;
+              min-height: 1173px !important;
+              padding: 20px 24px 40px 24px !important;
               font-size: ${liveBaseFontSize}px !important;
             }
 
@@ -912,8 +1029,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             #printable-invoice.paper-a4.paper-landscape {
               width: 100% !important;
               max-width: 1180px !important;
-              min-height: 824px !important;
-              padding: 14px 20px !important;
+              min-height: 825px !important;
+              padding: 16px 22px 32px 22px !important;
               font-size: ${liveBaseFontSize}px !important;
             }
             #printable-invoice.paper-a4.paper-landscape .invoice-signatures {
@@ -924,8 +1041,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             #printable-invoice.paper-a5.paper-portrait {
               width: 100% !important;
               max-width: 620px !important;
-              min-height: 892px !important;
-              padding: 10px 14px !important;
+              min-height: 891px !important;
+              padding: 14px 16px 28px 16px !important;
               font-size: ${liveBaseFontSize}px !important;
               line-height: 1.35 !important;
             }
@@ -951,8 +1068,8 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             #printable-invoice.paper-a5.paper-landscape {
               width: 100% !important;
               max-width: 900px !important;
-              min-height: 625px !important;
-              padding: 10px 14px !important;
+              min-height: 626px !important;
+              padding: 12px 16px 24px 16px !important;
               font-size: ${liveBaseFontSize}px !important;
               line-height: 1.3 !important;
             }
@@ -1029,72 +1146,76 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                 <span>پیش‌نمایش چاپ ({pageSize.toUpperCase()} {orientation === 'portrait' ? 'عمودی' : 'افقی'})</span>
               </span>
 
-              {/* Quick dimension & font action buttons right above sheet */}
-              <div className="flex items-center gap-1.5 flex-wrap">
+              {/* Quick dimension & font action buttons right above sheet (2x2 balanced grid on mobile, compact row on desktop) */}
+              <div className="grid grid-cols-2 sm:flex sm:items-center sm:flex-wrap gap-1.5 w-full sm:w-auto">
                 {/* Quick Font Size Controls */}
-                <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-0.5 shadow-3xs text-[11px]">
-                  <span className="text-slate-500 dark:text-slate-400 font-medium">سایز قلم:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextBody = Math.max(8, (currentPrintLayout.tableBodySize || 11) - 1);
-                      const nextHdr = Math.max(8, (currentPrintLayout.tableHeaderSize || 11) - 1);
-                      const nextBase = Math.max(8, (currentPrintLayout.baseFontSize || 12) - 1);
-                      setCurrentPrintLayout((prev) => ({ ...prev, tableBodySize: nextBody, tableHeaderSize: nextHdr, baseFontSize: nextBase }));
-                    }}
-                    className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
-                    title="کاهش سایز فونت جدول"
-                  >
-                    -
-                  </button>
-                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100 px-1">
-                    {toPersianDigits(currentPrintLayout.tableBodySize || 11)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextBody = Math.min(18, (currentPrintLayout.tableBodySize || 11) + 1);
-                      const nextHdr = Math.min(18, (currentPrintLayout.tableHeaderSize || 11) + 1);
-                      const nextBase = Math.min(18, (currentPrintLayout.baseFontSize || 12) + 1);
-                      setCurrentPrintLayout((prev) => ({ ...prev, tableBodySize: nextBody, tableHeaderSize: nextHdr, baseFontSize: nextBase }));
-                    }}
-                    className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
-                    title="افزایش سایز فونت جدول"
-                  >
-                    +
-                  </button>
+                <div className="flex sm:inline-flex items-center justify-between sm:justify-start gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1 sm:py-0.5 shadow-3xs text-[11px]">
+                  <span className="text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">سایز قلم:</span>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextBody = Math.max(8, (currentPrintLayout.tableBodySize || 11) - 1);
+                        const nextHdr = Math.max(8, (currentPrintLayout.tableHeaderSize || 11) - 1);
+                        const nextBase = Math.max(8, (currentPrintLayout.baseFontSize || 12) - 1);
+                        setCurrentPrintLayout((prev) => ({ ...prev, tableBodySize: nextBody, tableHeaderSize: nextHdr, baseFontSize: nextBase }));
+                      }}
+                      className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      title="کاهش سایز فونت جدول"
+                    >
+                      -
+                    </button>
+                    <span className="font-mono font-bold text-slate-800 dark:text-slate-100 px-0.5">
+                      {toPersianDigits(currentPrintLayout.tableBodySize || 11)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextBody = Math.min(18, (currentPrintLayout.tableBodySize || 11) + 1);
+                        const nextHdr = Math.min(18, (currentPrintLayout.tableHeaderSize || 11) + 1);
+                        const nextBase = Math.min(18, (currentPrintLayout.baseFontSize || 12) + 1);
+                        setCurrentPrintLayout((prev) => ({ ...prev, tableBodySize: nextBody, tableHeaderSize: nextHdr, baseFontSize: nextBase }));
+                      }}
+                      className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      title="افزایش سایز فونت جدول"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
 
                 {/* Quick Row Height Controls */}
-                <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-0.5 shadow-3xs text-[11px]">
-                  <span className="text-slate-500 dark:text-slate-400 font-medium">ارتفاع ردیف:</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextH = Math.max(18, (currentPrintLayout.tableRowMinHeight || 34) - 2);
-                      const nextPy = Math.max(0, Math.min(22, Math.round((nextH - 18) * 0.35)));
-                      setCurrentPrintLayout((prev) => ({ ...prev, tableRowMinHeight: nextH, tableRowPaddingY: nextPy }));
-                    }}
-                    className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
-                    title="کاهش ارتفاع و فشرده‌سازی ردیف‌ها"
-                  >
-                    -
-                  </button>
-                  <span className="font-mono font-bold text-slate-800 dark:text-slate-100 px-1">
-                    {toPersianDigits(currentPrintLayout.tableRowMinHeight || 34)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextH = Math.min(85, (currentPrintLayout.tableRowMinHeight || 34) + 2);
-                      const nextPy = Math.max(0, Math.min(22, Math.round((nextH - 18) * 0.35)));
-                      setCurrentPrintLayout((prev) => ({ ...prev, tableRowMinHeight: nextH, tableRowPaddingY: nextPy }));
-                    }}
-                    className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
-                    title="افزایش ارتفاع ردیف‌های جدول"
-                  >
-                    +
-                  </button>
+                <div className="flex sm:inline-flex items-center justify-between sm:justify-start gap-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg px-2 py-1 sm:py-0.5 shadow-3xs text-[11px]">
+                  <span className="text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">ارتفاع ردیف:</span>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextH = Math.max(18, (currentPrintLayout.tableRowMinHeight || 34) - 2);
+                        const nextPy = Math.max(0, Math.min(22, Math.round((nextH - 18) * 0.35)));
+                        setCurrentPrintLayout((prev) => ({ ...prev, tableRowMinHeight: nextH, tableRowPaddingY: nextPy }));
+                      }}
+                      className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      title="کاهش ارتفاع و فشرده‌سازی ردیف‌ها"
+                    >
+                      -
+                    </button>
+                    <span className="font-mono font-bold text-slate-800 dark:text-slate-100 px-0.5">
+                      {toPersianDigits(currentPrintLayout.tableRowMinHeight || 34)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextH = Math.min(85, (currentPrintLayout.tableRowMinHeight || 34) + 2);
+                        const nextPy = Math.max(0, Math.min(22, Math.round((nextH - 18) * 0.35)));
+                        setCurrentPrintLayout((prev) => ({ ...prev, tableRowMinHeight: nextH, tableRowPaddingY: nextPy }));
+                      }}
+                      className="w-5 h-5 flex items-center justify-center rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold cursor-pointer"
+                      title="افزایش ارتفاع ردیف‌های جدول"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
 
                 {/* Quick Toggle Discount Column */}
@@ -1115,14 +1236,14 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                     StorageService.saveSettings(updatedSettings);
                     setActiveSettings(updatedSettings);
                   }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shadow-3xs ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 sm:py-1 rounded-lg border text-[11px] font-bold transition-all cursor-pointer shadow-3xs whitespace-nowrap ${
                     currentPrintLayout.showItemDiscountCol !== false
                       ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/70'
                       : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                   title={currentPrintLayout.showItemDiscountCol !== false ? 'کلیک برای حذف ستون تخفیف از جدول' : 'کلیک برای افزودن ستون تخفیف به جدول'}
                 >
-                  <span className={`w-2 h-2 rounded-full ${currentPrintLayout.showItemDiscountCol !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${currentPrintLayout.showItemDiscountCol !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                   <span>{currentPrintLayout.showItemDiscountCol !== false ? 'ستون تخفیف: نمایش' : 'ستون تخفیف: حذف'}</span>
                 </button>
 
@@ -1130,15 +1251,16 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsDimensionsPanelOpen((prev) => !prev)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border font-bold text-xs transition-all cursor-pointer shadow-2xs ${
+                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-1 rounded-lg border font-bold text-[11px] sm:text-xs transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
                     isDimensionsPanelOpen
                       ? 'bg-emerald-600 border-emerald-500 text-white shadow-xs'
                       : 'bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 border-slate-300 dark:border-slate-600 hover:border-emerald-400 dark:hover:border-emerald-600 text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300'
                   }`}
                   title="باز کردن پنل کامل تنظیم ارتفاع، ابعاد و فونت‌ها"
                 >
-                  <SlidersHorizontal className={`w-3.5 h-3.5 ${isDimensionsPanelOpen ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
-                  <span>{isDimensionsPanelOpen ? 'بستن تنظیمات ابعاد' : 'تنظیمات پیشرفته ابعاد و فونت'}</span>
+                  <SlidersHorizontal className={`w-3.5 h-3.5 shrink-0 ${isDimensionsPanelOpen ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                  <span className="sm:hidden">{isDimensionsPanelOpen ? 'بستن تنظیمات' : 'ابعاد و فونت'}</span>
+                  <span className="hidden sm:inline">{isDimensionsPanelOpen ? 'بستن تنظیمات ابعاد' : 'تنظیمات پیشرفته ابعاد و فونت'}</span>
                 </button>
               </div>
             </div>
@@ -1171,10 +1293,10 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
             ) : currentTemplate !== 'thermal' ? (
               /* TEMPLATE: STANDARD OR OFFICIAL */
               <div 
-                className={`standard-invoice-layout ${isOfficial ? 'official-invoice-layout' : 'store-standard-invoice-layout'} bg-white text-slate-900 h-full flex-1 flex flex-col justify-between w-full border-0 ${
+                className={`standard-invoice-layout ${isOfficial ? 'official-invoice-layout' : 'store-standard-invoice-layout'} bg-white text-slate-900 h-full flex-1 flex flex-col justify-between w-full border-0 outline-none ${
                   isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-3.5'
                 }`}
-                style={{ backgroundColor: currentPrintLayout.pageBgColor || '#ffffff', borderWidth: '0px' }}
+                style={{ backgroundColor: currentPrintLayout.pageBgColor || '#ffffff', border: 'none', borderWidth: '0px', outline: 'none' }}
               >
                 {/* ZONE 1: TOP (Header, Seller & Buyer details) */}
                 <div className={`shrink-0 ${isA5 ? 'space-y-2' : 'space-y-3'}`}>
@@ -1707,7 +1829,11 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
                 </div>
 
                 {/* ZONE 3: BOTTOM (Payment & Signatures stacked on right, Totals on left) */}
-                <div className={`shrink-0 ${isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-2.5'}`}>
+                <div className={`shrink-0 ${
+                  isOfficial
+                    ? (isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-2.5')
+                    : (isA5Landscape ? 'space-y-1.5 pb-1.5' : isA5 ? 'space-y-2 pb-2' : 'space-y-2.5 pb-4')
+                }`}>
                   <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-3 items-stretch pt-1">
                     {/* Right Column: Payment Method + Notes on top, Buyer & Seller Signatures directly underneath */}
                     <div className={`${isA5 && !isLandscape ? 'sm:col-span-6 print:col-span-6' : 'sm:col-span-7 print:col-span-7'} flex flex-col justify-between gap-2.5`}>
@@ -2080,306 +2206,217 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
         </div>
 
         {/* Modal Bottom Actions (Hidden on Print) */}
-        <div className="no-print bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700/80 px-6 py-3 flex items-center justify-between shrink-0">
+        <div className="no-print bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700/80 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            برای ذخیره فایل PDF، در پنجره چاپگر مقصد را بر روی <strong>Save as PDF</strong> قرار دهید.
+            می‌توانید خروجی فاکتور را مستقیماً به صورت <strong>PDF</strong> یا تصویر <strong>JPG</strong> دریافت کرده یا چاپ کنید.
           </span>
           <div className="flex items-center gap-2">
             <button
               id="modal-bottom-cancel-btn"
               onClick={onClose}
-              className="px-4 py-1.5 text-xs text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer"
+              className="px-3.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 cursor-pointer"
             >
               بستن
             </button>
             <button
+              type="button"
+              id="modal-bottom-jpg-btn"
+              onClick={handleExportJpg}
+              disabled={isExportingJpg || isExportingPdf}
+              className="flex items-center gap-1.5 bg-sky-700 hover:bg-sky-600 disabled:opacity-60 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+            >
+              {isExportingJpg ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageDown className="w-4 h-4" />}
+              <span>دانلود JPG</span>
+            </button>
+            <button
+              type="button"
               id="modal-bottom-print-btn"
               onClick={handlePrint}
-              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              disabled={isPrinting}
+              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer"
             >
-              <Printer className="w-4 h-4" />
-              <span>چاپ فاکتور</span>
+              {isPrinting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+              <span>{isPrinting ? 'در حال چاپ...' : 'چاپ فاکتور'}</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* SOCIAL MEDIA & MESSENGERS MODAL */}
+      {/* SOCIAL MEDIA & MESSENGERS MODAL (Simplified & 1-Click Friendly) */}
       {showSocialModal && (
         <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs font-['Vazirmatn']">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            {/* Social Modal Header */}
-            <div className="bg-slate-900 dark:bg-slate-800 text-white px-5 py-3.5 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="bg-slate-900 dark:bg-slate-800 text-white px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Share2 className="w-4 h-4 text-sky-400" />
-                <h3 className="font-bold text-sm">ارسال فاکتور به شبکه‌های اجتماعی و پیام‌رسان‌ها</h3>
+                <h3 className="font-bold text-sm">ارسال و اشتراک‌گذاری سریع</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSocialModal(false)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
-              {/* PRIMARY OPTION: ONLINE WEB INVOICE (RECOMMENDED - ZERO DOWNLOAD REQUIRED) */}
-              <div className="bg-gradient-to-r from-indigo-50 dark:from-indigo-950/50 via-sky-50 dark:via-sky-950/40 to-indigo-50 dark:to-indigo-950/40 border-2 border-indigo-200/90 rounded-2xl p-4 space-y-3 shadow-2xs">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
-                      <Globe className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-black text-slate-900 dark:text-slate-100">
-                        نسخه تحت وب فاکتور برای مشتری
-                      </h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        مشاهده فوری و آنلاین فاکتور در مرورگر مشتری بدون نیاز به دانلود فایل
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold px-2 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-700/80 shrink-0">
-                    ویژه مشتریان
-                  </span>
+            <div className="p-4 space-y-4 max-h-[82vh] overflow-y-auto">
+              {/* 1. Primary 1-Click Social File/Image Share */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  اشتراک‌گذاری فایل یا تصویر در شبکه‌ها:
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowSocialModal(false);
-                      setIsShareLinkModalOpen(true);
-                    }}
-                    className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 active:scale-98 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                    id="invoice-share-jpg-direct-btn"
+                    onClick={handleShareJpgDirectly}
+                    disabled={isExportingJpg || isExportingPdf}
+                    className="flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer"
                   >
-                    <Globe className="w-4 h-4" />
-                    <span>مدیریت و ارسال لینک تحت وب</span>
+                    {isExportingJpg ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageDown className="w-4 h-4" />}
+                    <span>ارسال تصویر JPG</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const shareToken = activeInvoice?.shareLink?.token;
-                      if (shareToken) {
-                        const url = StorageService.buildInvoicePublicUrl(shareToken, settings.webInvoiceCustomDomain);
-                        navigator.clipboard.writeText(url).then(() => showToast('پیوند آنلاین کپی شد.'));
-                      } else {
-                        setShowSocialModal(false);
-                        setIsShareLinkModalOpen(true);
-                      }
-                    }}
-                    className="flex items-center justify-center gap-1.5 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70 active:scale-98 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-600 py-2.5 px-3 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                    <span>کپی مستقیم لینک مشتری</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* PRIMARY: DIRECT PDF SHARE & DOWNLOAD (REMAINS EXACTLY AS PDF) */}
-              <div className="bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 rounded-xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <FileDown className="w-4 h-4 text-sky-700 dark:text-sky-300 shrink-0" />
-                    <span className="text-xs font-bold text-sky-950 dark:text-sky-200">
-                      ارسال فاکتور به صورت فایل PDF
-                    </span>
-                  </div>
-                  <span className="text-[10px] bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 font-bold px-2 py-0.5 rounded">
-                    سند رسمی دیجیتال
-                  </span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 bg-white/90 dark:bg-slate-900/90 p-2 rounded-lg border border-sky-200 dark:border-sky-800/70 text-[11px]">
-                  <span className="text-slate-700 dark:text-slate-200 font-medium">قالب اعمال شده روی فایل PDF:</span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setTemplate('simple')}
-                      className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer transition-all ${
-                        template === 'simple'
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      ساده و خوانا
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTemplate('standard')}
-                      className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer transition-all ${
-                        template === 'standard'
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      فروشگاهی
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTemplate('official')}
-                      className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer transition-all ${
-                        template === 'official'
-                          ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      رسمی
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     id="invoice-share-pdf-direct-btn"
                     onClick={handleSharePdfDirectly}
-                    disabled={isExportingPdf}
-                    className="flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 active:scale-98 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+                    disabled={isExportingPdf || isExportingJpg}
+                    className="flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer"
                   >
-                    {isExportingPdf ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>در حال آماده‌سازی PDF...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Share2 className="w-4 h-4" />
-                        <span>📲 اشتراک‌گذاری فایل PDF</span>
-                      </>
-                    )}
+                    {isExportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+                    <span>ارسال فایل PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    id="invoice-modal-download-jpg-btn"
+                    onClick={handleExportJpg}
+                    disabled={isExportingJpg || isExportingPdf}
+                    className="flex items-center justify-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-700 dark:text-slate-200 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>دانلود JPG</span>
                   </button>
 
                   <button
                     type="button"
                     id="invoice-modal-download-pdf-btn"
                     onClick={handleExportPdf}
-                    disabled={isExportingPdf}
-                    className="flex items-center justify-center gap-2 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-98 disabled:opacity-60 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-600 py-2.5 px-3 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
+                    disabled={isExportingPdf || isExportingJpg}
+                    className="flex items-center justify-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-700 dark:text-slate-200 py-2 px-3 rounded-xl text-xs font-semibold transition-all cursor-pointer"
                   >
-                    {isExportingPdf ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin text-rose-600 dark:text-rose-400" />
-                        <span className="text-rose-700 dark:text-rose-300 font-bold">در حال ساخت و دانلود PDF...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                        <span>دانلود مستقیم فایل PDF</span>
-                      </>
-                    )}
-                  </button>
-
-                  {/* Telegram Direct PDF Dispatch Button */}
-                  <button
-                    type="button"
-                    id="invoice-send-telegram-pdf-btn"
-                    onClick={() => setIsTelegramModalOpen(true)}
-                    className="flex items-center justify-center gap-2 bg-[#229ED9] hover:bg-[#1C8AC2] active:scale-98 text-white py-2.5 px-3 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer sm:col-span-2"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>✈️ ارسال مستقیم فایل PDF به تلگرام (ربات)</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>دانلود PDF</span>
                   </button>
                 </div>
               </div>
 
-              {/* QUICK MESSENGERS LIST (TEXT ONLY) */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    ارسال اختصاصی به پیام‌رسان‌ها (بصورت متنی):
-                  </span>
-                  <span className="text-[10px] text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 rounded-full font-medium border border-indigo-200 dark:border-indigo-800/70">
-                    متن آماده و سریع
-                  </span>
+              {/* 2. Direct Social Apps */}
+              <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  ارسال مستقیم به پیام‌رسان‌ها:
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {/* WhatsApp */}
                   <button
                     type="button"
                     onClick={handleSendWhatsApp}
-                    className="flex items-center justify-center gap-1.5 bg-[#25D366] hover:bg-[#1EBE5D] text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-2xs"
+                    className="flex items-center justify-center gap-1.5 bg-[#25D366] hover:bg-[#1EBE5D] text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>واتساپ (متنی)</span>
+                    <span>واتساپ</span>
                   </button>
 
-                  {/* Telegram */}
+                  <button
+                    type="button"
+                    id="invoice-send-telegram-pdf-btn"
+                    onClick={() => {
+                      setShowSocialModal(false);
+                      setIsTelegramModalOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 bg-[#229ED9] hover:bg-[#1C8AC2] text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>تلگرام (PDF)</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={handleSendTelegram}
-                    className="flex items-center justify-center gap-1.5 bg-[#229ED9] hover:bg-[#1C8AC2] text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-2xs"
+                    className="flex items-center justify-center gap-1.5 bg-sky-500 hover:bg-sky-600 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all"
                   >
                     <Send className="w-4 h-4" />
                     <span>تلگرام (متنی)</span>
                   </button>
 
-                  {/* Eitaa */}
                   <button
                     type="button"
                     onClick={handleSendEitaa}
-                    className="flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-2xs"
+                    className="flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    <span>ایتا (متنی)</span>
+                    <span>ایتا</span>
                   </button>
 
-                  {/* Bale */}
                   <button
                     type="button"
                     onClick={handleSendBale}
-                    className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-2xs"
+                    className="flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>بله (متنی)</span>
+                    <span>بله</span>
                   </button>
 
-                  {/* Rubika */}
                   <button
                     type="button"
                     onClick={handleSendRubika}
-                    className="flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-2xs"
+                    className="flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    <span>روبیکا (متنی)</span>
-                  </button>
-
-                  {/* SMS */}
-                  <button
-                    type="button"
-                    onClick={handleSendSms}
-                    className="flex items-center justify-center gap-1.5 bg-slate-700 hover:bg-slate-800 text-white py-2.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer transition-all active:scale-95 shadow-2xs"
-                  >
-                    <Smartphone className="w-4 h-4" />
-                    <span>پیامک (SMS)</span>
+                    <span>روبیکا</span>
                   </button>
                 </div>
               </div>
 
-              {/* COPY COMPLETE TEXT */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs text-slate-500 dark:text-slate-400">کپی متن خلاصه فاکتور در حافظه:</span>
+              {/* 3. Quick Utility Links (Web Link, SMS, Copy Text) */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const shareToken = activeInvoice?.shareLink?.token;
+                    if (shareToken) {
+                      const url = StorageService.buildInvoicePublicUrl(shareToken, settings.webInvoiceCustomDomain);
+                      navigator.clipboard.writeText(url).then(() => showToast('لینک آنلاین مشتری کپی شد.'));
+                    } else {
+                      setShowSocialModal(false);
+                      setIsShareLinkModalOpen(true);
+                    }
+                  }}
+                  className="flex items-center justify-center gap-1 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 py-2 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>لینک آنلاین</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSendSms}
+                  className="flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 py-2 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>پیامک</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleCopyText}
-                  className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                  className="flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 py-2 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? 'کپی شد!' : 'کپی متن فاکتور'}</span>
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copied ? 'کپی شد' : 'کپی متن'}</span>
                 </button>
               </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700/80 px-5 py-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowSocialModal(false)}
-                className="px-4 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl cursor-pointer"
-              >
-                بستن پنجره
-              </button>
             </div>
           </div>
         </div>

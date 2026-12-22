@@ -142,6 +142,17 @@ export function getInvoicePdfFilename(
   return options?.includeExtension ? `${sanitized}.pdf` : sanitized;
 }
 
+/**
+ * نام فایل خروجی JPG استاندارد فاکتور
+ */
+export function getInvoiceJpgFilename(
+  invoice: Invoice,
+  options?: { includeExtension?: boolean }
+): string {
+  const base = getInvoicePdfFilename(invoice, { includeExtension: false });
+  return options?.includeExtension ? `${base}.jpg` : base;
+}
+
 export interface LayoutMeta {
   headerBottomPx: number;
   rowBottomsPx: number[];
@@ -171,11 +182,11 @@ export const PDF_QUALITY_PRESETS: Record<PdfQualityPreset, PdfQualityProfile> = 
   },
   standard: {
     preset: 'standard',
-    scale: 2.1,
-    compression: 0.93,
+    scale: 2.2,
+    compression: 0.9,
     label: 'استاندارد متعادل (پیشنهادی)',
     badge: 'تعادل هوشمند',
-    approxSize: '~۱۴۰ تا ۲۲۰ کیلوبایت',
+    approxSize: '~۱۲۰ تا ۲۰۰ کیلوبایت',
     description: 'تعادل هوشمند بین وضوح عالی نوشته‌ها و بارکدها با حجم بهینه برای بایگانی و اشتراک‌گذاری',
   },
   high: {
@@ -212,6 +223,9 @@ export interface PdfExportOptions {
   title?: string;
   author?: string;
   creator?: string;
+  onPrintStarted?: () => void;
+  onPrintFinished?: () => void;
+  onPrintBlocked?: () => void;
 }
 
 function getEffectivePrintLayout(options?: PdfExportOptions): PrintLayoutSettings {
@@ -301,18 +315,18 @@ function getPaperCanvasMetrics(options?: PdfExportOptions, layout?: PrintLayoutS
   } else if (isA5) {
     if (isLandscape) {
       targetWidthPx = 900;
-      targetMinHeightPx = Math.round(900 * (141 / 203));
+      targetMinHeightPx = Math.round(900 * (142 / 204));
     } else {
       targetWidthPx = 620;
-      targetMinHeightPx = Math.round(620 * (203 / 141));
+      targetMinHeightPx = Math.round(620 * (204 / 142));
     }
   } else {
     if (isLandscape) {
       targetWidthPx = 1180;
-      targetMinHeightPx = Math.round(1180 * (201 / 288));
+      targetMinHeightPx = Math.round(1180 * (202 / 289));
     } else {
       targetWidthPx = 820;
-      targetMinHeightPx = Math.round(820 * (288 / 201));
+      targetMinHeightPx = Math.round(820 * (289 / 202));
     }
   }
 
@@ -739,6 +753,23 @@ function setupClonedDocumentForPdfCapture(
       outline: none !important;
     }
 
+    #printable-invoice,
+    #printable-invoice-offscreen,
+    #printable-exit-slip,
+    #printable-exit-slip-offscreen,
+    .standard-invoice-layout,
+    .store-standard-invoice-layout,
+    .official-invoice-layout,
+    .simple-invoice-layout {
+      border: none !important;
+      border-width: 0 !important;
+      border-style: none !important;
+      border-color: transparent !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      outline: none !important;
+    }
+
     #printable-customer-statement-pdf,
     #printable-public-customer-statement-pdf {
       border: none !important;
@@ -829,7 +860,7 @@ function setupClonedDocumentForPdfCapture(
     (el as HTMLElement).style.setProperty('visibility', 'hidden', 'important');
   });
 
-  // 5. Unconstrain ancestor & scroll containers (preserving .overflow-hidden on rounded cards/tables)
+  // 5. Unconstrain ancestor & scroll containers and strip any frame/background bleed (preserving .overflow-hidden on rounded cards/tables)
   let cur: HTMLElement | null = clonedElement.parentElement;
   while (cur && cur !== clonedDoc.body) {
     cur.style.setProperty('overflow', 'visible', 'important');
@@ -837,6 +868,15 @@ function setupClonedDocumentForPdfCapture(
     cur.style.setProperty('height', 'auto', 'important');
     cur.style.setProperty('position', 'static', 'important');
     cur.style.setProperty('transform', 'none', 'important');
+    cur.style.setProperty('background', '#ffffff', 'important');
+    cur.style.setProperty('background-color', '#ffffff', 'important');
+    cur.style.setProperty('border', 'none', 'important');
+    cur.style.setProperty('border-width', '0', 'important');
+    cur.style.setProperty('border-radius', '0', 'important');
+    cur.style.setProperty('box-shadow', 'none', 'important');
+    cur.style.setProperty('outline', 'none', 'important');
+    cur.style.setProperty('padding', '0', 'important');
+    cur.style.setProperty('margin', '0', 'important');
     cur = cur.parentElement;
   }
 
@@ -881,7 +921,14 @@ function setupClonedDocumentForPdfCapture(
   clonedElement.style.setProperty('flex-direction', 'column', 'important');
   clonedElement.style.setProperty('justify-content', 'space-between', 'important');
   clonedElement.style.setProperty('box-sizing', 'border-box', 'important');
+  clonedElement.style.setProperty('border', 'none', 'important');
+  clonedElement.style.setProperty('border-width', '0', 'important');
+  clonedElement.style.setProperty('border-style', 'none', 'important');
+  clonedElement.style.setProperty('border-color', 'transparent', 'important');
+  clonedElement.style.setProperty('border-radius', '0', 'important');
+  clonedElement.style.setProperty('outline', 'none', 'important');
   clonedElement.style.setProperty('box-shadow', 'none', 'important');
+  clonedElement.style.setProperty('margin', '0', 'important');
   clonedElement.style.setProperty('background-color', effectiveBg, 'important');
   clonedElement.style.setProperty('background', effectiveBg, 'important');
   clonedElement.style.setProperty('direction', 'rtl', 'important');
@@ -918,6 +965,10 @@ function setupClonedDocumentForPdfCapture(
     rlel.style.setProperty('flex-direction', 'column', 'important');
     rlel.style.setProperty('justify-content', 'space-between', 'important');
     rlel.style.setProperty('width', '100%', 'important');
+    rlel.style.setProperty('border', 'none', 'important');
+    rlel.style.setProperty('border-width', '0', 'important');
+    rlel.style.setProperty('outline', 'none', 'important');
+    rlel.style.setProperty('box-shadow', 'none', 'important');
   });
 
   // Measure height AFTER clonedElement is laid out at targetWidthPx (never clamp max-height)
@@ -1222,13 +1273,20 @@ function setupClonedDocumentForPdfCapture(
 }
 
 /**
- * Shared capture pipeline used by both exportElementToPdf and generatePdfBlob.
+ * Shared DOM-to-Canvas capture helper reused by PDF and JPG exporters.
  */
-async function captureElementToPdfInstance(
+async function captureElementToCanvas(
   element: HTMLElement,
-  filename: string,
   options?: PdfExportOptions
-): Promise<jsPDF> {
+): Promise<{
+  canvas: HTMLCanvasElement;
+  layoutMeta: LayoutMeta;
+  effectiveOptions?: PdfExportOptions;
+  paperSize: 'a4' | 'a5' | 'thermal';
+  orientation: 'portrait' | 'landscape';
+  effectivePdfMarginMm: number;
+  layoutCfg: PrintLayoutSettings;
+}> {
   const isThermalElement = element.classList.contains('thermal-receipt-layout');
   const effectiveOptions: PdfExportOptions | undefined = isThermalElement
     ? { ...options, pageSize: 'thermal', orientation: 'portrait', marginMm: 2 }
@@ -1266,9 +1324,9 @@ async function captureElementToPdfInstance(
   const hasBuiltInSheetPadding =
     element.id === 'printable-invoice' ||
     Boolean(element.querySelector('#printable-invoice-offscreen'));
-  const builtInPaddingMm = isThermalElement ? 1.5 : isA5 ? 3.5 : 5;
+  const builtInPaddingMm = isThermalElement ? 1.5 : 2;
   const effectivePdfMarginMm = hasBuiltInSheetPadding
-    ? Math.max(0.5, Number((marginMm - builtInPaddingMm).toFixed(2)))
+    ? Math.max(isThermalElement ? 1.5 : isA5 ? 3 : 4, Number((marginMm - builtInPaddingMm).toFixed(2)))
     : marginMm;
 
   const canvas = await html2canvas(element, {
@@ -1295,6 +1353,35 @@ async function captureElementToPdfInstance(
     },
   });
 
+  return {
+    canvas,
+    layoutMeta,
+    effectiveOptions,
+    paperSize,
+    orientation,
+    effectivePdfMarginMm,
+    layoutCfg,
+  };
+}
+
+/**
+ * Shared capture pipeline used by both exportElementToPdf and generatePdfBlob.
+ */
+async function captureElementToPdfInstance(
+  element: HTMLElement,
+  filename: string,
+  options?: PdfExportOptions
+): Promise<jsPDF> {
+  const {
+    canvas,
+    layoutMeta,
+    effectiveOptions,
+    paperSize,
+    orientation,
+    effectivePdfMarginMm,
+    layoutCfg,
+  } = await captureElementToCanvas(element, options);
+
   try {
     return buildPdfDocumentFromCanvas(canvas, layoutMeta, {
       ...effectiveOptions,
@@ -1308,6 +1395,108 @@ async function captureElementToPdfInstance(
     releaseCanvasMemory(canvas);
   }
 }
+
+/**
+ * Converts a canvas to a high-clarity white-backed JPEG Blob.
+ */
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    try {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            resolve(blob);
+            return;
+          }
+          try {
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            const parts = dataUrl.split(',');
+            const binary = atob(parts[1] || '');
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+              bytes[i] = binary.charCodeAt(i);
+            }
+            resolve(new Blob([bytes], { type: 'image/jpeg' }));
+          } catch (fallbackErr) {
+            reject(fallbackErr);
+          }
+        },
+        'image/jpeg',
+        quality
+      );
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+/**
+ * Generates an optimized JPG Blob and File from a printable DOM element.
+ */
+export const generateJpgBlob = async (
+  elementId: string,
+  filename: string,
+  options?: PdfExportOptions
+): Promise<{ success: boolean; blob?: Blob; file?: File; error?: string }> => {
+  const element = document.getElementById(elementId);
+  if (!element) {
+    return { success: false, error: 'عنصر مورد نظر جهت تولید تصویر JPG یافت نشد.' };
+  }
+
+  let capturedCanvas: HTMLCanvasElement | null = null;
+  try {
+    const result = await captureElementToCanvas(element, options);
+    capturedCanvas = result.canvas;
+    const { compression } = resolvePdfQuality(options);
+    const jpgQuality = Math.min(0.96, Math.max(0.9, compression));
+    const blob = await canvasToJpegBlob(capturedCanvas, jpgQuality);
+    const safeFilename = filename.toLowerCase().endsWith('.jpg') || filename.toLowerCase().endsWith('.jpeg')
+      ? filename
+      : `${filename}.jpg`;
+    let file: File | undefined;
+    try {
+      file = new File([blob], safeFilename, { type: 'image/jpeg' });
+    } catch {}
+    return { success: true, blob, file };
+  } catch (err: any) {
+    console.error('JPG generation error:', err);
+    return { success: false, error: err?.message || 'خطا در تولید تصویر JPG' };
+  } finally {
+    releaseCanvasMemory(capturedCanvas);
+  }
+};
+
+/**
+ * Exports a DOM element to a downloadable JPG image file.
+ */
+export const exportElementToJpg = async (
+  elementId: string,
+  filename: string,
+  options?: PdfExportOptions
+): Promise<{ success: boolean; error?: string }> => {
+  const safeFilename = filename.toLowerCase().endsWith('.jpg') || filename.toLowerCase().endsWith('.jpeg')
+    ? filename
+    : `${filename}.jpg`;
+  const { success, blob, error } = await generateJpgBlob(elementId, safeFilename, options);
+  if (!success || !blob) {
+    return { success: false, error: error || 'خطا در تولید فایل JPG' };
+  }
+
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = safeFilename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { success: true };
+  } catch (err: any) {
+    console.error('JPG download error:', err);
+    return { success: false, error: err?.message || 'خطا در دانلود تصویر JPG' };
+  }
+};
 
 /**
  * Exports a DOM element to a downloadable PDF file with user quality & layout settings.
@@ -1362,7 +1551,31 @@ export const generatePdfBlob = async (
 };
 
 /**
- * Triggers direct vector browser printing with clean @page scoping and afterprint cleanup.
+ * Copies rendered bitmap pixels from source <canvas> elements to cloned <canvas> elements
+ * so QR codes, barcodes, and charts print cleanly inside isolated clones.
+ */
+function copyCanvasBitmapsToClone(sourceRoot: HTMLElement, clonedRoot: HTMLElement): void {
+  try {
+    const srcCanvases = sourceRoot.querySelectorAll('canvas');
+    const dstCanvases = clonedRoot.querySelectorAll('canvas');
+    const len = Math.min(srcCanvases.length, dstCanvases.length);
+    for (let i = 0; i < len; i++) {
+      const src = srcCanvases[i];
+      const dst = dstCanvases[i];
+      if (!src || !dst || src.width === 0 || src.height === 0) continue;
+      dst.width = src.width;
+      dst.height = src.height;
+      const ctx = dst.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(src, 0, 0);
+      }
+    }
+  } catch {}
+}
+
+/**
+ * Triggers synchronous direct vector browser printing using an isolated top-level
+ * #sepehr-direct-print-root clone with clean @page scoping and guaranteed user-gesture preservation.
  */
 export const printElementDirectly = (
   elementId: string,
@@ -1382,39 +1595,156 @@ export const printElementDirectly = (
       window.print();
       return true;
     } catch {
+      options?.onPrintBlocked?.();
       return false;
     }
   }
 
-  const isThermalElement = element.classList.contains('thermal-receipt-layout');
+  const isThermalElement = element.classList.contains('thermal-receipt-layout') || paperSize === 'thermal';
+  const effectivePaperSize = isThermalElement ? 'thermal' : paperSize;
+  const effectiveOrientation = isThermalElement ? 'portrait' : orientation;
   const effectiveMarginMm = isThermalElement ? 2 : marginMm;
+  const targetBg = isThermalElement ? '#ffffff' : (layoutCfg.pageBgColor || '#ffffff');
+  const bottomPadMm = effectivePaperSize === 'a5' ? '7mm' : '11mm';
+
+  const existingStyle = document.getElementById('dynamic-direct-print-page-style');
+  if (existingStyle) existingStyle.remove();
+  const existingPrintRoot = document.getElementById('sepehr-direct-print-root');
+  if (existingPrintRoot) existingPrintRoot.remove();
+
+  const previousTitle = document.title;
+  const hadDarkClass = document.documentElement.classList.contains('dark');
+  let styleEl: HTMLStyleElement | null = null;
+  let printRoot: HTMLDivElement | null = null;
+  let cleaned = false;
+  let blockCheckTimer: number | null = null;
+  let safetyTimer: number | null = null;
+  let printDialogOpened = false;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (blockCheckTimer !== null) {
+      window.clearTimeout(blockCheckTimer);
+      blockCheckTimer = null;
+    }
+    if (safetyTimer !== null) {
+      window.clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    try {
+      window.removeEventListener('beforeprint', handleBeforePrint);
+      window.removeEventListener('afterprint', handleAfterPrint);
+    } catch {}
+    try {
+      styleEl?.remove();
+    } catch {}
+    try {
+      printRoot?.remove();
+    } catch {}
+    document.body.classList.remove('printing-active-element', 'has-direct-print-root');
+    if (hadDarkClass) {
+      document.documentElement.classList.add('dark');
+    }
+    if (options?.title) {
+      document.title = previousTitle;
+    }
+  };
+
+  const handleBeforePrint = () => {
+    if (!printDialogOpened) {
+      printDialogOpened = true;
+      options?.onPrintStarted?.();
+    }
+  };
+
+  const handleAfterPrint = () => {
+    if (!printDialogOpened) {
+      printDialogOpened = true;
+      options?.onPrintStarted?.();
+    }
+    cleanup();
+    options?.onPrintFinished?.();
+  };
 
   try {
-    const existingStyle = document.getElementById('dynamic-direct-print-page-style');
-    if (existingStyle) existingStyle.remove();
+    printRoot = document.createElement('div');
+    printRoot.id = 'sepehr-direct-print-root';
+    printRoot.setAttribute('dir', 'rtl');
+    const cssVars = getPrintLayoutCssVariables(
+      layoutCfg,
+      effectivePaperSize === 'thermal' ? 'a4' : effectivePaperSize,
+      effectiveOrientation
+    ) as Record<string, string>;
+    Object.entries(cssVars).forEach(([k, v]) => {
+      printRoot!.style.setProperty(k, v);
+    });
 
-    const styleEl = document.createElement('style');
+    const clone = element.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('.no-print, .no-pdf, button, [data-html2canvas-ignore="true"]').forEach((el) => el.remove());
+    copyCanvasBitmapsToClone(element, clone);
+    printRoot.appendChild(clone);
+
+    styleEl = document.createElement('style');
     styleEl.id = 'dynamic-direct-print-page-style';
     styleEl.textContent = `
-      ${isThermalElement ? '' : getPrintLayoutCssRules('#' + elementId, layoutCfg)}
-      @media print {
-        body.printing-active-element #${elementId},
-        body.printing-active-element #${elementId} * {
-          visibility: visible !important;
+      ${isThermalElement ? '' : getPrintLayoutCssRules('#sepehr-direct-print-root, #sepehr-direct-print-root #' + elementId, layoutCfg)}
+      @media screen {
+        #sepehr-direct-print-root {
+          display: none !important;
         }
-        body.printing-active-element #${elementId} {
-          position: absolute !important;
-          left: 0 !important;
-          top: 0 !important;
+      }
+      @media print {
+        @page {
+          size: ${isThermalElement ? '80mm auto' : `${effectivePaperSize.toUpperCase()} ${effectiveOrientation}`} !important;
+          margin: ${effectiveMarginMm}mm !important;
+        }
+        body.printing-active-element.has-direct-print-root {
+          background: ${targetBg} !important;
+          background-color: ${targetBg} !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          height: auto !important;
+          overflow: visible !important;
+        }
+        body.printing-active-element.has-direct-print-root > *:not(#sepehr-direct-print-root) {
+          display: none !important;
+          visibility: hidden !important;
+        }
+        body.printing-active-element.has-direct-print-root #sepehr-direct-print-root {
+          display: block !important;
+          visibility: visible !important;
+          position: static !important;
           width: ${isThermalElement ? '76mm' : '100%'} !important;
           max-width: ${isThermalElement ? '76mm' : '100%'} !important;
-          margin: 0 ${isThermalElement ? 'auto' : '0'} !important;
+          margin: ${isThermalElement ? '0 auto' : '0'} !important;
+          padding: 0 !important;
+          background: ${targetBg} !important;
           border: none !important;
+          outline: none !important;
           box-shadow: none !important;
         }
-        @page {
-          size: ${isThermalElement ? '80mm auto' : `${paperSize.toUpperCase()} ${orientation}`} !important;
-          margin: ${effectiveMarginMm}mm !important;
+        body.printing-active-element.has-direct-print-root #sepehr-direct-print-root #${elementId} {
+          position: static !important;
+          left: auto !important;
+          top: auto !important;
+          width: ${isThermalElement ? '76mm' : '100%'} !important;
+          max-width: ${isThermalElement ? '76mm' : '100%'} !important;
+          min-height: auto !important;
+          height: auto !important;
+          margin: ${isThermalElement ? '0 auto' : '0'} !important;
+          padding: ${isThermalElement ? '2mm' : `0 0 ${bottomPadMm} 0`} !important;
+          border: none !important;
+          outline: none !important;
+          box-shadow: none !important;
+          background: ${targetBg} !important;
+        }
+        body.printing-active-element.has-direct-print-root #sepehr-direct-print-root .overflow-x-auto,
+        body.printing-active-element.has-direct-print-root #sepehr-direct-print-root .overflow-y-auto,
+        body.printing-active-element.has-direct-print-root #sepehr-direct-print-root .overflow-auto {
+          overflow: visible !important;
+          max-height: none !important;
+          height: auto !important;
         }
         thead {
           display: table-header-group !important;
@@ -1422,7 +1752,7 @@ export const printElementDirectly = (
         tfoot {
           display: table-footer-group !important;
         }
-        tr {
+        tr, .invoice-totals-box, .invoice-signatures {
           page-break-inside: avoid !important;
           break-inside: avoid !important;
         }
@@ -1432,242 +1762,71 @@ export const printElementDirectly = (
         }
       }
     `;
-    const hadDarkClass = document.documentElement.classList.contains('dark');
+
     if (hadDarkClass) {
       document.documentElement.classList.remove('dark');
     }
+    if (options?.title) {
+      document.title = options.title;
+    }
 
     document.head.appendChild(styleEl);
-    document.body.classList.add('printing-active-element');
+    document.body.appendChild(printRoot);
+    document.body.classList.add('printing-active-element', 'has-direct-print-root');
 
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      styleEl.remove();
-      document.body.classList.remove('printing-active-element');
-      if (hadDarkClass) {
-        document.documentElement.classList.add('dark');
-      }
-      window.removeEventListener('afterprint', cleanup);
-    };
+    window.addEventListener('beforeprint', handleBeforePrint, { once: true });
+    window.addEventListener('afterprint', handleAfterPrint, { once: true });
+    safetyTimer = window.setTimeout(() => {
+      cleanup();
+      options?.onPrintFinished?.();
+    }, 60000);
 
-    window.addEventListener('afterprint', cleanup, { once: true });
-    setTimeout(cleanup, 60000);
-
+    // Call window.print() synchronously inside the user click gesture (zero async/rAF delay)
     window.print();
+
+    // Detect browsers/sandboxed preview iframes that silently suppress window.print() without firing beforeprint
+    blockCheckTimer = window.setTimeout(() => {
+      if (!printDialogOpened && document.hasFocus()) {
+        cleanup();
+        options?.onPrintBlocked?.();
+      } else if (printDialogOpened) {
+        options?.onPrintFinished?.();
+      }
+    }, 380);
+
     return true;
   } catch (err) {
     console.warn('Direct print error:', err);
-    document.body.classList.remove('printing-active-element');
+    cleanup();
+    options?.onPrintBlocked?.();
     return false;
   }
 };
 
 /**
- * Modern Zero-Popup Vector Print Engine using a hidden same-origin print <iframe>.
- * Works reliably inside sandboxed iframes, PWAs, and strict popup-blocker browsers,
- * preserves local Vazirmatn fonts & user PrintLayoutSettings, and cleans up automatically.
+ * Synchronous Vector Print Engine (replaces delayed hidden-iframe print so browser user activation never expires).
  */
 export const printElementViaIframe = (
   elementId: string,
   title: string,
   options?: PdfExportOptions
 ): boolean => {
-  const element = document.getElementById(elementId);
-  if (!element) return false;
-
-  const layoutCfg = getEffectivePrintLayout(options);
-  const paperSize = options?.pageSize || layoutCfg.defaultPageSize || 'a4';
-  const orientation = options?.orientation || layoutCfg.defaultOrientation || 'portrait';
-  const marginMm =
-    options?.marginMm !== undefined
-      ? options.marginMm
-      : layoutCfg.pageMarginMm || (paperSize === 'a5' ? 4 : 6);
-
-  try {
-    const existingFrame = document.getElementById('sepehr-hidden-print-iframe');
-    if (existingFrame) existingFrame.remove();
-
-    const iframe = document.createElement('iframe');
-    iframe.id = 'sepehr-hidden-print-iframe';
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '1px';
-    iframe.style.height = '1px';
-    iframe.style.opacity = '0';
-    iframe.style.pointerEvents = 'none';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-
-    const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
-    const iframeWin = iframe.contentWindow;
-    if (!iframeDoc || !iframeWin) {
-      iframe.remove();
-      return printElementDirectly(elementId, options);
-    }
-
-    const extractedCss = extractActiveStyleSheetRules();
-    const localLinksHtml = Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'))
-      .filter((lnk) => {
-        const href = (lnk as HTMLLinkElement).href;
-        return href && href.startsWith(window.location.origin);
-      })
-      .map((lnk) => lnk.outerHTML)
-      .join('\n');
-
-  const isThermalElement = element.classList.contains('thermal-receipt-layout');
-  const effectivePaperSize = isThermalElement ? 'thermal' : (paperSize === 'thermal' ? 'a4' : paperSize);
-  const effectiveOrientation = isThermalElement ? 'portrait' : orientation;
-  const effectiveMarginMm = isThermalElement ? 2 : marginMm;
-  const cssVars = getPrintLayoutCssVariables(layoutCfg, effectivePaperSize === 'thermal' ? 'a4' : effectivePaperSize, effectiveOrientation) as Record<string, string>;
-  const varsStyleString = Object.entries(cssVars)
-    .map(([k, v]) => `${k}: ${v}`)
-    .join('; ');
-
-  const clone = element.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('.no-print, .no-pdf, button, [data-html2canvas-ignore="true"]').forEach((el) => el.remove());
-
-  const safeTitle = String(title || 'چاپ سند').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const targetBg = isThermalElement ? '#ffffff' : (layoutCfg.pageBgColor || '#ffffff');
-
-  iframeDoc.open();
-  iframeDoc.write(`<!DOCTYPE html>
-<html dir="rtl" lang="fa">
-<head>
-  <meta charset="utf-8" />
-  <title>${safeTitle}</title>
-  ${localLinksHtml}
-  <style>${extractedCss}</style>
-  <style>
-    ${isThermalElement ? '' : getPrintLayoutCssRules('.iframe-print-wrapper, #' + elementId, layoutCfg)}
-    * {
-      box-sizing: border-box;
-      font-family: 'Vazirmatn', -apple-system, BlinkMacSystemFont, sans-serif !important;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    html, body {
-      margin: 0 !important;
-      padding: 0 !important;
-      background: ${targetBg} !important;
-      background-color: ${targetBg} !important;
-      direction: rtl !important;
-      color: #0f172a;
-    }
-    .iframe-print-wrapper {
-      width: ${isThermalElement ? '76mm' : '100%'} !important;
-      max-width: ${isThermalElement ? '76mm' : '100%'} !important;
-      margin: ${isThermalElement ? '0 auto' : '0'} !important;
-      padding: 0 !important;
-      background: ${targetBg} !important;
-      border: none !important;
-      box-shadow: none !important;
-    }
-    .no-print, .no-pdf, button, [data-html2canvas-ignore="true"] {
-      display: none !important;
-    }
-    @page {
-      size: ${isThermalElement ? '80mm auto' : `${effectivePaperSize.toUpperCase()} ${effectiveOrientation}`};
-      margin: ${effectiveMarginMm}mm;
-    }
-    @media print {
-      html, body {
-        width: 100% !important;
-        margin: 0 !important;
-        padding: 0 !important;
-      }
-      thead {
-        display: table-header-group !important;
-      }
-      tfoot {
-        display: table-footer-group !important;
-      }
-      tr {
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
-      }
-      table {
-        page-break-inside: auto !important;
-        break-inside: auto !important;
-      }
-    }
-  </style>
-</head>
-<body dir="rtl">
-  <div class="iframe-print-wrapper" style="${varsStyleString}"></div>
-</body>
-</html>`);
-    iframeDoc.close();
-
-    const wrapper = iframeDoc.querySelector('.iframe-print-wrapper');
-    if (wrapper) {
-      wrapper.appendChild(iframeDoc.importNode(clone, true));
-    }
-
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) return;
-      cleaned = true;
-      try {
-        iframeWin.removeEventListener('afterprint', cleanup);
-        iframe.remove();
-      } catch {}
-    };
-
-    iframeWin.addEventListener('afterprint', cleanup, { once: true });
-    setTimeout(cleanup, 60000);
-
-    const runPrint = async () => {
-      try {
-        if (iframeDoc.fonts?.ready) {
-          await Promise.race([iframeDoc.fonts.ready, new Promise((r) => setTimeout(r, 150))]);
-        }
-        const imgs = Array.from(iframeDoc.querySelectorAll('img'));
-        if (imgs.length > 0) {
-          await Promise.race([
-            Promise.all(
-              imgs.map((img) =>
-                img.complete
-                  ? Promise.resolve()
-                  : new Promise<void>((res) => {
-                      img.onload = () => res();
-                      img.onerror = () => res();
-                    })
-              )
-            ),
-            new Promise((r) => setTimeout(r, 350)),
-          ]);
-        }
-        iframeWin.focus();
-        iframeWin.print();
-      } catch {
-        cleanup();
-        printElementDirectly(elementId, options);
-      }
-    };
-
-    // Wait a single frame for layout calculation inside iframe
-    requestAnimationFrame(() => {
-      void runPrint();
-    });
-
-    return true;
-  } catch (err) {
-    console.warn('Iframe print error, falling back to direct print:', err);
-    return printElementDirectly(elementId, options);
-  }
+  return printElementDirectly(elementId, {
+    ...options,
+    title: options?.title || title,
+  });
 };
 
 /**
- * Backward-compatible alias that now delegates to the modern zero-popup hidden iframe print engine.
+ * Backward-compatible alias that invokes the synchronous direct print engine.
  */
 export const printElementInNewWindow = (
   elementId: string,
   title: string,
   options?: PdfExportOptions
 ): boolean => {
-  return printElementViaIframe(elementId, title, options);
+  return printElementDirectly(elementId, {
+    ...options,
+    title: options?.title || title,
+  });
 };

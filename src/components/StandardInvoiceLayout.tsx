@@ -420,7 +420,11 @@ export const StandardInvoiceLayout: React.FC<StandardInvoiceLayoutProps> = ({
       </div>
 
       {/* ZONE 3: BOTTOM (Payment & Signatures stacked on right, Totals on left) */}
-      <div className={`shrink-0 ${isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-2.5'}`}>
+      <div className={`shrink-0 ${
+        isOfficial
+          ? (isA5Landscape ? 'space-y-1.5' : isA5 ? 'space-y-2' : 'space-y-2.5')
+          : (isA5Landscape ? 'space-y-1.5 pb-1.5' : isA5 ? 'space-y-2 pb-2' : 'space-y-2.5 pb-4')
+      }`}>
         <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-2.5 items-stretch pt-1">
           {/* Right Column: Payment Method + Notes on top, Buyer & Seller Signatures directly underneath */}
           <div className={`${isA5 && !isLandscape ? 'sm:col-span-6 print:col-span-6' : 'sm:col-span-7 print:col-span-7'} flex flex-col justify-between gap-2.5`}>

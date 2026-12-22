@@ -919,22 +919,22 @@ export async function generateInvoicePdfBlob(
   const isLandscape = orientation === 'landscape';
 
   let containerWidth = '820px';
-  let containerMinHeight = '1175px';
+  let containerMinHeight = '1173px';
   if (isA5) {
     if (isLandscape) {
       containerWidth = '900px';
-      containerMinHeight = '625px';
+      containerMinHeight = '626px';
     } else {
       containerWidth = '620px';
-      containerMinHeight = '892px';
+      containerMinHeight = '891px';
     }
   } else {
     if (isLandscape) {
       containerWidth = '1180px';
-      containerMinHeight = '824px';
+      containerMinHeight = '825px';
     } else {
       containerWidth = '820px';
-      containerMinHeight = '1175px';
+      containerMinHeight = '1173px';
     }
   }
 
@@ -978,7 +978,12 @@ export async function generateInvoicePdfBlob(
             width: containerWidth,
             minHeight: containerMinHeight,
             backgroundColor: '#ffffff',
-            padding: isA5 ? '16px' : '24px',
+            padding: isA5
+              ? (isLandscape ? '12px 16px 24px 16px' : '14px 16px 28px 16px')
+              : (isLandscape ? '16px 22px 32px 22px' : '20px 24px 40px 24px'),
+            border: 'none',
+            outline: 'none',
+            boxShadow: 'none',
             boxSizing: 'border-box',
             direction: 'rtl',
           },

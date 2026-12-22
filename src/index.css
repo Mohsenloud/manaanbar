@@ -67,63 +67,100 @@ body, button, input, select, textarea, table, th, td, span, div, p {
       background: #ffffff !important;
       background-color: #ffffff !important;
       overflow: visible !important;
+      height: auto !important;
     }
-    body.printing-active-element * {
-      visibility: hidden !important;
-    }
-    body.printing-active-element #printable-exit-slip,
-    body.printing-active-element #printable-exit-slip *,
-    body.printing-active-element #printable-invoice,
-    body.printing-active-element #printable-invoice *,
-    body.printing-active-element #printable-purchase-invoice,
-    body.printing-active-element #printable-purchase-invoice *,
-    body.printing-active-element #printable-inbound-receipt,
-    body.printing-active-element #printable-inbound-receipt *,
-    body.printing-active-element #printable-direct-transfer-slip,
-    body.printing-active-element #printable-direct-transfer-slip *,
-    body.printing-active-element #printable-customer-statement-pdf,
-    body.printing-active-element #printable-customer-statement-pdf *,
-    body.printing-active-element #printable-public-customer-statement-pdf,
-    body.printing-active-element #printable-public-customer-statement-pdf *,
-    body.printing-active-element #public-web-invoice-container,
-    body.printing-active-element #public-web-invoice-container *,
-    body.printing-active-element #invoices-slips-pdf-report-canvas,
-    body.printing-active-element #invoices-slips-pdf-report-canvas *,
-    body.printing-active-element .printable-sheet,
-    body.printing-active-element .printable-sheet * {
-      visibility: visible !important;
-    }
-    body.printing-active-element #printable-exit-slip .no-print,
-    body.printing-active-element #printable-exit-slip .no-pdf,
-    body.printing-active-element #printable-exit-slip button,
-    body.printing-active-element #printable-invoice .no-print,
-    body.printing-active-element #printable-invoice .no-pdf,
-    body.printing-active-element #printable-invoice button,
-    body.printing-active-element #public-web-invoice-container .no-print,
-    body.printing-active-element #public-web-invoice-container .no-pdf,
-    body.printing-active-element #public-web-invoice-container button,
-    body.printing-active-element #printable-purchase-invoice .no-print,
-    body.printing-active-element #printable-purchase-invoice .no-pdf,
-    body.printing-active-element #printable-purchase-invoice button,
-    body.printing-active-element #printable-inbound-receipt .no-print,
-    body.printing-active-element #printable-inbound-receipt .no-pdf,
-    body.printing-active-element #printable-inbound-receipt button,
-    body.printing-active-element #printable-direct-transfer-slip .no-print,
-    body.printing-active-element #printable-direct-transfer-slip .no-pdf,
-    body.printing-active-element #printable-direct-transfer-slip button {
+    body.printing-active-element.has-direct-print-root > *:not(#sepehr-direct-print-root) {
       display: none !important;
       visibility: hidden !important;
     }
-    body.printing-active-element #printable-exit-slip,
-    body.printing-active-element #printable-invoice,
-    body.printing-active-element #public-web-invoice-container,
-    body.printing-active-element #printable-purchase-invoice,
-    body.printing-active-element #printable-inbound-receipt,
-    body.printing-active-element #printable-direct-transfer-slip,
-    body.printing-active-element #printable-customer-statement-pdf,
-    body.printing-active-element #printable-public-customer-statement-pdf,
-    body.printing-active-element #invoices-slips-pdf-report-canvas,
-    body.printing-active-element .printable-sheet {
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root {
+      display: block !important;
+      visibility: visible !important;
+      position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: none !important;
+      outline: none !important;
+      box-shadow: none !important;
+      background: #ffffff !important;
+    }
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root * {
+      visibility: visible !important;
+    }
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root .no-print,
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root .no-pdf,
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root button,
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root [data-html2canvas-ignore="true"] {
+      display: none !important;
+      visibility: hidden !important;
+    }
+    body.printing-active-element.has-direct-print-root #sepehr-direct-print-root > * {
+      position: static !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+      border: none !important;
+      outline: none !important;
+      box-shadow: none !important;
+    }
+    body.printing-active-element:not(.has-direct-print-root) * {
+      visibility: hidden !important;
+    }
+    body.printing-active-element:not(.has-direct-print-root) #printable-exit-slip,
+    body.printing-active-element:not(.has-direct-print-root) #printable-exit-slip *,
+    body.printing-active-element:not(.has-direct-print-root) #printable-invoice,
+    body.printing-active-element:not(.has-direct-print-root) #printable-invoice *,
+    body.printing-active-element:not(.has-direct-print-root) #printable-purchase-invoice,
+    body.printing-active-element:not(.has-direct-print-root) #printable-purchase-invoice *,
+    body.printing-active-element:not(.has-direct-print-root) #printable-inbound-receipt,
+    body.printing-active-element:not(.has-direct-print-root) #printable-inbound-receipt *,
+    body.printing-active-element:not(.has-direct-print-root) #printable-direct-transfer-slip,
+    body.printing-active-element:not(.has-direct-print-root) #printable-direct-transfer-slip *,
+    body.printing-active-element:not(.has-direct-print-root) #printable-customer-statement-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-customer-statement-pdf *,
+    body.printing-active-element:not(.has-direct-print-root) #printable-public-customer-statement-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-public-customer-statement-pdf *,
+    body.printing-active-element:not(.has-direct-print-root) #public-web-invoice-container,
+    body.printing-active-element:not(.has-direct-print-root) #public-web-invoice-container *,
+    body.printing-active-element:not(.has-direct-print-root) #invoices-slips-pdf-report-canvas,
+    body.printing-active-element:not(.has-direct-print-root) #invoices-slips-pdf-report-canvas *,
+    body.printing-active-element:not(.has-direct-print-root) .printable-sheet,
+    body.printing-active-element:not(.has-direct-print-root) .printable-sheet * {
+      visibility: visible !important;
+    }
+    body.printing-active-element:not(.has-direct-print-root) #printable-exit-slip .no-print,
+    body.printing-active-element:not(.has-direct-print-root) #printable-exit-slip .no-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-exit-slip button,
+    body.printing-active-element:not(.has-direct-print-root) #printable-invoice .no-print,
+    body.printing-active-element:not(.has-direct-print-root) #printable-invoice .no-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-invoice button,
+    body.printing-active-element:not(.has-direct-print-root) #public-web-invoice-container .no-print,
+    body.printing-active-element:not(.has-direct-print-root) #public-web-invoice-container .no-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #public-web-invoice-container button,
+    body.printing-active-element:not(.has-direct-print-root) #printable-purchase-invoice .no-print,
+    body.printing-active-element:not(.has-direct-print-root) #printable-purchase-invoice .no-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-purchase-invoice button,
+    body.printing-active-element:not(.has-direct-print-root) #printable-inbound-receipt .no-print,
+    body.printing-active-element:not(.has-direct-print-root) #printable-inbound-receipt .no-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-inbound-receipt button,
+    body.printing-active-element:not(.has-direct-print-root) #printable-direct-transfer-slip .no-print,
+    body.printing-active-element:not(.has-direct-print-root) #printable-direct-transfer-slip .no-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-direct-transfer-slip button {
+      display: none !important;
+      visibility: hidden !important;
+    }
+    body.printing-active-element:not(.has-direct-print-root) #printable-exit-slip,
+    body.printing-active-element:not(.has-direct-print-root) #printable-invoice,
+    body.printing-active-element:not(.has-direct-print-root) #public-web-invoice-container,
+    body.printing-active-element:not(.has-direct-print-root) #printable-purchase-invoice,
+    body.printing-active-element:not(.has-direct-print-root) #printable-inbound-receipt,
+    body.printing-active-element:not(.has-direct-print-root) #printable-direct-transfer-slip,
+    body.printing-active-element:not(.has-direct-print-root) #printable-customer-statement-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #printable-public-customer-statement-pdf,
+    body.printing-active-element:not(.has-direct-print-root) #invoices-slips-pdf-report-canvas,
+    body.printing-active-element:not(.has-direct-print-root) .printable-sheet {
       position: absolute !important;
       left: 0 !important;
       top: 0 !important;
@@ -153,13 +190,19 @@ body, button, input, select, textarea, table, th, td, span, div, p {
 #printable-invoice,
 #printable-exit-slip {
   background-color: var(--print-page-bg, #ffffff) !important;
+  border: none !important;
   border-width: 0px !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 #printable-invoice > div:first-child,
 #printable-exit-slip > div:first-child {
   background-color: var(--print-page-bg, #ffffff) !important;
+  border: none !important;
   border-width: 0px !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .standard-invoice-layout,
@@ -173,6 +216,9 @@ body, button, input, select, textarea, table, th, td, span, div, p {
 
 @media screen {
   .print-only {
+    display: none !important;
+  }
+  #sepehr-direct-print-root {
     display: none !important;
   }
 }

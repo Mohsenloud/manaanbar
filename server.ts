@@ -10426,37 +10426,198 @@ async function processVoiceWithAI(
       : (provider === 'openai' ? 'gpt-4o-mini' : 'custom-model');
     engineUsed = `${provider}:${chatModel}`;
 
-    // Stage 1: Whisper transcription when audio is provided
+    const cleanBaseUrl = baseUrl
+      ? baseUrl.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '').replace(/\/audio\/transcriptions$/i, '')
+      : '';
+    const chatUrl = await assertSafeOutboundUrlResolved(
+      cleanBaseUrl ? `${cleanBaseUrl}/chat/completions` : 'https://api.openai.com/v1/chat/completions',
+      { allowLocalProxy: false }
+    );
+
+    // Stage 1: Whisper transcription when audio is provided, with graceful fallbacks for gateways without /audio/transcriptions (e.g., OpenRouter, custom proxies)
     if (options.audioBuffer && options.audioBuffer.length > 0 && !transcript) {
       transcriptionModel = 'whisper-1';
-      const whisperUrl = await assertSafeOutboundUrlResolved(
-        baseUrl ? `${baseUrl.replace(/\/$/, '')}/audio/transcriptions` : 'https://api.openai.com/v1/audio/transcriptions',
-        { allowLocalProxy: false }
-      );
-      const form = new FormData();
       const normalizedMime = options.mimeType || 'audio/ogg';
-      const audioBlob = new Blob([new Uint8Array(options.audioBuffer)], { type: normalizedMime });
-      form.append('file', audioBlob, getAudioFilenameForMime(normalizedMime));
-      form.append('model', 'whisper-1');
-      form.append('language', 'fa');
-      if (customPrompt) {
-        form.append('prompt', customPrompt.slice(0, 400));
+      const base64Audio = options.audioBuffer.toString('base64');
+      const isOpenRouterGateway = Boolean(cleanBaseUrl && /openrouter\.ai/i.test(cleanBaseUrl));
+      let whisperErrMsg = '';
+      let whisperUnsupported = isOpenRouterGateway;
+
+      if (!isOpenRouterGateway) {
+        const whisperUrl = await assertSafeOutboundUrlResolved(
+          cleanBaseUrl ? `${cleanBaseUrl}/audio/transcriptions` : 'https://api.openai.com/v1/audio/transcriptions',
+          { allowLocalProxy: false }
+        );
+        const form = new FormData();
+        const audioBlob = new Blob([new Uint8Array(options.audioBuffer)], { type: normalizedMime });
+        form.append('file', audioBlob, getAudioFilenameForMime(normalizedMime));
+        form.append('model', 'whisper-1');
+        form.append('language', 'fa');
+        if (customPrompt) {
+          form.append('prompt', customPrompt.slice(0, 400));
+        }
+
+        try {
+          const whisperRes = await withAiRetry(() =>
+            fetch(whisperUrl, {
+              method: 'POST',
+              headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+              body: form,
+              signal: AbortSignal.timeout(35000),
+            })
+          );
+
+          const whisperData = await whisperRes.json().catch(() => ({}));
+          if (whisperRes.ok) {
+            transcript = String(whisperData?.text || '').trim();
+          } else {
+            whisperErrMsg = String(whisperData?.error?.message || whisperRes.statusText || `HTTP ${whisperRes.status}`);
+            whisperUnsupported =
+              whisperRes.status === 404 ||
+              whisperRes.status === 405 ||
+              whisperRes.status === 501 ||
+              /unknown endpoint|not found|unsupported|does not exist|method not allowed|no route|invalid endpoint|whisper/i.test(whisperErrMsg);
+            if (!whisperUnsupported && whisperRes.status === 401) {
+              throw new Error(`خطا در رونویسی Whisper: ${whisperErrMsg}`);
+            }
+          }
+        } catch (wErr: any) {
+          if (!whisperUnsupported) {
+            whisperErrMsg = String(wErr?.message || wErr || 'خطای شبکه Whisper');
+            whisperUnsupported = /unknown endpoint|not found|unsupported|404|405|501/i.test(whisperErrMsg);
+          }
+          if (!whisperUnsupported && !String(process.env.GEMINI_API_KEY || '').trim()) {
+            throw wErr;
+          }
+        }
+      } else {
+        whisperErrMsg = 'OpenRouter does not provide /v1/audio/transcriptions';
       }
 
-      const whisperRes = await withAiRetry(() =>
-        fetch(whisperUrl, {
-          method: 'POST',
-          headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-          body: form,
-          signal: AbortSignal.timeout(35000),
-        })
-      );
+      // Fallback 1: Try chat/completions multimodal input_audio on the configured endpoint
+      if (!transcript && (whisperUnsupported || whisperErrMsg)) {
+        const lowerMime = normalizedMime.toLowerCase();
+        const audioFormat =
+          lowerMime.includes('mpeg') || lowerMime.includes('mp3')
+            ? 'mp3'
+            : lowerMime.includes('wav')
+            ? 'wav'
+            : lowerMime.includes('m4a') || lowerMime.includes('mp4')
+            ? 'm4a'
+            : lowerMime.includes('flac')
+            ? 'flac'
+            : lowerMime.includes('webm')
+            ? 'webm'
+            : 'ogg';
+        const audioPromptText = [
+          'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
+          'نام کالاها، اعداد، قیمت‌ها و واحدها را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
+          customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-      const whisperData = await whisperRes.json().catch(() => ({}));
-      if (!whisperRes.ok) {
-        throw new Error(`خطا در رونویسی Whisper: ${whisperData?.error?.message || whisperRes.statusText}`);
+        const candidateModels = isOpenRouterGateway && !/gemini|audio/i.test(chatModel)
+          ? [chatModel, 'google/gemini-2.5-flash']
+          : [chatModel];
+
+        for (const candidateModel of candidateModels) {
+          if (transcript) break;
+          try {
+            const audioChatRes = await withAiRetry(() =>
+              fetch(chatUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+                },
+                body: JSON.stringify({
+                  model: candidateModel,
+                  messages: [
+                    {
+                      role: 'user',
+                      content: [
+                        { type: 'text', text: audioPromptText },
+                        {
+                          type: 'input_audio',
+                          input_audio: {
+                            data: base64Audio,
+                            format: audioFormat,
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                }),
+                signal: AbortSignal.timeout(35000),
+              })
+            );
+            const audioChatData = await audioChatRes.json().catch(() => ({}));
+            if (audioChatRes.ok) {
+              const candidateText = String(audioChatData?.choices?.[0]?.message?.content || '').trim();
+              if (candidateText) {
+                transcript = candidateText;
+                transcriptionModel = `${candidateModel}:input_audio`;
+              }
+            } else {
+              console.warn('[AI Voice] input_audio fallback failed:', candidateModel, audioChatData?.error?.message || audioChatRes.status);
+            }
+          } catch (audioChatErr: any) {
+            console.warn('[AI Voice] input_audio fallback error:', candidateModel, audioChatErr?.message);
+          }
+        }
       }
-      transcript = String(whisperData?.text || '').trim();
+
+      // Fallback 2: Use server Gemini API key for speech-to-text transcription when configured gateway lacks audio endpoint
+      if (!transcript) {
+        const fallbackGeminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+        if (fallbackGeminiKey) {
+          const fallbackClient = createGeminiClient(fallbackGeminiKey);
+          const audioPart = {
+            inlineData: {
+              data: base64Audio,
+              mimeType: normalizedMime,
+            },
+          };
+          const transcribePrompt = [
+            'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
+            'نام کالاها، اعداد، سایزها، قیمت‌ها و واحدها (پاکت، کیسه، شاخه، متر، کیلو، عدد و...) را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
+            customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          for (const gemModel of [GEMINI_TRANSCRIPTION_MODEL, resolveGeminiExtractionModel()]) {
+            if (transcript) break;
+            try {
+              const gemRes = await withAiRetry(() =>
+                fallbackClient.models.generateContent({
+                  model: gemModel,
+                  contents: [
+                    {
+                      role: 'user',
+                      parts: [audioPart, { text: transcribePrompt }],
+                    },
+                  ],
+                })
+              );
+              const gemText = String(gemRes.text || '').trim();
+              if (gemText) {
+                transcript = gemText;
+                transcriptionModel = gemModel;
+              }
+            } catch (gemErr: any) {
+              console.warn(`[AI Voice] Gemini transcription fallback (${gemModel}) failed:`, gemErr?.message);
+            }
+          }
+        }
+      }
+
+      if (!transcript) {
+        throw new Error(
+          `سرویس هوش مصنوعی انتخاب‌شده از رونویسی صوتی Whisper (/audio/transcriptions) پشتیبانی نمی‌کند${whisperErrMsg ? ` (${whisperErrMsg})` : ''}. لطفاً در «پنل مدیریت › هوش مصنوعی»، ارائه‌دهنده را روی Gemini تنظیم کنید یا پیام را به‌صورت متنی با کلمه «ورود» ارسال نمایید.`
+        );
+      }
     }
 
     // Stage 2: Structured extraction
@@ -10464,12 +10625,7 @@ async function processVoiceWithAI(
     const rankedProducts = rankProductsForTranscript(combinedQuery, existingProducts, 120);
     const sysInst =
       buildExtractionInstruction(rankedProducts) +
-      '\n\nفقط و فقط یک آبجکت JSON خالص با کلیدهای transcript, supplierName, items (شامل productName, quantity, unit, matchedProductId, notes) بازگردان.';
-
-    const chatUrl = await assertSafeOutboundUrlResolved(
-      baseUrl ? `${baseUrl.replace(/\/$/, '')}/chat/completions` : 'https://api.openai.com/v1/chat/completions',
-      { allowLocalProxy: false }
-    );
+      '\n\nفقط و فقط یک آبجکت JSON خالص با کلیدهای transcript, supplierName, items (شامل productName, quantity, unit, unitPrice, category, matchedProductId, notes) بازگردان.';
 
     const chatRes = await withAiRetry(() =>
       fetch(chatUrl, {

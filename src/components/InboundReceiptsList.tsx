@@ -2,7 +2,8 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { InboundReceipt, InboundReceiptItem, InboundReceiptVerificationUpdates, PurchaseInvoice, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
 import { compareInboundReceiptsDesc } from '../utils/voucherSort';
-import { isReadOnlyUser, canUserCreatePurchase } from '../utils/permissions';
+import { isReadOnlyUser, canUserCreatePurchase, canUserOperateWarehouseVouchers } from '../utils/permissions';
+import { confirmAction } from '../utils/confirmDialog';
 import { InboundReceiptVerificationModal } from './InboundReceiptVerificationModal';
 import { InboundReceiptPrintModal } from './InboundReceiptPrintModal';
 import { 
@@ -15,7 +16,8 @@ import {
   Check,
   Eye,
   X,
-  ShoppingBag
+  ShoppingBag,
+  Trash2
 } from 'lucide-react';
 
 interface InboundReceiptsListProps {
@@ -31,6 +33,7 @@ interface InboundReceiptsListProps {
     receiptUpdates?: InboundReceiptVerificationUpdates
   ) => void;
   onCreatePurchaseFromReceipt?: (receipt: InboundReceipt) => void;
+  onDeleteReceipt?: (receiptId: string) => void;
   initialSelectedReceiptId?: string | null;
 }
 
@@ -41,10 +44,22 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
   currentUser,
   onConfirmReceipt,
   onCreatePurchaseFromReceipt,
+  onDeleteReceipt,
   initialSelectedReceiptId,
 }) => {
   const isReadOnly = isReadOnlyUser(currentUser);
   const canCreatePurchase = canUserCreatePurchase(currentUser);
+  const canDeleteReceipt =
+    !isReadOnly &&
+    Boolean(
+      onDeleteReceipt &&
+        currentUser &&
+        (currentUser.role === 'admin' ||
+          currentUser.permissions?.canAccessAdmin ||
+          currentUser.permissions?.canManageInventory ||
+          currentUser.permissions?.canDeleteInvoice ||
+          canUserOperateWarehouseVouchers(currentUser))
+    );
   const hasLinkedPurchase = (receipt: InboundReceipt): boolean =>
     Boolean(
       (receipt.purchaseInvoiceId && receipt.purchaseInvoiceId.trim()) ||
@@ -76,6 +91,42 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
   }, [initialSelectedReceiptId, inboundReceipts]);
 
   const [printingReceipt, setPrintingReceipt] = useState<InboundReceipt | null>(null);
+
+  const handleRequestDelete = async (receipt: InboundReceipt) => {
+    if (!canDeleteReceipt || !onDeleteReceipt) return;
+    const isConfirmedStock =
+      receipt.status !== 'pending_verification' && receipt.status !== 'rejected';
+    const linkedPurchase =
+      (receipt.purchaseInvoiceId &&
+        purchaseInvoices.find((p) => p.id === receipt.purchaseInvoiceId)) ||
+      purchaseInvoices.find((p) => p.inboundReceiptId === receipt.id);
+
+    const messageParts: string[] = [
+      `آیا از حذف حواله ورود ${toPersianDigits(receipt.receiptNumber)} اطمینان دارید؟`,
+    ];
+    if (isConfirmedStock && (receipt.totalReceivedQuantity || 0) > 0) {
+      messageParts.push(
+        `این حواله قبلاً تایید شده و با حذف آن، موجودی اضافه‌شده (${toPersianDigits(receipt.totalReceivedQuantity)} واحد) از انبار کسر می‌گردد.`
+      );
+    }
+    if (linkedPurchase) {
+      messageParts.push(
+        `توجه: این حواله به فاکتور خرید شماره ${toPersianDigits(linkedPurchase.invoiceNumber)} متصل است و با حذف حواله، فاکتور خرید بدون حواله باقی می‌ماند.`
+      );
+    }
+
+    const ok = await confirmAction(messageParts.join(' '), {
+      title: 'حذف حواله ورود به انبار',
+      confirmLabel: 'بله، حذف شود',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    if (verifyingReceipt?.id === receipt.id) {
+      setVerifyingReceipt(null);
+    }
+    onDeleteReceipt(receipt.id);
+  };
 
   const filteredReceipts = useMemo(() => {
     return inboundReceipts
@@ -331,6 +382,17 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                       >
                         <Printer className="w-3.5 h-3.5" />
                       </button>
+
+                      {canDeleteReceipt && (
+                        <button
+                          type="button"
+                          onClick={() => handleRequestDelete(receipt)}
+                          className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-600 dark:text-rose-400 cursor-pointer"
+                          title="حذف حواله ورود"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -479,6 +541,18 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                           >
                             <Printer className="w-4 h-4" />
                           </button>
+
+                          {canDeleteReceipt && (
+                            <button
+                              type="button"
+                              id={`btn-delete-inbound-${receipt.id}`}
+                              onClick={() => handleRequestDelete(receipt)}
+                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-xl transition-colors cursor-pointer"
+                              title="حذف حواله ورود"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -497,6 +571,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
           currentUser={currentUser}
           canCreatePurchase={canCreatePurchase}
           hasLinkedPurchaseInvoice={hasLinkedPurchase(verifyingReceipt)}
+          canDelete={canDeleteReceipt}
           onClose={() => setVerifyingReceipt(null)}
           onConfirm={(receiptId, verifiedItems, notes, verifiedBy, receiptUpdates) => {
             if (isReadOnly) return;
@@ -506,6 +581,9 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
           onCreatePurchaseFromReceipt={(receipt) => {
             setVerifyingReceipt(null);
             onCreatePurchaseFromReceipt?.(receipt);
+          }}
+          onDelete={(receipt) => {
+            handleRequestDelete(receipt);
           }}
           onPrint={(receipt) => {
             setPrintingReceipt(receipt);

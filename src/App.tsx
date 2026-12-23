@@ -2957,6 +2957,90 @@ export default function App() {
     setPurchaseDraftFromReceipt(latestReceipt);
   };
 
+  const handleDeleteInboundReceipt = (receiptId: string) => {
+    const canDeleteReceipt =
+      currentUser &&
+      !isReadOnlyUser(currentUser) &&
+      (currentUser.role === 'admin' ||
+        currentUser.permissions?.canAccessAdmin ||
+        currentUser.permissions?.canManageInventory ||
+        currentUser.permissions?.canDeleteInvoice ||
+        canUserOperateWarehouseVouchers(currentUser));
+    if (!canDeleteReceipt) {
+      showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز حذف حواله ورود را ندارد.');
+      return;
+    }
+
+    const receipt =
+      StorageService.getInboundReceipts().find((r) => r.id === receiptId) ||
+      inboundReceipts.find((r) => r.id === receiptId);
+    if (!receipt) return;
+
+    let reversedConfirmedStock = false;
+    if (
+      receipt.status !== 'pending_verification' &&
+      receipt.status !== 'rejected' &&
+      Array.isArray(receipt.items)
+    ) {
+      receipt.items.forEach((it) => {
+        const qty = Math.max(0, Number(it.receivedQuantity) || 0);
+        if (it.productId && qty > 0) {
+          StorageService.adjustStock(
+            it.productId,
+            'adjustment',
+            -qty,
+            `برگشت موجودی بابت حذف حواله ورود ${receipt.receiptNumber}${it.variantName ? ` [تنوع: ${it.variantName}]` : ''} (${receipt.supplierName})`,
+            receipt.purchaseInvoiceNumber || receipt.receiptNumber,
+            it.variantId
+          );
+          reversedConfirmedStock = true;
+        }
+      });
+    }
+
+    const linkedPurchase = purchaseInvoices.find(
+      (p) => p.id === receipt.purchaseInvoiceId || p.inboundReceiptId === receipt.id
+    );
+    if (linkedPurchase) {
+      StorageService.savePurchaseInvoice({
+        ...linkedPurchase,
+        inboundReceiptId: undefined,
+        status: reversedConfirmedStock ? 'pending_receipt' : linkedPurchase.status,
+      });
+    }
+
+    if (purchaseDraftFromReceipt?.id === receipt.id) {
+      setPurchaseDraftFromReceipt(null);
+    }
+
+    StorageService.deleteInboundReceipt(receipt.id);
+    loadData(true);
+
+    StorageService.logActivity({
+      category: 'warehouse',
+      actionType: 'delete_inbound_receipt',
+      actionTitle: 'حذف حواله ورود به انبار',
+      details: `حذف حواله ورود ${receipt.receiptNumber} (${receipt.supplierName})${reversedConfirmedStock ? ' همراه با کسر موجودی اعمال‌شده از انبار' : ''}`,
+      severity: 'critical',
+      entityType: 'inbound_receipt',
+      entityId: receipt.id,
+      entityLabel: receipt.receiptNumber,
+      metadata: {
+        receiptNumber: receipt.receiptNumber,
+        supplierName: receipt.supplierName,
+        status: receipt.status,
+        reversedConfirmedStock,
+        linkedPurchaseNumber: linkedPurchase?.invoiceNumber || null,
+      },
+    });
+
+    showToast(
+      reversedConfirmedStock
+        ? `حواله ورود ${receipt.receiptNumber} حذف و موجودی اعمال‌شده از انبار کسر گردید.`
+        : `حواله ورود ${receipt.receiptNumber} حذف گردید.`
+    );
+  };
+
   // 8. USERS & ACCESS MANAGEMENT
   const handleAddUser = (userData: Omit<AppUser, 'id' | 'createdAt'>): { success: boolean; message?: string } => {
     const callerIsFullAdmin = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.permissions?.canAccessAdmin));
@@ -3624,6 +3708,7 @@ export default function App() {
               onRefreshProducts={() => setProducts(StorageService.getProducts())}
               onConfirmInboundReceipt={handleConfirmInboundReceipt}
               onCreatePurchaseFromReceipt={handleCreatePurchaseFromReceipt}
+              onDeleteInboundReceipt={handleDeleteInboundReceipt}
               selectedInboundReceiptId={selectedInboundReceiptId}
               initialSubTab={inventorySubTab}
               onSubTabChange={setInventorySubTab}

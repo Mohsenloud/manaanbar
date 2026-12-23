@@ -94,6 +94,7 @@ interface InventoryManagerProps {
     receiptUpdates?: InboundReceiptVerificationUpdates
   ) => void;
   onCreatePurchaseFromReceipt?: (receipt: InboundReceipt) => void;
+  onDeleteInboundReceipt?: (receiptId: string) => void;
   selectedInboundReceiptId?: string | null;
   initialSubTab?: 'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements';
   onSubTabChange?: (subTab: 'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements') => void;
@@ -116,6 +117,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   onRefreshProducts,
   onConfirmInboundReceipt,
   onCreatePurchaseFromReceipt,
+  onDeleteInboundReceipt,
   selectedInboundReceiptId,
   initialSubTab,
   onSubTabChange,
@@ -2233,6 +2235,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             }
           }}
           onCreatePurchaseFromReceipt={onCreatePurchaseFromReceipt}
+          onDeleteReceipt={onDeleteInboundReceipt}
         />
       )}
 

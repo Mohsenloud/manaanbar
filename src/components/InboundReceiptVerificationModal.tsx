@@ -42,6 +42,7 @@ interface InboundReceiptVerificationModalProps {
   currentUser?: AppUser;
   canCreatePurchase?: boolean;
   hasLinkedPurchaseInvoice?: boolean;
+  canDelete?: boolean;
   onClose: () => void;
   onConfirm: (
     receiptId: string,
@@ -51,6 +52,7 @@ interface InboundReceiptVerificationModalProps {
     receiptUpdates?: InboundReceiptVerificationUpdates
   ) => void;
   onCreatePurchaseFromReceipt?: (receipt: InboundReceipt) => void;
+  onDelete?: (receipt: InboundReceipt) => void;
   onPrint?: (receipt: InboundReceipt) => void;
 }
 
@@ -78,9 +80,11 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
   currentUser,
   canCreatePurchase = false,
   hasLinkedPurchaseInvoice = false,
+  canDelete = false,
   onClose,
   onConfirm,
   onCreatePurchaseFromReceipt,
+  onDelete,
   onPrint,
 }) => {
   const isReadOnly = isReadOnlyUser(currentUser);
@@ -1121,7 +1125,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
 
           {/* Actions Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200 dark:border-slate-700/80">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               {onPrint && (
                 <button
                   type="button"
@@ -1130,6 +1134,18 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                 >
                   <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                   <span>چاپ حواله</span>
+                </button>
+              )}
+
+              {!isReadOnly && canDelete && onDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(receipt)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-bold text-xs hover:bg-rose-100 dark:hover:bg-rose-950/70 transition-colors cursor-pointer"
+                  title="حذف حواله ورود"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>حذف حواله</span>
                 </button>
               )}
 

@@ -6199,7 +6199,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-3.5 py-2 text-xs font-mono text-left text-slate-800 dark:text-slate-100 outline-none focus:border-sky-500"
                   />
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    کاربران انبار می‌توانند دستور <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/myid</code> را به ربات بفرستند تا شناسه چت خود را ببینند. همچنین علاوه بر ویس، دستور متنی <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/in ۱۰ پاکت سیمان</code> نیز پشتیبانی می‌شود.
+                    کاربران انبار می‌توانند دستور <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/myid</code> را به ربات بفرستند تا شناسه چت خود را ببینند. علاوه بر ویس و عکس فاکتور، پیام متنی که با کلمه <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">ورود</code> شروع شود (مثلاً <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">ورود ۱۰ پاکت سیمان از آقای رضایی</code>) یا <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/in ...</code> نیز به عنوان حواله ورود کالا ثبت می‌شود.
                   </p>
                 </div>
               </div>

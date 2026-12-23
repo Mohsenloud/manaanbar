@@ -1063,10 +1063,18 @@ export const StorageService = {
           .then((res) => res.json())
           .then((json) => {
             if (json?.revision && typeof json.revision === 'number') {
-              this._lastServerRevision = json.revision;
-            }
-            if (json?.checksum) {
-              this._lastServerChecksum = json.checksum;
+              const prevRev = this._lastServerRevision;
+              if (prevRev > 0 && json.revision === prevRev + 1) {
+                this._lastServerRevision = json.revision;
+                if (json?.checksum) {
+                  this._lastServerChecksum = json.checksum;
+                }
+              } else {
+                this._lastServerChecksum = '';
+                setTimeout(() => {
+                  this.syncFromServer(true);
+                }, 0);
+              }
             }
           })
           .catch(() => {});
@@ -1295,8 +1303,15 @@ export const StorageService = {
         });
         const json = await res.json().catch(() => null);
         if (res.ok && json && json.success) {
-          if (typeof json.revision === 'number') this._lastServerRevision = json.revision;
-          if (json.checksum) this._lastServerChecksum = json.checksum;
+          if (json.mergedConcurrentWrite) {
+            this._lastServerChecksum = '';
+            setTimeout(() => {
+              this.syncFromServer(true);
+            }, 0);
+          } else {
+            if (typeof json.revision === 'number') this._lastServerRevision = json.revision;
+            if (json.checksum) this._lastServerChecksum = json.checksum;
+          }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('sepehr-server-sync-success'));
           }
@@ -2411,10 +2426,15 @@ export const StorageService = {
     const initSell = Math.max(0, Number(productData.sellPrice) || 0);
     const initWholesale = productData.wholesalePrice ? Math.max(0, Number(productData.wholesalePrice)) : undefined;
     const initStock = Math.max(0, Number(productData.stock) || 0);
+    const finalCode =
+      (productData.code || '').trim() || generateNextProductCode(products, cleanCat, this.getCategories());
+    const finalBarcode =
+      (productData.barcode || '').trim() || generateProductBarcode(finalCode, products);
 
     savedProduct = {
       id: productData.id || `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      code: (productData.code || '').trim(),
+      code: finalCode,
+      barcode: finalBarcode,
       name: cleanName,
       category: cleanCat,
       unit: normalizeCategoryName(productData.unit || 'عدد') || 'عدد',

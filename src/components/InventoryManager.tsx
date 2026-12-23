@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Product, ProductVariant, StockMovement, StoreSettings, AppUser, Invoice, ExitSlipData, InboundReceipt, InboundReceiptItem, DirectTransfer, Customer } from '../types';
+import { Product, ProductVariant, StockMovement, StoreSettings, AppUser, Invoice, ExitSlipData, InboundReceipt, InboundReceiptItem, InboundReceiptVerificationUpdates, PurchaseInvoice, DirectTransfer, Customer } from '../types';
 import { toPersianDigits, toEnglishDigits, getCurrentJalaliDate, getCurrentJalaliTime, formatPrice, formatNumber, formatThousands } from '../utils/jalali';
 import { StorageService, canUserViewBuyPrices, normalizeCategoryName, categoryKey } from '../utils/storage';
 import { isReadOnlyUser, isWarehouseUser, canUserOperateWarehouseVouchers } from '../utils/permissions';
@@ -70,6 +70,7 @@ interface InventoryManagerProps {
   products: Product[];
   movements: StockMovement[];
   invoices?: Invoice[];
+  purchaseInvoices?: PurchaseInvoice[];
   inboundReceipts?: InboundReceipt[];
   settings: StoreSettings;
   currentUser?: AppUser;
@@ -89,8 +90,10 @@ interface InventoryManagerProps {
     receiptId: string,
     verifiedItems: InboundReceiptItem[],
     warehouseNotes: string,
-    verifiedBy: string
+    verifiedBy: string,
+    receiptUpdates?: InboundReceiptVerificationUpdates
   ) => void;
+  onCreatePurchaseFromReceipt?: (receipt: InboundReceipt) => void;
   selectedInboundReceiptId?: string | null;
   initialSubTab?: 'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements';
   onSubTabChange?: (subTab: 'items' | 'inbound-receipts' | 'exit-slips' | 'direct-transfers' | 'movements') => void;
@@ -102,6 +105,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   products,
   movements,
   invoices = [],
+  purchaseInvoices = [],
   inboundReceipts = [],
   settings,
   currentUser,
@@ -111,6 +115,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   onImportProducts,
   onRefreshProducts,
   onConfirmInboundReceipt,
+  onCreatePurchaseFromReceipt,
   selectedInboundReceiptId,
   initialSubTab,
   onSubTabChange,
@@ -2217,15 +2222,17 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       {activeSubTab === 'inbound-receipts' && (
         <InboundReceiptsList
           inboundReceipts={inboundReceipts}
+          purchaseInvoices={purchaseInvoices}
           settings={settings}
           currentUser={currentUser}
           initialSelectedReceiptId={selectedInboundReceiptId}
-          onConfirmReceipt={(receiptId, verifiedItems, warehouseNotes, verifiedBy) => {
+          onConfirmReceipt={(receiptId, verifiedItems, warehouseNotes, verifiedBy, receiptUpdates) => {
             if (!canOperateVouchers) return;
             if (onConfirmInboundReceipt) {
-              onConfirmInboundReceipt(receiptId, verifiedItems, warehouseNotes, verifiedBy);
+              onConfirmInboundReceipt(receiptId, verifiedItems, warehouseNotes, verifiedBy, receiptUpdates);
             }
           }}
+          onCreatePurchaseFromReceipt={onCreatePurchaseFromReceipt}
         />
       )}
 

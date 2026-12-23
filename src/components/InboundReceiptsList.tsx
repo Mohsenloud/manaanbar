@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { InboundReceipt, InboundReceiptItem, StoreSettings, AppUser } from '../types';
+import { InboundReceipt, InboundReceiptItem, InboundReceiptVerificationUpdates, PurchaseInvoice, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
 import { compareInboundReceiptsDesc } from '../utils/voucherSort';
-import { isReadOnlyUser } from '../utils/permissions';
+import { isReadOnlyUser, canUserCreatePurchase } from '../utils/permissions';
 import { InboundReceiptVerificationModal } from './InboundReceiptVerificationModal';
 import { InboundReceiptPrintModal } from './InboundReceiptPrintModal';
 import { 
@@ -14,30 +14,42 @@ import {
   Printer, 
   Check,
   Eye,
-  X
+  X,
+  ShoppingBag
 } from 'lucide-react';
 
 interface InboundReceiptsListProps {
   inboundReceipts: InboundReceipt[];
+  purchaseInvoices?: PurchaseInvoice[];
   settings: StoreSettings;
   currentUser?: AppUser;
   onConfirmReceipt: (
     receiptId: string,
     verifiedItems: InboundReceiptItem[],
     warehouseNotes: string,
-    verifiedBy: string
+    verifiedBy: string,
+    receiptUpdates?: InboundReceiptVerificationUpdates
   ) => void;
+  onCreatePurchaseFromReceipt?: (receipt: InboundReceipt) => void;
   initialSelectedReceiptId?: string | null;
 }
 
 export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
   inboundReceipts,
+  purchaseInvoices = [],
   settings,
   currentUser,
   onConfirmReceipt,
+  onCreatePurchaseFromReceipt,
   initialSelectedReceiptId,
 }) => {
   const isReadOnly = isReadOnlyUser(currentUser);
+  const canCreatePurchase = canUserCreatePurchase(currentUser);
+  const hasLinkedPurchase = (receipt: InboundReceipt): boolean =>
+    Boolean(
+      (receipt.purchaseInvoiceId && receipt.purchaseInvoiceId.trim()) ||
+        purchaseInvoices.some((p) => p.inboundReceiptId === receipt.id)
+    );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'confirmed' | 'has_discrepancy' | 'voice' | 'photo'>('all');
 
@@ -194,7 +206,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <span>🎙️ صوتی ({toPersianDigits(voiceCount)})</span>
+              <span>🎙️ صوتی / متنی ({toPersianDigits(voiceCount)})</span>
             </button>
           )}
         </div>
@@ -239,7 +251,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                       </span>
                       {receipt.source === 'telegram_voice' ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300">
-                          🎙️ صوتی
+                          {receipt.purchaseInvoiceNumber === 'متنی-تلگرام' ? '✍️ متنی' : '🎙️ صوتی'}
                         </span>
                       ) : receipt.source === 'telegram_photo' ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300">
@@ -281,7 +293,23 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end" onClick={(e) => e.stopPropagation()}>
+                      {canCreatePurchase &&
+                        onCreatePurchaseFromReceipt &&
+                        !isPending &&
+                        receipt.status !== 'rejected' &&
+                        !hasLinkedPurchase(receipt) && (
+                          <button
+                            type="button"
+                            onClick={() => onCreatePurchaseFromReceipt(receipt)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 bg-sky-600 hover:bg-sky-700 text-white cursor-pointer"
+                            title="ثبت فاکتور خرید از این حواله تاییدشده"
+                          >
+                            <ShoppingBag className="w-3 h-3" />
+                            <span>فاکتور خرید</span>
+                          </button>
+                        )}
+
                       <button
                         type="button"
                         onClick={() => setVerifyingReceipt(receipt)}
@@ -349,7 +377,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                           </span>
                           {receipt.source === 'telegram_voice' ? (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70">
-                              🎙️ ویس تلگرام
+                              {receipt.purchaseInvoiceNumber === 'متنی-تلگرام' ? '✍️ پیام متنی' : '🎙️ ویس تلگرام'}
                             </span>
                           ) : receipt.source === 'telegram_photo' ? (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70">
@@ -413,6 +441,22 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                       {/* Actions */}
                       <td className="py-3 px-3 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          {canCreatePurchase &&
+                            onCreatePurchaseFromReceipt &&
+                            !isPending &&
+                            receipt.status !== 'rejected' &&
+                            !hasLinkedPurchase(receipt) && (
+                              <button
+                                type="button"
+                                onClick={() => onCreatePurchaseFromReceipt(receipt)}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-sky-600 hover:bg-sky-700 text-white transition-all cursor-pointer shadow-2xs"
+                                title="ثبت فاکتور خرید از این حواله تاییدشده"
+                              >
+                                <ShoppingBag className="w-3.5 h-3.5" />
+                                <span>ثبت فاکتور خرید</span>
+                              </button>
+                            )}
+
                           <button
                             type="button"
                             onClick={() => setVerifyingReceipt(receipt)}
@@ -451,11 +495,17 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
         <InboundReceiptVerificationModal
           receipt={verifyingReceipt}
           currentUser={currentUser}
+          canCreatePurchase={canCreatePurchase}
+          hasLinkedPurchaseInvoice={hasLinkedPurchase(verifyingReceipt)}
           onClose={() => setVerifyingReceipt(null)}
-          onConfirm={(receiptId, verifiedItems, notes, verifiedBy) => {
+          onConfirm={(receiptId, verifiedItems, notes, verifiedBy, receiptUpdates) => {
             if (isReadOnly) return;
-            onConfirmReceipt(receiptId, verifiedItems, notes, verifiedBy);
+            onConfirmReceipt(receiptId, verifiedItems, notes, verifiedBy, receiptUpdates);
             setVerifyingReceipt(null);
+          }}
+          onCreatePurchaseFromReceipt={(receipt) => {
+            setVerifyingReceipt(null);
+            onCreatePurchaseFromReceipt?.(receipt);
           }}
           onPrint={(receipt) => {
             setPrintingReceipt(receipt);

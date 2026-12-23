@@ -61,6 +61,7 @@ interface NewPurchaseInvoiceModalProps {
   lastInvoiceNumber?: string;
   previousSuppliers?: string[];
   editingInvoice?: PurchaseInvoice | null;
+  sourceInboundReceipt?: InboundReceipt | null;
   initialMode?: 'product' | 'service';
   onClose: () => void;
   onSavePurchase: (
@@ -75,26 +76,75 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
   settings,
   currentUser,
   editingInvoice,
+  sourceInboundReceipt = null,
   previousSuppliers = [],
   initialMode = 'product',
   onClose,
   onSavePurchase,
 }) => {
   const isEditing = !!editingInvoice;
+  const isConvertingFromReceipt = Boolean(sourceInboundReceipt && !editingInvoice);
   const canViewBuyPrices = !currentUser || canUserViewBuyPrices(currentUser);
   const currencyLabel = settings?.currency || 'تومان';
 
-  const [invoiceNumber, setInvoiceNumber] = useState(() => 
-    editingInvoice?.invoiceNumber || StorageService.getNextPurchaseInvoiceNumber()
+  const initialReceiptSupplierMatch = useMemo(() => {
+    if (!sourceInboundReceipt || editingInvoice) return null;
+    const rawName = String(sourceInboundReceipt.supplierName || '').trim();
+    const cleanedName = rawName.replace(/\s*\(تلگرام\)\s*$/i, '').trim();
+    if (!cleanedName) return null;
+    try {
+      const registered = StorageService.getCustomers();
+      const matched = registered.find((c) => {
+        const cName = String(c.name || '').trim().toLowerCase();
+        return cName === cleanedName.toLowerCase() || cName === rawName.toLowerCase();
+      });
+      if (matched) {
+        return {
+          name: matched.name.trim(),
+          phone: matched.phone || '',
+          address: matched.address || '',
+          nationalId: matched.nationalId || '',
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      name: cleanedName,
+      phone: '',
+      address: '',
+      nationalId: '',
+    };
+  }, [sourceInboundReceipt, editingInvoice]);
+
+  const [invoiceNumber, setInvoiceNumber] = useState(() => {
+    if (editingInvoice?.invoiceNumber) return editingInvoice.invoiceNumber;
+    if (sourceInboundReceipt) {
+      const ref = String(sourceInboundReceipt.purchaseInvoiceNumber || '').trim();
+      if (ref && !['عکس-تلگرام', 'صوتی-تلگرام', 'متنی-تلگرام'].includes(ref)) {
+        return ref;
+      }
+    }
+    return StorageService.getNextPurchaseInvoiceNumber();
+  });
+  const [date, setDate] = useState(
+    () => editingInvoice?.date || sourceInboundReceipt?.date || getCurrentJalaliDate()
   );
-  const [date, setDate] = useState(() => editingInvoice?.date || getCurrentJalaliDate());
   const [dueDate, setDueDate] = useState(() => editingInvoice?.dueDate || '');
 
   // Supplier state
-  const [supplierName, setSupplierName] = useState(() => editingInvoice?.supplierName || '');
-  const [supplierPhone, setSupplierPhone] = useState(() => editingInvoice?.supplierPhone || '');
-  const [supplierAddress, setSupplierAddress] = useState(() => editingInvoice?.supplierAddress || '');
-  const [supplierEconomicCode, setSupplierEconomicCode] = useState(() => editingInvoice?.supplierEconomicCode || '');
+  const [supplierName, setSupplierName] = useState(
+    () => editingInvoice?.supplierName || initialReceiptSupplierMatch?.name || ''
+  );
+  const [supplierPhone, setSupplierPhone] = useState(
+    () => editingInvoice?.supplierPhone || initialReceiptSupplierMatch?.phone || ''
+  );
+  const [supplierAddress, setSupplierAddress] = useState(
+    () => editingInvoice?.supplierAddress || initialReceiptSupplierMatch?.address || ''
+  );
+  const [supplierEconomicCode, setSupplierEconomicCode] = useState(
+    () => editingInvoice?.supplierEconomicCode || initialReceiptSupplierMatch?.nationalId || ''
+  );
 
   // Validation error message (replacing blocking browser alert)
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -102,8 +152,18 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
   // Supplier dropdown search & details UI states
   const [isSupplierDropdownOpen, setIsSupplierDropdownOpen] = useState(false);
   const [supplierSearchInput, setSupplierSearchInput] = useState('');
-  const [showOptionalDetails, setShowOptionalDetails] = useState(() => 
-    !!(editingInvoice && (editingInvoice.supplierPhone || editingInvoice.supplierAddress || editingInvoice.supplierEconomicCode || editingInvoice.dueDate))
+  const [showOptionalDetails, setShowOptionalDetails] = useState(() =>
+    Boolean(
+      (editingInvoice &&
+        (editingInvoice.supplierPhone ||
+          editingInvoice.supplierAddress ||
+          editingInvoice.supplierEconomicCode ||
+          editingInvoice.dueDate)) ||
+        (initialReceiptSupplierMatch &&
+          (initialReceiptSupplierMatch.phone ||
+            initialReceiptSupplierMatch.address ||
+            initialReceiptSupplierMatch.nationalId))
+    )
   );
   const supplierDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -243,6 +303,45 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         itemType: isServiceItem(it, products) ? 'service' : 'product',
       }));
     }
+    if (sourceInboundReceipt && sourceInboundReceipt.items && sourceInboundReceipt.items.length > 0) {
+      return sourceInboundReceipt.items.map((ri, idx) => {
+        const matchedProd =
+          products.find((p) => p.id === ri.productId) ||
+          products.find(
+            (p) => p.name.trim().toLowerCase() === String(ri.productName || '').trim().toLowerCase()
+          );
+        const qty = Math.max(
+          0,
+          Number(ri.receivedQuantity) > 0
+            ? Number(ri.receivedQuantity)
+            : Number(ri.expectedQuantity) || 1
+        );
+        const buyPrice = Math.max(
+          0,
+          Number(ri.buyPrice) || Number(matchedProd?.buyPrice || matchedProd?.purchasePrice || 0) || 0
+        );
+        const sellPrice =
+          ri.sellPrice !== undefined && Number(ri.sellPrice) > 0
+            ? Number(ri.sellPrice)
+            : matchedProd?.sellPrice;
+        return {
+          id: `item-${Date.now()}-${idx}`,
+          productId: matchedProd?.id || ri.productId || '',
+          productName: matchedProd?.name || ri.productName || '',
+          productCode: matchedProd?.code || ri.productCode || '',
+          unit: matchedProd?.unit || ri.unit || 'عدد',
+          variantId: ri.variantId,
+          variantName: ri.variantName,
+          quantity: qty,
+          buyPrice,
+          sellPrice,
+          discount: 0,
+          total: qty * buyPrice,
+          isService: false,
+          itemType: 'product',
+        };
+      });
+    }
     if (initialMode === 'service') {
       return [
         {
@@ -330,8 +429,17 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
 
   const [chequeName, setChequeName] = useState(() => editingInvoice?.chequeName || '');
   const [transferDescription, setTransferDescription] = useState(() => editingInvoice?.transferDescription || '');
-  const [notes, setNotes] = useState(() => editingInvoice?.notes || '');
-  const [showNotesField, setShowNotesField] = useState<boolean>(() => Boolean(editingInvoice?.notes));
+  const [notes, setNotes] = useState(
+    () =>
+      editingInvoice?.notes ||
+      sourceInboundReceipt?.warehouseNotes ||
+      (sourceInboundReceipt?.receiptNumber
+        ? `ثبت‌شده بر اساس حواله ورود ${sourceInboundReceipt.receiptNumber}`
+        : '')
+  );
+  const [showNotesField, setShowNotesField] = useState<boolean>(() =>
+    Boolean(editingInvoice?.notes || sourceInboundReceipt?.warehouseNotes || sourceInboundReceipt)
+  );
 
   // Quick product creation modal inside purchase
   const [isQuickProductModalOpen, setIsQuickProductModalOpen] = useState(false);
@@ -940,16 +1048,20 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     let receiptId: string | undefined = undefined;
 
     if (!isServiceOnlyInvoice) {
-      receiptId = editingInvoice?.inboundReceiptId || `inb-${Date.now()}`;
+      const linkedReceiptId = editingInvoice?.inboundReceiptId || sourceInboundReceipt?.id;
+      receiptId = linkedReceiptId || `inb-${Date.now()}`;
       const receiptNumber = StorageService.getNextInboundReceiptNumber();
 
       let existingReceipt: InboundReceipt | undefined;
-      if (editingInvoice?.inboundReceiptId) {
+      if (linkedReceiptId) {
         try {
-          existingReceipt = StorageService.getInboundReceipts().find((r) => r.id === editingInvoice.inboundReceiptId);
+          existingReceipt = StorageService.getInboundReceipts().find((r) => r.id === linkedReceiptId);
         } catch (err) {
           console.error(err);
         }
+      }
+      if (!existingReceipt && sourceInboundReceipt) {
+        existingReceipt = sourceInboundReceipt;
       }
 
       const usedReceiptItemIds = new Set<string>();
@@ -959,8 +1071,10 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
             const existingItem = existingReceipt?.items.find(
               (ri) =>
                 !usedReceiptItemIds.has(ri.id) &&
-                ri.productId === item.productId &&
-                (ri.variantId || '') === targetVarId
+                ((ri.productId && ri.productId === item.productId && (ri.variantId || '') === targetVarId) ||
+                  (ri.productName &&
+                    ri.productName.trim() === item.productName.trim() &&
+                    (ri.variantId || '') === targetVarId))
             );
             if (existingItem) {
               usedReceiptItemIds.add(existingItem.id);
@@ -978,6 +1092,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
               productId: item.productId,
               productName: item.productName,
               productCode: item.productCode,
+              category: existingItem?.category,
               unit: item.unit,
               variantId: item.variantId,
               variantName: item.variantName,
@@ -998,6 +1113,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       inboundReceipt = existingReceipt
         ? {
             ...existingReceipt,
+            purchaseInvoiceId: purchaseId,
             purchaseInvoiceNumber: invoiceNumber.trim(),
             supplierName: finalSupplierName,
             date,
@@ -1198,6 +1314,8 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                   >
                     {isEditing
                       ? 'در حال ویرایش'
+                      : isConvertingFromReceipt
+                      ? `متصل به حواله ${toPersianDigits(sourceInboundReceipt?.receiptNumber || '')}`
                       : isCurrentlyPureService
                       ? 'ثبت آنی هزینه خدمات (بدون نیاز به انبار)'
                       : 'صدور حواله انبار'}
@@ -1259,6 +1377,15 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         {/* Modal Form */}
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+          {isConvertingFromReceipt && sourceInboundReceipt && (
+            <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200 text-xs flex items-center gap-2">
+              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>
+                در حال ثبت فاکتور خرید برای <strong>حواله ورود تاییدشده {toPersianDigits(sourceInboundReceipt.receiptNumber)}</strong>. موجودی انبار قبلاً از طریق این حواله اعمال شده و با ثبت فاکتور خرید، حواله یا موجودی تکراری ایجاد نمی‌شود.
+              </span>
+            </div>
+          )}
+
           {validationError && (
             <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 text-xs font-bold flex items-center justify-between gap-2 animate-in fade-in">
               <div className="flex items-center gap-1.5">
@@ -2759,6 +2886,8 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                   ? isCurrentlyPureService
                     ? 'ذخیره تغییرات فاکتور خدمات'
                     : 'ذخیره تغییرات فاکتور خرید'
+                  : isConvertingFromReceipt
+                  ? 'ثبت فاکتور خرید و اتصال به حواله'
                   : isCurrentlyPureService
                   ? 'ثبت نهایی خرید خدمات و هزینه'
                   : serviceItemsCount > 0

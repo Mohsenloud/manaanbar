@@ -115,21 +115,26 @@ export function compareExitSlipItemsDesc(
  * مرتب‌سازی نزولی حواله‌های ورود به انبار (جدیدترین تاریخ، جدیدترین شماره حواله، جدیدترین زمان ثبت)
  */
 export function compareInboundReceiptsDesc(
-  a: { receiptNumber?: string; date?: string; createdAt?: string; id?: string },
-  b: { receiptNumber?: string; date?: string; createdAt?: string; id?: string }
+  a: { receiptNumber?: string; date?: string; createdAt?: string; createdAtMs?: number; id?: string },
+  b: { receiptNumber?: string; date?: string; createdAt?: string; createdAtMs?: number; id?: string }
 ): number {
+  const tsA = typeof a.createdAtMs === 'number' && a.createdAtMs > 0 ? a.createdAtMs : getRecordTimestampMs(a.createdAt, a.id);
+  const tsB = typeof b.createdAtMs === 'number' && b.createdAtMs > 0 ? b.createdAtMs : getRecordTimestampMs(b.createdAt, b.id);
+
   const dateDiff = compareStringsDesc(
     getNormalizedJalaliDateKey(a.date),
     getNormalizedJalaliDateKey(b.date)
   );
   if (dateDiff !== 0) return dateDiff;
 
-  const seqA = a.receiptNumber ? extractSequenceNumber(a.receiptNumber) : 0;
-  const seqB = b.receiptNumber ? extractSequenceNumber(b.receiptNumber) : 0;
-  if (seqA !== seqB) return seqB - seqA;
+  const isRandomSuffixA = /^REC-(?:PH|VC)-/i.test(String(a.receiptNumber || '').trim());
+  const isRandomSuffixB = /^REC-(?:PH|VC)-/i.test(String(b.receiptNumber || '').trim());
+  if (!isRandomSuffixA && !isRandomSuffixB) {
+    const seqA = a.receiptNumber ? extractSequenceNumber(a.receiptNumber) : 0;
+    const seqB = b.receiptNumber ? extractSequenceNumber(b.receiptNumber) : 0;
+    if (seqA !== seqB) return seqB - seqA;
+  }
 
-  const tsA = getRecordTimestampMs(a.createdAt, a.id);
-  const tsB = getRecordTimestampMs(b.createdAt, b.id);
   return tsB - tsA;
 }
 

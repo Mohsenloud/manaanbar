@@ -4,8 +4,8 @@
  */
 
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
-import { Product, Customer, Invoice, ExitSlipData, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, CustomerTransaction, PaymentMethod, UserMessage, MessageRecipientOption } from './types';
-import { StorageService, canUserViewBuyPrices } from './utils/storage';
+import { Product, Customer, Invoice, ExitSlipData, StockMovement, StoreSettings, AppUser, PurchaseInvoice, InboundReceipt, InboundReceiptItem, InboundReceiptStatus, InboundReceiptVerificationUpdates, CustomerTransaction, PaymentMethod, UserMessage, MessageRecipientOption } from './types';
+import { StorageService, canUserViewBuyPrices, normalizeCategoryName, categoryKey } from './utils/storage';
 import {
   canCurrentUserSendMessages,
   fetchUserMessages,
@@ -32,6 +32,7 @@ import {
   isWarehouseUser,
   canUserOperateWarehouseVouchers,
   canUserCreateSalesInvoice,
+  canUserCreatePurchase,
   canUserDeleteInvoice,
   canUserSettleInvoice,
   canUserModifyCustomers,
@@ -67,6 +68,7 @@ const InvoiceBuilder = lazy(() => import('./components/InvoiceBuilder').then((m)
 const InvoicesList = lazy(() => import('./components/InvoicesList').then((m) => ({ default: m.InvoicesList })));
 const InventoryManager = lazy(() => import('./components/InventoryManager').then((m) => ({ default: m.InventoryManager })));
 const PurchaseInvoiceManager = lazy(() => import('./components/PurchaseInvoiceManager').then((m) => ({ default: m.PurchaseInvoiceManager })));
+const NewPurchaseInvoiceModal = lazy(() => import('./components/NewPurchaseInvoiceModal').then((m) => ({ default: m.NewPurchaseInvoiceModal })));
 const CustomersManager = lazy(() => import('./components/CustomersManager').then((m) => ({ default: m.CustomersManager })));
 const CustomerPaymentsLedger = lazy(() => import('./components/CustomerPaymentsLedger').then((m) => ({ default: m.CustomerPaymentsLedger })));
 const ReportsDashboard = lazy(() => import('./components/ReportsDashboard').then((m) => ({ default: m.ReportsDashboard })));
@@ -168,6 +170,7 @@ export default function App() {
     return null;
   });
   const [preselectedCustomerForInvoice, setPreselectedCustomerForInvoice] = useState<Customer | null>(null);
+  const [purchaseDraftFromReceipt, setPurchaseDraftFromReceipt] = useState<InboundReceipt | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [loginTargetUser, setLoginTargetUser] = useState<AppUser | null>(null);
@@ -2448,6 +2451,8 @@ export default function App() {
         ? `تغییرات فاکتور خرید شماره ${newPurchaseInvoice.invoiceNumber} با موفقیت ذخیره شد.`
         : isServiceOnly
         ? `فاکتور خرید خدمات شماره ${newPurchaseInvoice.invoiceNumber} و وضعیت پرداخت هزینه با موفقیت ثبت گردید.`
+        : existingInboundReceipt
+        ? `فاکتور خرید شماره ${newPurchaseInvoice.invoiceNumber} ثبت و به حواله ورود ${newInboundReceipt?.receiptNumber || ''} متصل شد.`
         : `فاکتور خرید شماره ${newPurchaseInvoice.invoiceNumber} ثبت شد و حواله ورود ${newInboundReceipt?.receiptNumber || ''} به انبار ارسال گردید.`
     );
 
@@ -2466,7 +2471,7 @@ export default function App() {
         const shouldSendInboundIssue =
           liveSettings.telegramAutoSendInboundReceiptIssue ??
           Boolean(liveSettings.telegramAutoSendInboundReceipt);
-        if (enrichedInboundReceipt && shouldSendInboundIssue) {
+        if (enrichedInboundReceipt && !existingInboundReceipt && shouldSendInboundIssue) {
           autoSendInboundReceiptReportToTelegram(enrichedInboundReceipt, false, liveSettings, {
             onStart: () => showToast('در حال ارسال خودکار گزارش حواله ورود به تلگرام...'),
             onSuccess: (msg) => showToast(msg || '✈️ گزارش حواله ورود به تلگرام ارسال گردید.'),
@@ -2603,7 +2608,8 @@ export default function App() {
     receiptId: string,
     verifiedItems: InboundReceiptItem[],
     warehouseNotes: string,
-    verifiedBy: string
+    verifiedBy: string,
+    receiptUpdates?: InboundReceiptVerificationUpdates
   ) => {
     if (!canCurrentUserOperateWarehouse()) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز تایید حواله ورود به انبار را ندارد.');
@@ -2615,15 +2621,174 @@ export default function App() {
     if (!receipt) return;
 
     const alreadyVerified = receipt.status !== 'pending_verification';
-    const hasDiscrepancy = verifiedItems.some((i) => i.discrepancy !== 0);
+    const actorCanViewBuyPrices = !currentUser || canUserViewBuyPrices(currentUser);
+    const catalogBefore = StorageService.getProducts();
+    const createdProductMap = new Map<string, Product>();
+    let createdProductsCount = 0;
+
+    // 1. Resolve/create categories and create or update catalog products for edited items
+    const resolvedItems: InboundReceiptItem[] = verifiedItems.map((rawItem) => {
+      const cleanName = String(rawItem.productName || '').replace(/\s+/g, ' ').trim();
+      const cleanUnit = String(rawItem.unit || 'عدد').trim() || 'عدد';
+      const rawCat = normalizeCategoryName(rawItem.category || '') || 'عمومی';
+
+      // Ensure category exists in StorageService
+      const existingCats = StorageService.getCategories();
+      let canonicalCat = existingCats.find((c) => categoryKey(c) === categoryKey(rawCat));
+      if (!canonicalCat) {
+        StorageService.addCategory(rawCat);
+        const refreshedCats = StorageService.getCategories();
+        canonicalCat = refreshedCats.find((c) => categoryKey(c) === categoryKey(rawCat)) || rawCat;
+      }
+
+      const rawCode = String(rawItem.productCode || '').trim();
+      const cleanCode = /^NEW-(PHOTO|VOICE|MANUAL)$/i.test(rawCode) ? '' : rawCode;
+      const expectedQty = Math.max(0, Number(rawItem.expectedQuantity) || 0);
+      const receivedQty = Math.max(0, Number(rawItem.receivedQuantity) || 0);
+      const discrepancy = receivedQty - expectedQty;
+
+      const isTempId =
+        !rawItem.productId ||
+        rawItem.productId.startsWith('voice-prod-') ||
+        rawItem.productId.startsWith('photo-prod-') ||
+        rawItem.productId.startsWith('manual-prod-');
+      const existingProd = !isTempId
+        ? catalogBefore.find((p) => p.id === rawItem.productId) ||
+          StorageService.getProducts().find((p) => p.id === rawItem.productId)
+        : undefined;
+
+      if (existingProd) {
+        const nextName = cleanName || existingProd.name;
+        const nextCode = cleanCode || existingProd.code;
+        const nextBuy =
+          actorCanViewBuyPrices && Number(rawItem.buyPrice) > 0
+            ? Number(rawItem.buyPrice)
+            : Number(existingProd.buyPrice) || 0;
+        const nextSell =
+          Number(rawItem.sellPrice) > 0
+            ? Number(rawItem.sellPrice)
+            : Number(existingProd.sellPrice) || 0;
+
+        const changedCatalogFields =
+          nextName !== existingProd.name ||
+          canonicalCat !== existingProd.category ||
+          nextCode !== existingProd.code ||
+          cleanUnit !== existingProd.unit ||
+          (actorCanViewBuyPrices && nextBuy !== (Number(existingProd.buyPrice) || 0)) ||
+          nextSell !== (Number(existingProd.sellPrice) || 0);
+
+        if (changedCatalogFields && !existingProd.hasVariants) {
+          StorageService.quickSaveProduct({
+            id: existingProd.id,
+            name: nextName,
+            code: nextCode,
+            category: canonicalCat,
+            unit: cleanUnit,
+            buyPrice: nextBuy,
+            sellPrice: nextSell,
+            stock: existingProd.stock,
+          });
+        } else if (
+          changedCatalogFields &&
+          existingProd.hasVariants &&
+          (nextName !== existingProd.name || canonicalCat !== existingProd.category || cleanUnit !== existingProd.unit)
+        ) {
+          StorageService.quickSaveProduct({
+            id: existingProd.id,
+            name: nextName,
+            code: nextCode,
+            category: canonicalCat,
+            unit: cleanUnit,
+            stock: existingProd.stock,
+          });
+        }
+
+        return {
+          ...rawItem,
+          productId: existingProd.id,
+          productName: nextName,
+          productCode: nextCode || existingProd.code || '',
+          category: canonicalCat,
+          unit: cleanUnit,
+          expectedQuantity: expectedQty,
+          receivedQuantity: receivedQty,
+          discrepancy,
+          buyPrice: nextBuy,
+          sellPrice: nextSell,
+          matchConfidence: 'exact',
+        };
+      }
+
+      // Unmatched / newly added item: create catalog product cleanly (deduplicated within same receipt)
+      if (cleanName) {
+        const dedupKey = `${cleanName.toLowerCase()}::${categoryKey(canonicalCat)}`;
+        let targetProduct = createdProductMap.get(dedupKey);
+        if (!targetProduct) {
+          targetProduct = StorageService.quickSaveProduct({
+            name: cleanName,
+            code: cleanCode,
+            category: canonicalCat,
+            unit: cleanUnit,
+            buyPrice: actorCanViewBuyPrices ? Math.max(0, Number(rawItem.buyPrice) || 0) : 0,
+            sellPrice: Math.max(0, Number(rawItem.sellPrice) || 0),
+            stock: 0,
+          });
+          createdProductMap.set(dedupKey, targetProduct);
+          createdProductsCount += 1;
+        }
+
+        return {
+          ...rawItem,
+          productId: targetProduct.id,
+          productName: targetProduct.name,
+          productCode: targetProduct.code || cleanCode,
+          category: targetProduct.category || canonicalCat,
+          unit: targetProduct.unit || cleanUnit,
+          expectedQuantity: expectedQty,
+          receivedQuantity: receivedQty,
+          discrepancy,
+          buyPrice: Number(rawItem.buyPrice) || Number(targetProduct.buyPrice) || 0,
+          sellPrice: Number(rawItem.sellPrice) || Number(targetProduct.sellPrice) || 0,
+          matchConfidence: 'exact',
+        };
+      }
+
+      return {
+        ...rawItem,
+        category: canonicalCat,
+        unit: cleanUnit,
+        expectedQuantity: expectedQty,
+        receivedQuantity: receivedQty,
+        discrepancy,
+      };
+    });
+
+    const hasDiscrepancy = resolvedItems.some((i) => i.discrepancy !== 0);
     const newStatus: InboundReceiptStatus = hasDiscrepancy ? 'has_discrepancy' : 'confirmed';
 
-    // 1. Update Inbound Receipt first so repeated triggers see updated baseline
+    const nextSupplierName =
+      receiptUpdates?.supplierName !== undefined && receiptUpdates.supplierName.trim()
+        ? receiptUpdates.supplierName.trim()
+        : receipt.supplierName;
+    const nextPurchaseInvoiceNumber =
+      receiptUpdates?.purchaseInvoiceNumber !== undefined
+        ? receiptUpdates.purchaseInvoiceNumber.trim()
+        : receipt.purchaseInvoiceNumber;
+    const nextDate =
+      receiptUpdates?.date !== undefined && receiptUpdates.date.trim()
+        ? receiptUpdates.date.trim()
+        : receipt.date;
+
+    // 2. Update Inbound Receipt first so repeated triggers see updated baseline
     const updatedReceipt: InboundReceipt = {
       ...receipt,
-      items: verifiedItems,
-      totalReceivedQuantity: verifiedItems.reduce((sum, i) => sum + i.receivedQuantity, 0),
-      totalDiscrepancy: verifiedItems.reduce((sum, i) => sum + i.discrepancy, 0),
+      supplierName: nextSupplierName,
+      purchaseInvoiceNumber: nextPurchaseInvoiceNumber,
+      date: nextDate,
+      items: resolvedItems,
+      totalExpectedQuantity: resolvedItems.reduce((sum, i) => sum + i.expectedQuantity, 0),
+      totalReceivedQuantity: resolvedItems.reduce((sum, i) => sum + i.receivedQuantity, 0),
+      totalDiscrepancy: resolvedItems.reduce((sum, i) => sum + i.discrepancy, 0),
       status: newStatus,
       warehouseNotes,
       verifiedBy,
@@ -2631,7 +2796,7 @@ export default function App() {
     };
     StorageService.saveInboundReceipt(updatedReceipt);
 
-    // 2. Adjust inventory stock using delta against previously confirmed quantities (prevents double-counting)
+    // 3. Adjust inventory stock using delta against previously confirmed quantities (prevents double-counting)
     const stockDeltaMap = new Map<
       string,
       {
@@ -2662,7 +2827,7 @@ export default function App() {
       });
     }
 
-    verifiedItems.forEach((newItem) => {
+    resolvedItems.forEach((newItem) => {
       if (!newItem.productId) return;
       const key = `${newItem.productId}::${newItem.variantId || ''}`;
       const prev = stockDeltaMap.get(key) || {
@@ -2690,12 +2855,12 @@ export default function App() {
           entry.productId,
           'purchase',
           delta,
-          `${alreadyVerified ? 'اصلاح شمارش و افزایش موجودی حواله' : 'ورود به انبار طی حواله'} ${receipt.receiptNumber}${entry.variantName ? ` [تنوع: ${entry.variantName}]` : ''} (فاکتور خرید ${receipt.purchaseInvoiceNumber})${
+          `${alreadyVerified ? 'اصلاح شمارش و افزایش موجودی حواله' : 'ورود به انبار طی حواله'} ${receipt.receiptNumber}${entry.variantName ? ` [تنوع: ${entry.variantName}]` : ''} (${nextSupplierName}${nextPurchaseInvoiceNumber ? ` • مرجع: ${nextPurchaseInvoiceNumber}` : ''})${
             entry.discrepancy !== 0
               ? ` [مغایرت: ${entry.discrepancy > 0 ? '+' : ''}${entry.discrepancy} ${entry.discrepancyReason || ''}]`
               : ''
           }`,
-          receipt.purchaseInvoiceNumber,
+          nextPurchaseInvoiceNumber,
           entry.variantId
         );
       } else {
@@ -2703,18 +2868,19 @@ export default function App() {
           entry.productId,
           'adjustment',
           delta,
-          `اصلاح کاهشی شمارش حواله ورود ${receipt.receiptNumber}${entry.variantName ? ` [تنوع: ${entry.variantName}]` : ''} (فاکتور خرید ${receipt.purchaseInvoiceNumber})`,
-          receipt.purchaseInvoiceNumber,
+          `اصلاح کاهشی شمارش حواله ورود ${receipt.receiptNumber}${entry.variantName ? ` [تنوع: ${entry.variantName}]` : ''} (${nextSupplierName})`,
+          nextPurchaseInvoiceNumber,
           entry.variantId
         );
       }
     });
 
-    // 3. Update corresponding Purchase Invoice status
+    // 4. Update corresponding Purchase Invoice status
     const purchaseInv = purchaseInvoices.find((p) => p.id === receipt.purchaseInvoiceId);
     if (purchaseInv) {
       const updatedPurchaseInv: PurchaseInvoice = {
         ...purchaseInv,
+        supplierName: nextSupplierName || purchaseInv.supplierName,
         status: hasDiscrepancy ? 'has_discrepancy' : 'completed',
       };
       StorageService.savePurchaseInvoice(updatedPurchaseInv);
@@ -2726,25 +2892,28 @@ export default function App() {
       category: 'warehouse',
       actionType: hasDiscrepancy ? 'verify_inbound_discrepancy' : 'verify_inbound_success',
       actionTitle: hasDiscrepancy ? 'تایید حواله ورود با مغایرت' : 'تایید حواله ورود به انبار',
-      details: `تایید حواله ورود ${receipt.receiptNumber} مربوط به فاکتور خرید ${receipt.purchaseInvoiceNumber} توسط ${verifiedBy}${hasDiscrepancy ? ' (همراه با ثبت مغایرت)' : ''}`,
+      details: `تایید حواله ورود ${receipt.receiptNumber} (${nextSupplierName} • مرجع: ${nextPurchaseInvoiceNumber}) توسط ${verifiedBy}${createdProductsCount > 0 ? ` • تعریف ${createdProductsCount} کالای جدید` : ''}${hasDiscrepancy ? ' (همراه با ثبت مغایرت)' : ''}`,
       severity: hasDiscrepancy ? 'warning' : 'info',
       entityType: 'inbound_receipt',
       entityId: receipt.id,
       entityLabel: receipt.receiptNumber,
       metadata: {
         receiptNumber: receipt.receiptNumber,
-        purchaseInvoiceNumber: receipt.purchaseInvoiceNumber,
+        purchaseInvoiceNumber: nextPurchaseInvoiceNumber,
+        supplierName: nextSupplierName,
         verifiedBy,
+        createdProductsCount,
         totalReceivedQuantity: updatedReceipt.totalReceivedQuantity,
         totalDiscrepancy: updatedReceipt.totalDiscrepancy,
         hasDiscrepancy,
       },
     });
 
+    const createdNotice = createdProductsCount > 0 ? ` و ${createdProductsCount} کالای جدید در انبار تعریف شد` : '';
     showToast(
       hasDiscrepancy
-        ? `حواله ورود ${receipt.receiptNumber} با ثبت مغایرت تایید شد و موجودی انبار به‌روزرسانی گردید.`
-        : `حواله ورود ${receipt.receiptNumber} به طور کامل تایید شد و موجودی انبار افزایش یافت.`
+        ? `حواله ورود ${receipt.receiptNumber} با ثبت مغایرت تایید شد${createdNotice} و موجودی انبار به‌روزرسانی گردید.`
+        : `حواله ورود ${receipt.receiptNumber} تایید شد${createdNotice} و موجودی انبار افزایش یافت.`
     );
 
     // ارسال خودکار گزارش تایید رسید ورود انبار به تلگرام
@@ -2759,6 +2928,33 @@ export default function App() {
         onError: (err) => showToast('⚠️ خطا در ارسال گزارش تایید ورود به تلگرام: ' + err),
       });
     }
+
+    if (
+      receiptUpdates?.openPurchaseInvoiceAfterConfirm &&
+      canUserCreatePurchase(currentUser) &&
+      !updatedReceipt.purchaseInvoiceId
+    ) {
+      setPurchaseDraftFromReceipt(updatedReceipt);
+    }
+  };
+
+  const handleCreatePurchaseFromReceipt = (receipt: InboundReceipt) => {
+    if (!canUserCreatePurchase(currentUser)) {
+      showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز ثبت فاکتور خرید را ندارد.');
+      return;
+    }
+    const latestReceipt =
+      StorageService.getInboundReceipts().find((r) => r.id === receipt.id) || receipt;
+    const latestPurchases = StorageService.getPurchaseInvoices();
+    const alreadyLinked = Boolean(
+      (latestReceipt.purchaseInvoiceId && latestReceipt.purchaseInvoiceId.trim()) ||
+        latestPurchases.some((p) => p.inboundReceiptId === latestReceipt.id)
+    );
+    if (alreadyLinked) {
+      showToast('برای این حواله ورود قبلاً فاکتور خرید ثبت شده است.');
+      return;
+    }
+    setPurchaseDraftFromReceipt(latestReceipt);
   };
 
   // 8. USERS & ACCESS MANAGEMENT
@@ -3417,6 +3613,7 @@ export default function App() {
               products={products}
               movements={movements}
               invoices={invoices}
+              purchaseInvoices={purchaseInvoices}
               inboundReceipts={inboundReceipts}
               settings={settings}
               currentUser={currentUser || undefined}
@@ -3426,6 +3623,7 @@ export default function App() {
               onImportProducts={handleImportProducts}
               onRefreshProducts={() => setProducts(StorageService.getProducts())}
               onConfirmInboundReceipt={handleConfirmInboundReceipt}
+              onCreatePurchaseFromReceipt={handleCreatePurchaseFromReceipt}
               selectedInboundReceiptId={selectedInboundReceiptId}
               initialSubTab={inventorySubTab}
               onSubTabChange={setInventorySubTab}
@@ -3660,6 +3858,23 @@ export default function App() {
                 new CustomEvent('sepehr-admin-navigate-section', { detail: section })
               );
               setIsSettingsOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Purchase Invoice Modal triggered from Verified Inbound Receipt */}
+      {purchaseDraftFromReceipt && canUserCreatePurchase(currentUser) && (
+        <Suspense fallback={null}>
+          <NewPurchaseInvoiceModal
+            products={products}
+            settings={settings}
+            currentUser={currentUser || undefined}
+            sourceInboundReceipt={purchaseDraftFromReceipt}
+            onClose={() => setPurchaseDraftFromReceipt(null)}
+            onSavePurchase={(savedInv, savedRec, newProds) => {
+              handleSavePurchaseInvoice(savedInv, savedRec, newProds);
+              setPurchaseDraftFromReceipt(null);
             }}
           />
         </Suspense>

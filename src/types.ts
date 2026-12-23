@@ -821,6 +821,7 @@ export interface InboundReceiptItem {
   productId: string;
   productName: string;
   productCode: string;
+  category?: string; // دسته‌بندی کالا برای ثبت یا ویرایش در انبار
   unit: string;
   expectedQuantity: number; // تعداد درج شده در فاکتور خرید
   receivedQuantity: number; // تعداد شمارش شده واقعی تحویل گرفته شده در انبار
@@ -831,6 +832,13 @@ export interface InboundReceiptItem {
   variantId?: string;
   variantName?: string;
   matchConfidence?: 'exact' | 'fuzzy' | 'unmatched';
+}
+
+export interface InboundReceiptVerificationUpdates {
+  supplierName?: string;
+  purchaseInvoiceNumber?: string;
+  date?: string;
+  openPurchaseInvoiceAfterConfirm?: boolean;
 }
 
 export type InboundReceiptStatus = 'pending_verification' | 'confirmed' | 'has_discrepancy' | 'rejected';
@@ -864,6 +872,7 @@ export interface InboundReceipt {
     chatId?: number | string;
   };
   createdAt: string;
+  createdAtMs?: number;
   updatedAt?: string;
 }
 

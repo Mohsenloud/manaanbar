@@ -4518,9 +4518,24 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
         }
       } else if (canWriteInboundReceipts) {
         const resolvedInbound = resolveCollection(currentInboundList, incomingData.inboundReceipts, inboundDelSet);
+        const resolvedIds = new Set(resolvedInbound.map((r: any) => r?.id).filter(Boolean));
+        const preservedServerTelegramReceipts = Array.isArray(incomingData.inboundReceipts)
+          ? currentInboundList.filter(
+              (r: any) =>
+                r &&
+                r.id &&
+                !resolvedIds.has(r.id) &&
+                !inboundDelSet.has(r.id) &&
+                (r.source === 'telegram_photo' || r.source === 'telegram_voice')
+            )
+          : [];
+        const combinedInbound =
+          preservedServerTelegramReceipts.length > 0
+            ? [...preservedServerTelegramReceipts, ...resolvedInbound]
+            : resolvedInbound;
         finalInbound = callerCanViewBuyPrices
-          ? resolvedInbound
-          : resolvedInbound.map((r: any) => {
+          ? combinedInbound
+          : combinedInbound.map((r: any) => {
               if (!r || !Array.isArray(r.items)) return r;
               const prevR = r.id ? currentInboundById.get(r.id) : null;
               const prevItemsById = new Map<string, any>();
@@ -4855,12 +4870,16 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
         throw new Error('خطا در ذخیره‌سازی داده‌ها در سرور (هارد دیسک و دیتابیس در دسترس نیستند)');
       }
 
+      const hadPreservedTelegramInbound =
+        Array.isArray(incomingData?.inboundReceipts) &&
+        finalInbound.some((r: any) => r?.id && !incomingData.inboundReceipts.some((ir: any) => ir?.id === r.id));
+
       return {
         success: true,
         revision: updatedDb.revision,
         checksum: updatedDb.checksum,
         updatedAt: updatedDb.updatedAt,
-        mergedConcurrentWrite: isStaleRevision,
+        mergedConcurrentWrite: isStaleRevision || hadPreservedTelegramInbound,
         storage: {
           local: successLocal,
           postgresql: pgSaved,
@@ -9744,6 +9763,14 @@ const VOICE_EXTRACTION_SCHEMA = {
             type: Type.STRING,
             description: 'واحد شمارش کالا مانند عدد، پاکت، کیسه، شاخه، متر، کیلوگرم، کارتن، تن',
           },
+          unitPrice: {
+            type: Type.NUMBER,
+            description: 'قیمت خرید واحد به عدد در صورت ذکر شدن در پیام یا ویس؛ وگرنه ۰',
+          },
+          category: {
+            type: Type.STRING,
+            description: 'دسته‌بندی پیشنهادی کالا در صورت ذکر شدن یا قابل تشخیص بودن؛ وگرنه رشته خالی',
+          },
           matchedProductId: {
             type: Type.STRING,
             description: 'شناسه دقیق id کالا از لیست مرجع انبار در صورت تطبیق قطعی یا بسیار نزدیک؛ در غیر این صورت رشته خالی',
@@ -10222,6 +10249,8 @@ async function processVoiceWithAI(
     productName: string;
     quantity: number;
     unit: string;
+    unitPrice?: number;
+    category?: string;
     notes?: string;
     matchedProductId?: string;
     matchedProductName?: string;
@@ -10249,20 +10278,22 @@ async function processVoiceWithAI(
           name: p.name,
           code: p.code || '',
           unit: p.unit || 'عدد',
+          category: p.category || '',
         }))
       : [];
 
     return [
       'تو دستیار دقیق انبارداری و ثبت حواله ورود کالا در کارگاه و فروشگاه به زبان فارسی هستی.',
-      'از متن پیاده‌سازی‌شده (ویس یا پیام انباردار)، تمامی اقلام ورودی کالا، مقدار عددی دقیق، واحد شمارش استاندارد فارسی، توضیحات تکمیلی و نام تامین‌کننده/راننده را استخراج کن.',
+      'از متن پیاده‌سازی‌شده (ویس یا پیام متنی انباردار)، تمامی اقلام ورودی کالا، مقدار عددی دقیق، واحد شمارش استاندارد فارسی، قیمت خرید واحد و دسته‌بندی (در صورت ذکر شدن)، توضیحات تکمیلی و نام تامین‌کننده/راننده را استخراج کن.',
       'قوانین مهم:',
       '۱. اعداد فارسی و گفتاری (مثل «ده تا»، «دو و نیم»، «پانزده») را به عدد لاتین معتبر تبدیل کن. مقدار حتماً باید عدد مثبت باشد.',
       '۲. واحد شمارش را دقیق و کوتاه بنویس (مثل: عدد، پاکت، کیسه، شاخه، متر، کیلوگرم، تن، کارتن، بسته، ورق، رول). اگر واحدی ذکر نشد از واحد کالای مرجع یا «عدد» استفاده کن.',
-      '۳. اگر در متن کلماتی مثل «از شرکت ...»، «بارِ ...»، «راننده آقای ...» آمده، آن را در supplierName قرار بده وگرنه خالی بگذار.',
+      '۳. اگر در متن کلماتی مثل «از شرکت ...»، «بارِ ...»، «از آقای ...»، «راننده آقای ...» آمده، آن را در supplierName قرار بده وگرنه خالی بگذار.',
+      '۴. اگر برای قلمی قیمت خرید واحد یا فی خرید ذکر شده بود، عدد آن را در unitPrice قرار بده (وگرنه ۰ بگذار). اگر دسته‌بندی مشخص بود در category بنویس (وگرنه خالی بگذار).',
       autoMatchEnabled
-        ? '۴. در صورت تطبیق قطعی یا بسیار نزدیک نام کالا با لیست مرجع انبار، شناسه دقیق id آن را در matchedProductId قرار بده. اگر مطمئن نیستی، matchedProductId را رشته خالی بگذار.'
-        : '۴. تطبیق خودکار کالا غیرفعال است؛ matchedProductId را همیشه رشته خالی بگذار.',
-      customPrompt ? `۵. واژگان و دستورالعمل اختصاصی کارگاه:\n${customPrompt}` : '',
+        ? '۵. در صورت تطبیق قطعی یا بسیار نزدیک نام کالا با لیست مرجع انبار، شناسه دقیق id آن را در matchedProductId قرار بده. اگر مطمئن نیستی، matchedProductId را رشته خالی بگذار.'
+        : '۵. تطبیق خودکار کالا غیرفعال است؛ matchedProductId را همیشه رشته خالی بگذار.',
+      customPrompt ? `۶. واژگان و دستورالعمل اختصاصی کارگاه:\n${customPrompt}` : '',
       autoMatchEnabled && compactCatalog.length > 0
         ? `لیست کالاهای مرجع انبار (${compactCatalog.length} قلم مرتبط):\n${JSON.stringify(compactCatalog)}`
         : '',
@@ -10487,10 +10518,15 @@ async function processVoiceWithAI(
         autoMatchEnabled
       );
 
+      const rawPrice = Number(toAsciiDigits(String(raw?.unitPrice ?? '0')).replace(/[^\d.]/g, ''));
+      const cleanCategory = String(raw?.category || matched?.category || '').trim() || undefined;
+
       return {
         productName: matched ? matched.name : productName,
         quantity: Math.round(qtyNum * 1000) / 1000,
         unit: normalizeUnitPersian(raw?.unit || matched?.unit || 'عدد'),
+        unitPrice: Number.isFinite(rawPrice) && rawPrice > 0 ? Math.round(rawPrice) : 0,
+        category: cleanCategory,
         notes: String(raw?.notes || '').trim() || undefined,
         matchedProductId: matched ? matched.id : undefined,
         matchedProductName: matched ? matched.name : undefined,
@@ -10502,6 +10538,8 @@ async function processVoiceWithAI(
       productName: string;
       quantity: number;
       unit: string;
+      unitPrice?: number;
+      category?: string;
       notes?: string;
       matchedProductId?: string;
       matchedProductName?: string;
@@ -10965,8 +11003,9 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         'کافیست ویس ورود کالا را بفرستید؛ مثلاً:',
         '<i>«سلام، امروز ۲۰ پاکت سیمان تیپ ۲ و ۵ شاخه لوله پلیکا از آقای رضایی وارد کارگاه شد.»</i>',
         '',
-        '✍️ <b>ثبت با پیام متنی سریع:</b>',
-        '<code>/in ۲۰ پاکت سیمان تیپ ۲ و ۵ عدد کلید مینیاتوری</code>',
+        '✍️ <b>ثبت با پیام متنی:</b>',
+        'کافیست کلمه <b>ورود</b> را در ابتدای پیام بنویسید (یا از <code>/in</code> استفاده کنید)؛ مثلاً:',
+        '<code>ورود ۲۰ پاکت سیمان تیپ ۲ و ۵ عدد کلید مینیاتوری از آقای رضایی</code>',
         '',
         `🆔 شناسه چت شما: <code>${escapeTelegramHtml(String(chatId))}</code>`,
       ].join('\n');
@@ -10978,19 +11017,24 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       return;
     }
 
-    // 3. Determine if message is inbound audio, purchase invoice photo/document, or /in text command
+    // 3. Determine if message is inbound audio, purchase invoice photo/document, or text starting with ورود (/in / /ورود)
     const isVoice = Boolean(message.voice);
     const isAudio = Boolean(message.audio);
     const docMime = String(message.document?.mime_type || '').toLowerCase().trim();
+    const docFileName = String(message.document?.file_name || '').toLowerCase().trim();
     const isDocumentAudio = Boolean(message.document && docMime.startsWith('audio/'));
     const isPhoto = Array.isArray(message.photo) && message.photo.length > 0;
     const isInvoiceDoc = Boolean(
       message.document &&
-      /^(image\/(jpeg|jpg|png|webp|heic|heif)|application\/pdf)$/i.test(docMime)
+      (/^(image\/(jpeg|jpg|png|webp|heic|heif)|application\/pdf)$/i.test(docMime) ||
+        ((!docMime || docMime === 'application/octet-stream') && /\.(jpe?g|png|webp|heic|heif|pdf)$/i.test(docFileName)))
     );
     const isPhotoInbound = isPhoto || isInvoiceDoc;
-    const textInboundMatch = rawText.match(/^\/(?:in|ورود)\s+([\s\S]+)/i);
-    const isTextInbound = Boolean(textInboundMatch);
+    const normalizedLeadText = rawText.replace(/^[\s\u200B-\u200D\uFEFF]+/, '');
+    const textInboundMatch = normalizedLeadText.match(
+      /^(?:\/(?:in|ورود)|ورود(?:\s+کالا)?)(?:[:：\-،\s]+)([\s\S]+)/i
+    );
+    const isTextInbound = Boolean(textInboundMatch && textInboundMatch[1]?.trim());
 
     if (!isVoice && !isAudio && !isDocumentAudio && !isPhotoInbound && !isTextInbound) {
       return;
@@ -11123,7 +11167,16 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
     if (isPhotoInbound) {
       const fileId = bestPhoto?.file_id || message.document?.file_id;
       const reportedSize = Number(bestPhoto?.file_size || message.document?.file_size || 0);
-      const mediaMime = isPhoto ? 'image/jpeg' : (docMime || 'image/jpeg');
+      const inferredExtMime = docFileName.endsWith('.pdf')
+        ? 'application/pdf'
+        : docFileName.endsWith('.png')
+        ? 'image/png'
+        : docFileName.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/jpeg';
+      const mediaMime = isPhoto
+        ? 'image/jpeg'
+        : (docMime && docMime !== 'application/octet-stream' ? docMime : inferredExtMime);
 
       const mediaBuffer = await downloadTelegramMedia(
         fileId,
@@ -11201,13 +11254,20 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         photoResult.summary ||
         `فاکتور خرید${photoResult.invoiceNumber ? ` شماره ${photoResult.invoiceNumber}` : ''}${photoResult.supplierName ? ` از ${photoResult.supplierName}` : ''} (${inboundItems.length} قلم کالا)`;
 
+      const parsedInvoiceDateMatch = String(photoResult.invoiceDate || '')
+        .trim()
+        .match(/^(1[34]\d{2})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+      const safePhotoDate = parsedInvoiceDateMatch
+        ? `${parsedInvoiceDateMatch[1]}/${parsedInvoiceDateMatch[2].padStart(2, '0')}/${parsedInvoiceDateMatch[3].padStart(2, '0')}`
+        : nowJalali;
+
       const newReceipt: any = {
         id: `inb-photo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         receiptNumber: receiptCode,
         purchaseInvoiceId: '',
         purchaseInvoiceNumber: photoResult.invoiceNumber || 'عکس-تلگرام',
         supplierName: photoResult.supplierName || `${senderLabel} (تلگرام)`,
-        date: photoResult.invoiceDate || nowJalali,
+        date: safePhotoDate,
         status: autoConfirmAllowed ? 'confirmed' : 'pending_verification',
         ...(autoConfirmAllowed ? { verifiedDate: nowJalali, verifiedBy: 'تایید خودکار هوش مصنوعی' } : {}),
         items: inboundItems,
@@ -11228,11 +11288,12 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
           ? 'ثبت و افزایش موجودی خودکار بر اساس تنظیمات هوش مصنوعی'
           : 'استخراج‌شده از عکس فاکتور خرید — در انتظار بررسی و تایید انباردار',
         createdAt: nowJalali,
+        createdAtMs: Date.now(),
         updatedAt: nowJalali,
       };
 
       await enqueueDbWrite(async () => {
-        const { data: currentDb } = await getLatestConvergedDatabase();
+        const { data: currentDb } = await getLatestConvergedDatabase(true);
         const currentReceipts = Array.isArray(currentDb.inboundReceipts) ? [...currentDb.inboundReceipts] : [];
         currentReceipts.unshift(newReceipt);
         currentDb.inboundReceipts = currentReceipts;
@@ -11433,6 +11494,8 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       const matched = it.matchedProductId
         ? productsList.find((p: any) => p && p.id === it.matchedProductId)
         : null;
+      const catalogPrice = matched ? Number(matched.buyPrice || matched.purchasePrice || 0) : 0;
+      const resolvedCategory = matched?.category || it.category || '';
 
       return {
         id: `item-${Date.now()}-${idx}`,
@@ -11440,11 +11503,12 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         productName: matched ? matched.name : it.productName,
         productCode: matched ? (matched.code || `VC-${idx + 1}`) : 'NEW-VOICE',
         unit: it.unit || matched?.unit || 'عدد',
+        ...(resolvedCategory ? { category: resolvedCategory } : {}),
         expectedQuantity: Number(it.quantity) || 1,
         receivedQuantity: Number(it.quantity) || 1,
         discrepancy: 0,
         discrepancyReason: '',
-        buyPrice: matched ? Number(matched.buyPrice || matched.purchasePrice || 0) : 0,
+        buyPrice: it.unitPrice && it.unitPrice > 0 ? it.unitPrice : catalogPrice,
         matchConfidence: it.matchConfidence,
       };
     });
@@ -11479,11 +11543,12 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         ? 'ثبت و افزایش موجودی خودکار بر اساس تنظیمات هوش مصنوعی'
         : 'در انتظار بررسی و تایید نهایی مدیر یا انباردار',
       createdAt: nowJalali,
+      createdAtMs: Date.now(),
       updatedAt: nowJalali,
     };
 
     await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const currentReceipts = Array.isArray(currentDb.inboundReceipts) ? [...currentDb.inboundReceipts] : [];
       currentReceipts.unshift(newReceipt);
       currentDb.inboundReceipts = currentReceipts;
@@ -11509,7 +11574,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
               previousStock: prevStock,
               newStock: nextStock,
               date: nowJalali,
-              note: `ورود خودکار از ویس تلگرام (${receiptCode}) توسط ${senderLabel}`,
+              note: `ورود خودکار از ${isTextInbound ? 'پیام متنی' : 'ویس'} تلگرام (${receiptCode}) توسط ${senderLabel}`,
               referenceId: receiptCode,
             });
           }
@@ -11524,10 +11589,12 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         userId: 'telegram-bot',
         userName: senderLabel,
         userRole: 'system',
-        userRoleTitle: 'دستیار صوتی تلگرام',
+        userRoleTitle: isTextInbound ? 'دستیار متنی تلگرام' : 'دستیار صوتی تلگرام',
         category: 'warehouse',
         actionType: autoConfirmAllowed ? 'telegram_voice_inbound_auto' : 'telegram_voice_inbound_pending',
-        actionTitle: autoConfirmAllowed ? 'ثبت و تایید خودکار ورود صوتی' : 'ثبت حواله ورود صوتی (در انتظار تایید)',
+        actionTitle: autoConfirmAllowed
+          ? (isTextInbound ? 'ثبت و تایید خودکار ورود متنی' : 'ثبت و تایید خودکار ورود صوتی')
+          : (isTextInbound ? 'ثبت حواله ورود متنی (در انتظار تایید)' : 'ثبت حواله ورود صوتی (در انتظار تایید)'),
         details: `حواله ${receiptCode} شامل ${inboundItems.length} قلم کالا از ${senderLabel} — متن: «${aiResult.transcript.slice(0, 140)}»`,
         timestamp: `${nowJalali} - ${nowTime}`,
         dateOnly: nowJalali,
@@ -11581,7 +11648,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       aiResult.supplierName ? `🏢 <b>تامین‌کننده/مبدأ:</b> ${escapeTelegramHtml(aiResult.supplierName)}` : '',
       senderLabel ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(senderLabel)}</b>` : '',
       '',
-      `📝 <b>متن پیاده‌سازی‌شده:</b>`,
+      isTextInbound ? `📝 <b>متن پیام ورودی:</b>` : `📝 <b>متن پیاده‌سازی‌شده:</b>`,
       `<i>«${escapeTelegramHtml(aiResult.transcript)}»</i>`,
       '',
       `📦 <b>اقلام استخراج‌شده (${inboundItems.length} ردیف):</b>`,

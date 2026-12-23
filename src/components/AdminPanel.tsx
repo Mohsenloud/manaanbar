@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { StoreSettings, Product, Customer, Invoice, StockMovement, AppUser, PdfQualityPreset, DEFAULT_PRINT_LAYOUT } from '../types';
+import { StoreSettings, SavedAiProfile, Product, Customer, Invoice, StockMovement, AppUser, PdfQualityPreset, DEFAULT_PRINT_LAYOUT } from '../types';
 import { StorageService } from '../utils/storage';
 import { apiFetch } from '../utils/authClient';
 import { confirmAction } from '../utils/confirmDialog';
@@ -95,6 +95,7 @@ import {
   Image as ImageIcon,
   Phone,
   MapPin,
+  Plus,
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -452,6 +453,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [webhookUrlInput, setWebhookUrlInput] = useState('');
   const [isSettingWebhook, setIsSettingWebhook] = useState(false);
   const [webhookStatus, setWebhookStatus] = useState<{ ok: boolean; message: string; info?: any } | null>(null);
+  const [newAiProfileLabel, setNewAiProfileLabel] = useState('');
+  const [aiProfileNotice, setAiProfileNotice] = useState('');
 
   // Live AI Voice & Text Test Studio states
   const [testVoiceText, setTestVoiceText] = useState(
@@ -500,6 +503,145 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
     };
   }, []);
+
+  const buildAiProfileDefaultLabel = (
+    provider: 'gemini' | 'openai' | 'custom',
+    model: string,
+    baseUrl?: string
+  ): string => {
+    const cleanUrl = String(baseUrl || '').trim();
+    const cleanModel = String(model || '').trim();
+    let hostLabel = '';
+    if (cleanUrl) {
+      try {
+        hostLabel = new URL(cleanUrl).hostname.replace(/^www\./i, '');
+      } catch {
+        hostLabel = cleanUrl.replace(/^https?:\/\//i, '').split('/')[0];
+      }
+    }
+    const providerTitle = provider === 'gemini' ? 'Gemini' : provider === 'openai' ? 'OpenAI' : 'سرور اختصاصی';
+    const basePart = hostLabel || providerTitle;
+    return cleanModel ? `${basePart} • ${cleanModel}` : basePart;
+  };
+
+  const maskAiApiKeyPreview = (key?: string): string => {
+    const clean = String(key || '').trim();
+    if (!clean) return 'کلید پیش‌فرض سرور / بدون کلید';
+    if (clean.length >= 10) return `${clean.slice(0, 5)}••••${clean.slice(-4)}`;
+    return '••••••';
+  };
+
+  const findMatchingAiProfile = (
+    profiles: SavedAiProfile[],
+    provider: 'gemini' | 'openai' | 'custom',
+    model: string,
+    baseUrl: string,
+    apiKey: string
+  ) => {
+    const normBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+    const normModel = String(model || '').trim();
+    const normKey = String(apiKey || '').trim();
+    return profiles.find(
+      (p) =>
+        p.provider === provider &&
+        String(p.baseUrl || '').trim().replace(/\/+$/, '') === normBase &&
+        String(p.model || '').trim() === normModel &&
+        String(p.apiKey || '').trim() === normKey
+    );
+  };
+
+  const upsertAiProfileIntoSettings = (
+    baseSettings: StoreSettings,
+    customLabel?: string
+  ): { nextSettings: StoreSettings; profile: SavedAiProfile } => {
+    const provider = (baseSettings.aiProvider || 'gemini') as 'gemini' | 'openai' | 'custom';
+    const apiKey = String(baseSettings.aiApiKey || '').trim();
+    const baseUrl = String(baseSettings.aiBaseUrl || '').trim();
+    const model =
+      String(baseSettings.aiModel || '').trim() ||
+      (provider === 'gemini' ? 'gemini-4-hydrogen' : provider === 'openai' ? 'gpt-4o-mini' : 'custom-model');
+    const existingProfiles = Array.isArray(baseSettings.aiProfiles) ? [...baseSettings.aiProfiles] : [];
+    const matched = findMatchingAiProfile(existingProfiles, provider, model, baseUrl, apiKey);
+    const nowIso = new Date().toISOString();
+
+    if (matched) {
+      const updatedProfile: SavedAiProfile = {
+        ...matched,
+        label: String(customLabel || '').trim() || matched.label,
+        updatedAt: nowIso,
+      };
+      const updatedList = existingProfiles.map((p) => (p.id === matched.id ? updatedProfile : p));
+      return {
+        profile: updatedProfile,
+        nextSettings: {
+          ...baseSettings,
+          aiProfiles: updatedList,
+          activeAiProfileId: updatedProfile.id,
+        },
+      };
+    }
+
+    const newProfile: SavedAiProfile = {
+      id: `ai-prof-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: String(customLabel || '').trim() || buildAiProfileDefaultLabel(provider, model, baseUrl),
+      provider,
+      apiKey,
+      model,
+      baseUrl,
+      updatedAt: nowIso,
+    };
+    const updatedList = [newProfile, ...existingProfiles].slice(0, 20);
+    return {
+      profile: newProfile,
+      nextSettings: {
+        ...baseSettings,
+        aiProfiles: updatedList,
+        activeAiProfileId: newProfile.id,
+      },
+    };
+  };
+
+  const handleSaveCurrentAiProfile = () => {
+    const { nextSettings, profile } = upsertAiProfileIntoSettings(formData, newAiProfileLabel);
+    setFormData(nextSettings);
+    onSaveSettings(nextSettings);
+    setNewAiProfileLabel('');
+    setAiProfileNotice(`پروفایل «${profile.label}» ذخیره و فعال شد.`);
+    setTimeout(() => setAiProfileNotice(''), 3500);
+  };
+
+  const handleSelectAiProfile = (profile: SavedAiProfile) => {
+    const nextSettings: StoreSettings = {
+      ...formData,
+      aiProvider: profile.provider,
+      aiApiKey: profile.apiKey || '',
+      aiModel: profile.model || (profile.provider === 'gemini' ? 'gemini-4-hydrogen' : 'gpt-4o-mini'),
+      aiBaseUrl: profile.baseUrl || '',
+      activeAiProfileId: profile.id,
+    };
+    setFormData(nextSettings);
+    onSaveSettings(nextSettings);
+    setAiTestResult(null);
+    setAiProfileNotice(`پروفایل «${profile.label}» انتخاب و روی سرور فعال شد.`);
+    setTimeout(() => {
+      fetchAiStatus();
+    }, 250);
+    setTimeout(() => setAiProfileNotice(''), 3500);
+  };
+
+  const handleDeleteAiProfile = (profileId: string) => {
+    const existing = Array.isArray(formData.aiProfiles) ? formData.aiProfiles : [];
+    const remaining = existing.filter((p) => p.id !== profileId);
+    const nextSettings: StoreSettings = {
+      ...formData,
+      aiProfiles: remaining,
+      activeAiProfileId: formData.activeAiProfileId === profileId ? '' : formData.activeAiProfileId,
+    };
+    setFormData(nextSettings);
+    onSaveSettings(nextSettings);
+    setAiProfileNotice('پروفایل انتخاب‌شده از لیست حذف شد.');
+    setTimeout(() => setAiProfileNotice(''), 3000);
+  };
 
   const handleTestAiConnection = async () => {
     setIsTestingAi(true);
@@ -582,13 +724,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
-        ? 'audio/ogg;codecs=opus'
-        : 'audio/webm';
+      const candidateMimes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/mp4',
+      ];
+      const supportedMime =
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? candidateMimes.find((m) => MediaRecorder.isTypeSupported(m)) || ''
+          : '';
 
-      const recorder = new MediaRecorder(stream, { mimeType: preferredMime });
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
       recordedChunksRef.current = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
@@ -597,15 +746,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
-        const cleanMime = preferredMime.split(';')[0] || 'audio/webm';
+        const rawRecorderMime = recorder.mimeType || supportedMime || 'audio/webm';
+        const cleanMime = rawRecorderMime.split(';')[0].trim() || 'audio/webm';
         const blob = new Blob(recordedChunksRef.current, { type: cleanMime });
-        if (blob.size > 0) {
-          handleAnalyzeAudioBlob(blob, cleanMime);
+        if (blob.size < 400) {
+          setVoiceAnalysisResult({
+            success: false,
+            error: 'مدت ضبط صدا بسیار کوتاه یا خالی بود. لطفاً چند ثانیه صحبت کنید و سپس توقف ضبط را بزنید.',
+          });
+          return;
         }
+        handleAnalyzeAudioBlob(blob, cleanMime);
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setRecordingSeconds(0);
       setIsRecordingVoice(true);
       setVoiceAnalysisResult(null);
@@ -1054,7 +1209,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    onSaveSettings(formData);
+    let payloadToSave = formData;
+    const hasCustomAiFields = Boolean(
+      String(formData.aiApiKey || '').trim() || String(formData.aiBaseUrl || '').trim()
+    );
+    if (hasCustomAiFields) {
+      const { nextSettings } = upsertAiProfileIntoSettings(formData);
+      payloadToSave = nextSettings;
+      setFormData(nextSettings);
+    }
+    onSaveSettings(payloadToSave);
     setSaveSuccess(true);
     if (saveSuccessTimerRef.current) clearTimeout(saveSuccessTimerRef.current);
     saveSuccessTimerRef.current = setTimeout(() => setSaveSuccess(false), 2500);
@@ -5849,7 +6013,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
-              {/* Section 1: AI Engine Configuration */}
+              {/* Section 1: Saved AI Profiles + Engine Configuration */}
               <div className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/40 dark:bg-slate-800/40 space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
@@ -5861,6 +6025,125 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
                     در Gemini به‌صورت خودکار از <code className="font-mono text-slate-700 dark:text-slate-200">gemini-3.5-transcribe</code> برای صوت استفاده می‌شود
                   </span>
+                </div>
+
+                {/* Saved AI Profiles Quick Switcher */}
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span className="font-bold text-xs text-slate-900 dark:text-slate-100">
+                        پروفایل‌های ذخیره‌شده هوش مصنوعی (کلید + آدرس سرور + مدل)
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                        ({toPersianDigits((formData.aiProfiles || []).length)} مورد)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Save Current Credentials Bar */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input
+                      type="text"
+                      value={newAiProfileLabel}
+                      onChange={(e) => setNewAiProfileLabel(e.target.value)}
+                      placeholder={`عنوان دلخواه برای ترکیب فعلی (پیش‌فرض: ${buildAiProfileDefaultLabel((formData.aiProvider || 'gemini') as any, formData.aiModel || '', formData.aiBaseUrl)})`}
+                      className="flex-1 bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 outline-none focus:bg-white dark:focus:bg-slate-900 focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCurrentAiProfile}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>ذخیره در لیست انتخاب سریع</span>
+                    </button>
+                  </div>
+
+                  {aiProfileNotice && (
+                    <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 text-xs flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>{aiProfileNotice}</span>
+                    </div>
+                  )}
+
+                  {Array.isArray(formData.aiProfiles) && formData.aiProfiles.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {formData.aiProfiles.map((prof) => {
+                        const isActiveProfile =
+                          (formData.aiProvider || 'gemini') === prof.provider &&
+                          String(formData.aiModel || '').trim() === String(prof.model || '').trim() &&
+                          String(formData.aiBaseUrl || '').trim().replace(/\/+$/, '') === String(prof.baseUrl || '').trim().replace(/\/+$/, '') &&
+                          String(formData.aiApiKey || '').trim() === String(prof.apiKey || '').trim();
+
+                        return (
+                          <div
+                            key={prof.id}
+                            onClick={() => handleSelectAiProfile(prof)}
+                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-2 ${
+                              isActiveProfile
+                                ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-500'
+                                : 'bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-1 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">
+                                  {prof.label}
+                                </span>
+                                {isActiveProfile && (
+                                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-900/60 px-1.5 py-0.5 rounded">
+                                    فعال
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate" dir="ltr">
+                                {prof.provider} • {prof.model || '-'}
+                              </div>
+                              {prof.baseUrl && (
+                                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate" dir="ltr">
+                                  {prof.baseUrl}
+                                </div>
+                              )}
+                              <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500" dir="ltr">
+                                Key: {maskAiApiKeyPreview(prof.apiKey)}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {!isActiveProfile && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectAiProfile(prof);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                >
+                                  انتخاب
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteAiProfile(prof.id);
+                                }}
+                                title="حذف پروفایل"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      هنوز پروفایلی ذخیره نشده است. کلید، مدل و آدرس سرور دلخواه را وارد کرده و روی «ذخیره در لیست انتخاب سریع» کلیک کنید تا در دفعات بعد با یک کلیک بین آن‌ها جابه‌جا شوید.
+                    </div>
+                  )}
                 </div>
 
                 {/* Provider Selection Tabs */}
@@ -6042,7 +6325,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="text"
                       name="aiBaseUrl"
                       dir="ltr"
-                      placeholder="https://api.openai.com/v1 یا http://localhost:11434/v1"
+                      placeholder="https://openrouter.ai/api/v1 یا http://127.0.0.1:11434/v1"
                       value={formData.aiBaseUrl || ''}
                       onChange={(e) => setFormData(prev => ({ ...prev, aiBaseUrl: e.target.value }))}
                       className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-3 py-2 text-xs font-mono text-left text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500"
@@ -6187,19 +6470,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                 {/* Allowed Chat IDs */}
                 <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/80 space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-100">
-                    محدودسازی چت‌های مجاز برای ارسال ویس / پیام ورود (Chat ID Allowlist)
-                  </label>
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                      محدودسازی چت‌های مجاز برای ارسال ویس / پیام ورود (Chat ID Allowlist)
+                    </label>
+                    <span className={`text-[11px] font-bold ${
+                      !(formData.aiVoiceAllowedChatIds || '').trim()
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    }`}>
+                      {!(formData.aiVoiceAllowedChatIds || '').trim()
+                        ? 'وضعیت: آزاد برای همه چت‌ها و کاربران'
+                        : 'وضعیت: محدود به شناسه‌های ثبت‌شده'}
+                    </span>
+                  </div>
                   <input
                     type="text"
                     dir="ltr"
-                    placeholder="خالی = همه چت‌ها مجاز | مثال: 123456789, -100192837465"
+                    placeholder="خالی = همه چت‌ها و کاربران مجاز هستند | مثال: 123456789, -100192837465"
                     value={formData.aiVoiceAllowedChatIds || ''}
                     onChange={(e) => setFormData(prev => ({ ...prev, aiVoiceAllowedChatIds: e.target.value }))}
                     className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-3.5 py-2 text-xs font-mono text-left text-slate-800 dark:text-slate-100 outline-none focus:border-sky-500"
                   />
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    کاربران انبار می‌توانند دستور <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/myid</code> را به ربات بفرستند تا شناسه چت خود را ببینند. علاوه بر ویس و عکس فاکتور، پیام متنی که با کلمه <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">ورود</code> شروع شود (مثلاً <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">ورود ۱۰ پاکت سیمان از آقای رضایی</code>) یا <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/in ...</code> نیز به عنوان حواله ورود کالا ثبت می‌شود.
+                    اگر این کادر را <strong>خالی</strong> بگذارید، همه کاربران ربات می‌توانند ویس، عکس فاکتور یا پیام متنی با کلمه <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">ورود</code> (یا <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/in ...</code>) را ارسال کنند. در صورت وارد کردن شناسه چت (از دستور <code className="font-mono bg-slate-200/70 dark:bg-slate-700/70 px-1 rounded">/myid</code>)، دسترسی فقط به همان چت‌ها محدود می‌شود.
                   </p>
                 </div>
               </div>

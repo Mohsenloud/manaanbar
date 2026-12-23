@@ -475,6 +475,8 @@ export interface StoreSettings {
   aiApiKeyConfigured?: boolean; // نشانگر آماده بودن کلید هوش مصنوعی در سرور
   aiModel?: string; // مدل هوش مصنوعی (پیش‌فرض جمینای: gemini-4-hydrogen)
   aiBaseUrl?: string; // آدرس سفارشی سرور هوش مصنوعی برای داکر / لوکال / ارائه‌دهنده‌های ایرانی
+  aiProfiles?: SavedAiProfile[]; // پروفایل‌های ذخیره‌شده هوش مصنوعی (کلید + آدرس سرور + مدل) برای انتخاب سریع
+  activeAiProfileId?: string; // شناسه پروفایل انتخاب‌شده فعلی
   aiVoiceInboundEnabled?: boolean; // فعال بودن پردازش پیام‌های صوتی تلگرام و ثبت حواله ورود
   aiVoiceAutoMatchProducts?: boolean; // تطبیق هوشمند نام کالا در ویس با انبار موجود
   aiVoiceRequireAdminApproval?: boolean; // ثبت در وضعیت در انتظار تایید مدیر بدون افزایش آنی موجودی (پیش‌فرض: true)
@@ -485,6 +487,16 @@ export interface StoreSettings {
 
   // تنظیمات اختصاصی ابعاد، فونت‌ها و جدول چاپ و خروجی PDF (تعیین شده توسط مدیر)
   printLayout?: PrintLayoutSettings;
+}
+
+export interface SavedAiProfile {
+  id: string;
+  label: string;
+  provider: 'gemini' | 'openai' | 'custom';
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  updatedAt?: string;
 }
 
 export interface PrintLayoutSettings {

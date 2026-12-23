@@ -764,6 +764,8 @@ const initialSettings: StoreSettings = {
   aiApiKey: '',
   aiModel: 'gemini-4-hydrogen',
   aiBaseUrl: '',
+  aiProfiles: [],
+  activeAiProfileId: '',
   aiVoiceInboundEnabled: true,
   aiVoiceAutoMatchProducts: true,
   aiVoiceRequireAdminApproval: true,
@@ -1585,6 +1587,10 @@ export const StorageService = {
               aiApiKey: currentLocal.aiApiKey?.trim()
                 ? currentLocal.aiApiKey
                 : (d.settings.aiApiKey || ''),
+              aiProfiles:
+                Array.isArray(currentLocal.aiProfiles) && currentLocal.aiProfiles.length > 0
+                  ? currentLocal.aiProfiles
+                  : (Array.isArray(d.settings.aiProfiles) ? d.settings.aiProfiles : []),
               telegramBotTokenConfigured:
                 d.settings.telegramBotTokenConfigured ??
                 Boolean(currentLocal.telegramBotToken?.trim() || d.settings.telegramBotToken?.trim()),
@@ -4828,6 +4834,7 @@ export const StorageService = {
         if (parsed && typeof parsed === 'object') {
           delete parsed.telegramBotToken;
           delete parsed.aiApiKey;
+          delete parsed.aiProfiles;
           delete parsed.updatedAt;
           safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(parsed));
         }

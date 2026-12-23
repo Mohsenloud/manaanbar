@@ -3,11 +3,16 @@ import http from 'http';
 import https from 'https';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import crypto from 'crypto';
 import dns from 'dns';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+
+const execFileAsync = promisify(execFile);
 import {
   testAndInitPostgres,
   loadStateFromPostgres,
@@ -459,6 +464,8 @@ const DEFAULT_INITIAL_DATA = {
     aiApiKey: '',
     aiModel: 'gemini-4-hydrogen',
     aiBaseUrl: '',
+    aiProfiles: [],
+    activeAiProfileId: '',
     aiVoiceInboundEnabled: true,
     aiVoiceAutoMatchProducts: true,
     aiVoiceRequireAdminApproval: true,
@@ -875,6 +882,23 @@ function reconcileRestoredSettings(
       merged[key] = prevVal;
       secretsPreservedKeys.push(key);
     }
+  }
+
+  const prevProfiles = Array.isArray(prev.aiProfiles) ? prev.aiProfiles : [];
+  const nextProfiles = Array.isArray(next.aiProfiles) ? next.aiProfiles : null;
+  if (nextProfiles && nextProfiles.length > 0) {
+    const prevKeyById = new Map<string, string>();
+    for (const p of prevProfiles) {
+      if (p?.id && p?.apiKey) prevKeyById.set(String(p.id), String(p.apiKey));
+    }
+    merged.aiProfiles = nextProfiles.map((p: any) => {
+      if (!p || typeof p !== 'object') return p;
+      const incomingProfKey = String(p.apiKey || '').trim();
+      const preservedProfKey = !incomingProfKey && p.id ? prevKeyById.get(String(p.id)) : '';
+      return preservedProfKey ? { ...p, apiKey: preservedProfKey } : p;
+    });
+  } else if (isSelective && prevProfiles.length > 0) {
+    merged.aiProfiles = prevProfiles;
   }
 
   merged.updatedAt = new Date().toISOString();
@@ -1863,6 +1887,11 @@ function sanitizeDbForClient(data: any, authUser?: AuthSessionPayload): any {
         telegramProxyUrlConfigured: hasTelegramProxyUrl,
         aiApiKey: '',
         aiApiKeyConfigured: hasAiKey,
+        aiProfiles: Array.isArray(safeSettings.aiProfiles)
+          ? safeSettings.aiProfiles.map((p: any) =>
+              p && typeof p === 'object' ? { ...p, apiKey: '' } : p
+            )
+          : [],
         ...(isWarehouse
           ? {
               economicCode: '',
@@ -9040,7 +9069,7 @@ app.post('/api/telegram/send-pdf', async (req, res) => {
     const rawBaseName = path.basename(String(filename || 'invoice.pdf')).replace(/["\\/\r\n\x00-\x1f]/g, '_').trim();
     const cleanedName = (rawBaseName || 'invoice.pdf').slice(0, 120);
     const safeFilename = cleanedName.toLowerCase().endsWith('.pdf') ? cleanedName : `${cleanedName}.pdf`;
-    const cleanBase64 = String(pdfBase64).replace(/^data:[^;]+;base64,/, '').trim();
+    const cleanBase64 = String(pdfBase64).replace(/^data:[^,]*;base64,/i, '').trim();
     const pdfBuffer = Buffer.from(cleanBase64, 'base64');
     if (pdfBuffer.length === 0) {
       return res.status(400).json({ success: false, error: 'محتوای فایل PDF معتبر نیست.' });
@@ -9474,6 +9503,19 @@ function createGeminiClient(apiKey: string): GoogleGenAI {
   });
 }
 
+// Audio transcription (gemini-3.5-transcribe) requires v1beta when using @google/genai >= 3.x
+function createGeminiAudioClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
 function resolveGeminiExtractionModel(rawModel?: string): string {
   const cleaned = String(rawModel || '').trim();
   if (!cleaned) return GEMINI_DEFAULT_EXTRACTION_MODEL;
@@ -9706,6 +9748,160 @@ function getAudioFilenameForMime(mimeType: string): string {
   return 'voice.ogg';
 }
 
+async function convertAudioBufferToMp3(
+  audioBuffer: Buffer,
+  mimeType: string
+): Promise<{ buffer: Buffer; mimeType: string; format: 'mp3' | 'wav' | 'ogg' | 'm4a' | 'webm' | 'flac' }> {
+  const lower = String(mimeType || 'audio/ogg').toLowerCase();
+  if (lower.includes('mpeg') || lower.includes('mp3')) {
+    return { buffer: audioBuffer, mimeType: 'audio/mp3', format: 'mp3' };
+  }
+  if (lower.includes('wav')) {
+    return { buffer: audioBuffer, mimeType: 'audio/wav', format: 'wav' };
+  }
+
+  const inputExt = getAudioFilenameForMime(lower).split('.').pop() || 'ogg';
+  const tempToken = `voice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const tmpIn = path.join(os.tmpdir(), `${tempToken}.${inputExt}`);
+  const tmpOut = path.join(os.tmpdir(), `${tempToken}.mp3`);
+
+  try {
+    await fs.promises.writeFile(tmpIn, audioBuffer);
+    await execFileAsync('ffmpeg', [
+      '-y',
+      '-i',
+      tmpIn,
+      '-vn',
+      '-ar',
+      '16000',
+      '-ac',
+      '1',
+      '-b:a',
+      '64k',
+      '-f',
+      'mp3',
+      tmpOut,
+    ], { timeout: 15000 });
+    const mp3Buffer = await fs.promises.readFile(tmpOut);
+    if (mp3Buffer.length > 0) {
+      return { buffer: mp3Buffer, mimeType: 'audio/mp3', format: 'mp3' };
+    }
+  } catch (ffmpegErr: any) {
+    console.warn('[AI Voice] ffmpeg mp3 transcode fallback to original buffer:', ffmpegErr?.message);
+  } finally {
+    fs.promises.unlink(tmpIn).catch(() => {});
+    fs.promises.unlink(tmpOut).catch(() => {});
+  }
+
+  const fallbackFormat = lower.includes('m4a') || lower.includes('mp4')
+    ? 'm4a'
+    : lower.includes('webm')
+    ? 'webm'
+    : lower.includes('flac')
+    ? 'flac'
+    : 'ogg';
+  const cleanFallbackMime = String(mimeType || 'audio/ogg').split(';')[0].trim() || 'audio/ogg';
+  return { buffer: audioBuffer, mimeType: cleanFallbackMime, format: fallbackFormat };
+}
+
+function extractInteractionOutputText(interaction: any): string {
+  const direct = String(interaction?.output_text || '').trim();
+  if (direct) return direct;
+  const steps = Array.isArray(interaction?.steps) ? interaction.steps : [];
+  const collected: string[] = [];
+  for (const step of steps) {
+    if (!step) continue;
+    if (typeof step.text === 'string' && step.text.trim()) {
+      collected.push(step.text.trim());
+    }
+    const contentList = Array.isArray(step.content) ? step.content : [];
+    for (const part of contentList) {
+      if (part && part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+        collected.push(part.text.trim());
+      }
+    }
+  }
+  return collected.join('\n').trim();
+}
+
+async function transcribeAudioWithGemini(
+  audioBase64: string,
+  audioMimeType: string,
+  apiKey: string,
+  customPrompt?: string
+): Promise<{ transcript: string; modelUsed: string; lastError?: string; noSpeechDetected?: boolean }> {
+  const transcribePrompt = [
+    'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
+    'نام کالاها، اعداد، سایزها، قیمت‌ها و واحدها (پاکت، کیسه، شاخه، متر، کیلو، عدد و...) را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
+    customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  let lastError = '';
+  let hadCompletedResponse = false;
+  const audioAi = createGeminiAudioClient(apiKey);
+  try {
+    const interaction = await withAiRetry(
+      () =>
+        audioAi.interactions.create({
+          model: GEMINI_TRANSCRIPTION_MODEL,
+          input: [
+            { type: 'audio', data: audioBase64, mime_type: audioMimeType },
+            { type: 'text', text: transcribePrompt },
+          ],
+          store: false,
+        }),
+      1
+    );
+    hadCompletedResponse = true;
+    const text = extractInteractionOutputText(interaction);
+    if (text) {
+      return { transcript: text, modelUsed: GEMINI_TRANSCRIPTION_MODEL };
+    }
+  } catch (err: any) {
+    lastError = String(err?.message || err || '');
+    console.warn(`[AI Voice] ${GEMINI_TRANSCRIPTION_MODEL} failed:`, lastError);
+  }
+
+  const ai = createGeminiClient(apiKey);
+  // Prefer fast healthy gemini-helium first, then gemini-4-hydrogen
+  for (const fallbackModel of ['gemini-helium', 'gemini-4-hydrogen']) {
+    try {
+      const interaction = await withAiRetry(
+        () =>
+          ai.interactions.create({
+            model: fallbackModel,
+            input: [
+              { type: 'audio', data: audioBase64, mime_type: audioMimeType },
+              { type: 'text', text: transcribePrompt },
+            ],
+            ...(supportsThinkingConfig(fallbackModel)
+              ? { generation_config: { thinking_level: 'low' as any } }
+              : {}),
+            store: false,
+          }),
+        1
+      );
+      hadCompletedResponse = true;
+      const text = extractInteractionOutputText(interaction);
+      if (text && !/^(no[_\s-]*speech|empty|none|صدا(یی)?\s*(نیست|تشخیص داده نشد))$/i.test(text)) {
+        return { transcript: text, modelUsed: fallbackModel };
+      }
+    } catch (err: any) {
+      lastError = String(err?.message || err || '');
+      console.warn(`[AI Voice] ${fallbackModel} transcription fallback failed:`, lastError);
+    }
+  }
+
+  return {
+    transcript: '',
+    modelUsed: '',
+    lastError,
+    noSpeechDetected: hadCompletedResponse && !lastError,
+  };
+}
+
 function parseJsonSafely(rawText: string): any {
   const cleaned = String(rawText || '')
     .trim()
@@ -9727,8 +9923,9 @@ function parseAllowedChatIds(raw?: string): Set<string> {
   const set = new Set<string>();
   if (!raw) return set;
   String(raw)
+    .replace(/\u2212/g, '-')
     .split(/[\s,،;\n]+/)
-    .map((s) => toAsciiDigits(s).trim())
+    .map((s) => toAsciiDigits(s).trim().toLowerCase())
     .filter(Boolean)
     .forEach((id) => set.add(id));
   return set;
@@ -9787,6 +9984,59 @@ const VOICE_EXTRACTION_SCHEMA = {
   required: ['transcript', 'items'],
 };
 
+const VOICE_EXTRACTION_INTERACTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    transcript: {
+      type: 'string',
+      description: 'متن دقیق و کامل فارسی شنیده‌شده یا دریافت‌شده',
+    },
+    supplierName: {
+      type: 'string',
+      description: 'نام تامین‌کننده، فروشنده، راننده یا کارگاه مبدأ در صورت ذکر شدن؛ در غیر این صورت رشته خالی',
+    },
+    items: {
+      type: 'array',
+      description: 'لیست اقلام کالای ورودی به انبار یا کارگاه',
+      items: {
+        type: 'object',
+        properties: {
+          productName: {
+            type: 'string',
+            description: 'نام کامل و دقیق کالا به فارسی',
+          },
+          quantity: {
+            type: 'number',
+            description: 'تعداد یا مقدار عددی کالا (بزرگتر از صفر)',
+          },
+          unit: {
+            type: 'string',
+            description: 'واحد شمارش کالا مانند عدد، پاکت، کیسه، شاخه، متر، کیلوگرم، کارتن، تن',
+          },
+          unitPrice: {
+            type: 'number',
+            description: 'قیمت خرید واحد به عدد در صورت ذکر شدن در پیام یا ویس؛ وگرنه ۰',
+          },
+          category: {
+            type: 'string',
+            description: 'دسته‌بندی پیشنهادی کالا در صورت ذکر شدن یا قابل تشخیص بودن؛ وگرنه رشته خالی',
+          },
+          matchedProductId: {
+            type: 'string',
+            description: 'شناسه دقیق id کالا از لیست مرجع انبار در صورت تطبیق قطعی یا بسیار نزدیک؛ در غیر این صورت رشته خالی',
+          },
+          notes: {
+            type: 'string',
+            description: 'توضیحات تکمیلی، برند، سایز یا وضعیت بسته‌بندی در صورت ذکر شدن',
+          },
+        },
+        required: ['productName', 'quantity', 'unit'],
+      },
+    },
+  },
+  required: ['transcript', 'items'],
+} as const;
+
 // 12.4.0 AI & Voice System Status (never exposes API keys or secrets)
 app.get('/api/ai/status', requireAdmin, async (_req, res) => {
   try {
@@ -9805,7 +10055,12 @@ app.get('/api/ai/status', requireAdmin, async (_req, res) => {
       success: true,
       provider,
       effectiveModel,
-      transcriptionModel: provider === 'gemini' ? GEMINI_TRANSCRIPTION_MODEL : 'whisper-1',
+      transcriptionModel:
+        provider === 'gemini'
+          ? GEMINI_TRANSCRIPTION_MODEL
+          : hasServerGeminiKey
+          ? `whisper-1 / ${GEMINI_TRANSCRIPTION_MODEL}`
+          : 'whisper-1',
       hasServerGeminiKey,
       hasSettingsKey,
       isAiReady: provider === 'gemini' ? (hasServerGeminiKey || hasSettingsKey) : (provider === 'custom' || hasSettingsKey),
@@ -10317,77 +10572,57 @@ async function processVoiceWithAI(
 
     // Stage 1: Dedicated speech-to-text transcription when audio is provided
     if (options.audioBuffer && options.audioBuffer.length > 0 && !transcript) {
-      const base64Audio = options.audioBuffer.toString('base64');
-      const normalizedMime = options.mimeType || 'audio/ogg';
-      const audioPart = {
-        inlineData: {
-          data: base64Audio,
-          mimeType: normalizedMime,
-        },
-      };
+      const preparedAudio = await convertAudioBufferToMp3(options.audioBuffer, options.mimeType || 'audio/ogg');
+      const base64Audio = preparedAudio.buffer.toString('base64');
 
-      try {
-        transcriptionModel = GEMINI_TRANSCRIPTION_MODEL;
-        const transcribeRes = await withAiRetry(() =>
-          aiClient.models.generateContent({
-            model: GEMINI_TRANSCRIPTION_MODEL,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  audioPart,
-                  {
-                    text: [
-                      'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
-                      'نام کالاها، اعداد، سایزها و واحدها (پاکت، کیسه، شاخه، متر، کیلو، عدد و...) را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
-                      customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join('\n'),
-                  },
-                ],
-              },
-            ],
-          })
-        );
-        transcript = (transcribeRes.text || '').trim();
-      } catch (transcribeErr: any) {
-        console.warn('[AI Voice] gemini-3.5-transcribe fallback to direct multimodal extraction:', transcribeErr?.message);
-        transcriptionModel = extractionModel;
+      const sttResult = await transcribeAudioWithGemini(
+        base64Audio,
+        preparedAudio.mimeType,
+        apiKey,
+        customPrompt
+      );
+      if (sttResult.transcript) {
+        transcript = sttResult.transcript;
+        transcriptionModel = sttResult.modelUsed || GEMINI_TRANSCRIPTION_MODEL;
       }
 
-      // If Stage 1 failed to produce transcript, run direct multimodal structured extraction with extractionModel
+      // If Stage 1 failed to produce transcript, run direct multimodal structured extraction via Interactions API
       if (!transcript) {
         const rankedFallback = rankProductsForTranscript(captionHint, existingProducts, 120);
         const sysInst = buildExtractionInstruction(rankedFallback);
-        const directRes = await withAiRetry(() =>
-          aiClient.models.generateContent({
-            model: extractionModel,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  audioPart,
-                  {
-                    text: captionHint
-                      ? `فایل صوتی ورودی انبار همراه با کپشن: «${captionHint}». ابتدا دقیق به فارسی رونویسی کن و سپس اقلام را استخراج نما.`
-                      : 'این فایل صوتی ورودی انبار را دقیق به فارسی رونویسی کن و اقلام را در قالب JSON استخراج نما.',
-                  },
+        const directPrompt = captionHint
+          ? `فایل صوتی ورودی انبار همراه با کپشن: «${captionHint}». ابتدا دقیق به فارسی رونویسی کن و سپس اقلام را استخراج نما.`
+          : 'این فایل صوتی ورودی انبار را دقیق به فارسی رونویسی کن و اقلام را در قالب JSON استخراج نما.';
+
+        for (const modelCandidate of Array.from(new Set([extractionModel, 'gemini-helium']))) {
+          try {
+            transcriptionModel = modelCandidate;
+            const directInteraction = await withAiRetry(() =>
+              aiClient.interactions.create({
+                model: modelCandidate,
+                input: [
+                  { type: 'audio', data: base64Audio, mime_type: preparedAudio.mimeType },
+                  { type: 'text', text: directPrompt },
                 ],
-              },
-            ],
-            config: {
-              systemInstruction: sysInst,
-              responseMimeType: 'application/json',
-              responseSchema: VOICE_EXTRACTION_SCHEMA,
-              ...(supportsThinkingConfig(extractionModel)
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
-          })
-        );
-        parsed = parseJsonSafely(directRes.text || '{}');
-        transcript = String(parsed?.transcript || '').trim();
+                system_instruction: sysInst,
+                response_format: {
+                  type: 'text',
+                  mime_type: 'application/json',
+                  schema: VOICE_EXTRACTION_INTERACTION_SCHEMA,
+                },
+                ...(supportsThinkingConfig(modelCandidate)
+                  ? { generation_config: { thinking_level: 'low' as any } }
+                  : {}),
+                store: false,
+              })
+            );
+            parsed = parseJsonSafely((directInteraction as any)?.output_text || '{}');
+            transcript = String(parsed?.transcript || '').trim();
+            if (parsed) break;
+          } catch (directErr: any) {
+            console.warn(`[AI Voice] Gemini direct extraction (${modelCandidate}) failed:`, directErr?.message);
+          }
+        }
       }
     }
 
@@ -10396,25 +10631,41 @@ async function processVoiceWithAI(
       const combinedQuery = [transcript, captionHint].filter(Boolean).join(' ');
       const rankedProducts = rankProductsForTranscript(combinedQuery, existingProducts, 120);
       const sysInst = buildExtractionInstruction(rankedProducts);
+      const extractionPrompt = captionHint
+        ? `متن گزارش ورودی کالا:\n«${transcript}»\n\nتوضیح/کپشن همراه پیام:\n«${captionHint}»`
+        : `متن گزارش ورودی کالا:\n«${transcript}»`;
 
-      const extractionRes = await withAiRetry(() =>
-        aiClient.models.generateContent({
-          model: extractionModel,
-          contents: captionHint
-            ? `متن گزارش ورودی کالا:\n«${transcript}»\n\nتوضیح/کپشن همراه پیام:\n«${captionHint}»`
-            : `متن گزارش ورودی کالا:\n«${transcript}»`,
-          config: {
-            systemInstruction: sysInst,
-            responseMimeType: 'application/json',
-            responseSchema: VOICE_EXTRACTION_SCHEMA,
-            ...(supportsThinkingConfig(extractionModel)
-              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-              : {}),
-          },
-        })
-      );
+      let stage2Err: any = null;
+      for (const modelCandidate of Array.from(new Set([extractionModel, 'gemini-helium']))) {
+        try {
+          const interactionRes = await withAiRetry(() =>
+            aiClient.interactions.create({
+              model: modelCandidate,
+              input: extractionPrompt,
+              system_instruction: sysInst,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: VOICE_EXTRACTION_INTERACTION_SCHEMA,
+              },
+              ...(supportsThinkingConfig(modelCandidate)
+                ? { generation_config: { thinking_level: 'low' as any } }
+                : {}),
+              store: false,
+            })
+          );
+          parsed = parseJsonSafely((interactionRes as any)?.output_text || '{}');
+          engineUsed = `gemini:${modelCandidate}`;
+          break;
+        } catch (err: any) {
+          stage2Err = err;
+          console.warn(`[AI Voice] Gemini Stage 2 (${modelCandidate}) failed:`, err?.message);
+        }
+      }
 
-      parsed = parseJsonSafely(extractionRes.text || '{}');
+      if (!parsed && stage2Err) {
+        throw stage2Err;
+      }
       if (!transcript && parsed?.transcript) {
         transcript = String(parsed.transcript).trim();
       }
@@ -10434,14 +10685,17 @@ async function processVoiceWithAI(
       { allowLocalProxy: false }
     );
 
-    // Stage 1: Whisper transcription when audio is provided, with graceful fallbacks for gateways without /audio/transcriptions (e.g., OpenRouter, custom proxies)
+    // Stage 1: Transcribe audio via Whisper when supported, otherwise use built-in Gemini v1beta STT or multimodal input_audio
     if (options.audioBuffer && options.audioBuffer.length > 0 && !transcript) {
       transcriptionModel = 'whisper-1';
-      const normalizedMime = options.mimeType || 'audio/ogg';
-      const base64Audio = options.audioBuffer.toString('base64');
+      const normalizedMime = String(options.mimeType || 'audio/ogg').split(';')[0].trim() || 'audio/ogg';
+      const preparedAudio = await convertAudioBufferToMp3(options.audioBuffer, normalizedMime);
+      const mp3OrOrigBase64 = preparedAudio.buffer.toString('base64');
       const isOpenRouterGateway = Boolean(cleanBaseUrl && /openrouter\.ai/i.test(cleanBaseUrl));
+      const fallbackGeminiKey = String(process.env.GEMINI_API_KEY || '').trim();
       let whisperErrMsg = '';
-      let whisperUnsupported = isOpenRouterGateway;
+      let fallbackDiag = '';
+      let noSpeechDetected = false;
 
       if (!isOpenRouterGateway) {
         const whisperUrl = await assertSafeOutboundUrlResolved(
@@ -10449,8 +10703,8 @@ async function processVoiceWithAI(
           { allowLocalProxy: false }
         );
         const form = new FormData();
-        const audioBlob = new Blob([new Uint8Array(options.audioBuffer)], { type: normalizedMime });
-        form.append('file', audioBlob, getAudioFilenameForMime(normalizedMime));
+        const audioBlob = new Blob([new Uint8Array(preparedAudio.buffer)], { type: preparedAudio.mimeType });
+        form.append('file', audioBlob, getAudioFilenameForMime(preparedAudio.mimeType));
         form.append('model', 'whisper-1');
         form.append('language', 'fa');
         if (customPrompt) {
@@ -10458,35 +10712,25 @@ async function processVoiceWithAI(
         }
 
         try {
-          const whisperRes = await withAiRetry(() =>
-            fetch(whisperUrl, {
-              method: 'POST',
-              headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
-              body: form,
-              signal: AbortSignal.timeout(35000),
-            })
-          );
+          const whisperRes = await fetch(whisperUrl, {
+            method: 'POST',
+            headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+            body: form,
+            signal: AbortSignal.timeout(18000),
+          });
 
           const whisperData = await whisperRes.json().catch(() => ({}));
           if (whisperRes.ok) {
             transcript = String(whisperData?.text || '').trim();
           } else {
             whisperErrMsg = String(whisperData?.error?.message || whisperRes.statusText || `HTTP ${whisperRes.status}`);
-            whisperUnsupported =
-              whisperRes.status === 404 ||
-              whisperRes.status === 405 ||
-              whisperRes.status === 501 ||
-              /unknown endpoint|not found|unsupported|does not exist|method not allowed|no route|invalid endpoint|whisper/i.test(whisperErrMsg);
-            if (!whisperUnsupported && whisperRes.status === 401) {
+            if (whisperRes.status === 401 && !fallbackGeminiKey) {
               throw new Error(`خطا در رونویسی Whisper: ${whisperErrMsg}`);
             }
           }
         } catch (wErr: any) {
-          if (!whisperUnsupported) {
-            whisperErrMsg = String(wErr?.message || wErr || 'خطای شبکه Whisper');
-            whisperUnsupported = /unknown endpoint|not found|unsupported|404|405|501/i.test(whisperErrMsg);
-          }
-          if (!whisperUnsupported && !String(process.env.GEMINI_API_KEY || '').trim()) {
+          whisperErrMsg = String(wErr?.message || wErr || 'خطای شبکه Whisper');
+          if (!fallbackGeminiKey && !/unknown endpoint|not found|unsupported|404|405|501/i.test(whisperErrMsg)) {
             throw wErr;
           }
         }
@@ -10494,21 +10738,26 @@ async function processVoiceWithAI(
         whisperErrMsg = 'OpenRouter does not provide /v1/audio/transcriptions';
       }
 
-      // Fallback 1: Try chat/completions multimodal input_audio on the configured endpoint
-      if (!transcript && (whisperUnsupported || whisperErrMsg)) {
-        const lowerMime = normalizedMime.toLowerCase();
-        const audioFormat =
-          lowerMime.includes('mpeg') || lowerMime.includes('mp3')
-            ? 'mp3'
-            : lowerMime.includes('wav')
-            ? 'wav'
-            : lowerMime.includes('m4a') || lowerMime.includes('mp4')
-            ? 'm4a'
-            : lowerMime.includes('flac')
-            ? 'flac'
-            : lowerMime.includes('webm')
-            ? 'webm'
-            : 'ogg';
+      // Primary Fallback: Use built-in server Gemini v1beta audioAi (gemini-3.5-transcribe -> gemini-helium -> gemini-4-hydrogen)
+      if (!transcript && fallbackGeminiKey) {
+        const sttResult = await transcribeAudioWithGemini(
+          mp3OrOrigBase64,
+          preparedAudio.mimeType,
+          fallbackGeminiKey,
+          customPrompt
+        );
+        if (sttResult.transcript) {
+          transcript = sttResult.transcript;
+          transcriptionModel = sttResult.modelUsed;
+        } else if (sttResult.noSpeechDetected) {
+          noSpeechDetected = true;
+        } else if (sttResult.lastError) {
+          fallbackDiag = sttResult.lastError;
+        }
+      }
+
+      // Secondary Fallback: Chat completions multimodal input_audio (only if Gemini STT wasn't configured or failed)
+      if (!transcript && !noSpeechDetected) {
         const audioPromptText = [
           'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
           'نام کالاها، اعداد، قیمت‌ها و واحدها را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
@@ -10517,105 +10766,70 @@ async function processVoiceWithAI(
           .filter(Boolean)
           .join('\n');
 
-        const candidateModels = isOpenRouterGateway && !/gemini|audio/i.test(chatModel)
-          ? [chatModel, 'google/gemini-2.5-flash']
+        const candidateModels = isOpenRouterGateway
+          ? Array.from(new Set([chatModel, 'google/gemini-2.5-flash', 'google/gemini-2.0-flash-001']))
           : [chatModel];
+
+        const nonAudioRefusalRegex =
+          /please upload|upload the audio|cannot (hear|listen|process|access) audio|do not have access to (audio|the audio)|don't have access to (audio|the audio)|unable to (hear|listen|process|transcribe) audio|no audio (was )?(provided|attached|uploaded)|send the audio|فایل صوتی ارسال نشده|امکان (شنیدن|پردازش) (فایل )?صوت/i;
 
         for (const candidateModel of candidateModels) {
           if (transcript) break;
           try {
-            const audioChatRes = await withAiRetry(() =>
-              fetch(chatUrl, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-                },
-                body: JSON.stringify({
-                  model: candidateModel,
-                  messages: [
-                    {
-                      role: 'user',
-                      content: [
-                        { type: 'text', text: audioPromptText },
-                        {
-                          type: 'input_audio',
-                          input_audio: {
-                            data: base64Audio,
-                            format: audioFormat,
-                          },
+            const audioChatRes = await fetch(chatUrl, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+              },
+              body: JSON.stringify({
+                model: candidateModel,
+                messages: [
+                  {
+                    role: 'user',
+                    content: [
+                      { type: 'text', text: audioPromptText },
+                      {
+                        type: 'input_audio',
+                        input_audio: {
+                          data: mp3OrOrigBase64,
+                          format: preparedAudio.format,
                         },
-                      ],
-                    },
-                  ],
-                }),
-                signal: AbortSignal.timeout(35000),
-              })
-            );
+                      },
+                    ],
+                  },
+                ],
+              }),
+              signal: AbortSignal.timeout(15000),
+            });
             const audioChatData = await audioChatRes.json().catch(() => ({}));
             if (audioChatRes.ok) {
               const candidateText = String(audioChatData?.choices?.[0]?.message?.content || '').trim();
-              if (candidateText) {
+              if (candidateText && !nonAudioRefusalRegex.test(candidateText)) {
                 transcript = candidateText;
                 transcriptionModel = `${candidateModel}:input_audio`;
+              } else if (candidateText) {
+                fallbackDiag = 'مدل متنی انتخاب‌شده از ورودی صوتی پشتیبانی نمی‌کند';
               }
             } else {
-              console.warn('[AI Voice] input_audio fallback failed:', candidateModel, audioChatData?.error?.message || audioChatRes.status);
+              fallbackDiag = String(audioChatData?.error?.message || `HTTP ${audioChatRes.status}`);
+              console.warn('[AI Voice] input_audio fallback failed:', candidateModel, fallbackDiag);
             }
           } catch (audioChatErr: any) {
-            console.warn('[AI Voice] input_audio fallback error:', candidateModel, audioChatErr?.message);
-          }
-        }
-      }
-
-      // Fallback 2: Use server Gemini API key for speech-to-text transcription when configured gateway lacks audio endpoint
-      if (!transcript) {
-        const fallbackGeminiKey = String(process.env.GEMINI_API_KEY || '').trim();
-        if (fallbackGeminiKey) {
-          const fallbackClient = createGeminiClient(fallbackGeminiKey);
-          const audioPart = {
-            inlineData: {
-              data: base64Audio,
-              mimeType: normalizedMime,
-            },
-          };
-          const transcribePrompt = [
-            'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
-            'نام کالاها، اعداد، سایزها، قیمت‌ها و واحدها (پاکت، کیسه، شاخه، متر، کیلو، عدد و...) را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
-            customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n');
-
-          for (const gemModel of [GEMINI_TRANSCRIPTION_MODEL, resolveGeminiExtractionModel()]) {
-            if (transcript) break;
-            try {
-              const gemRes = await withAiRetry(() =>
-                fallbackClient.models.generateContent({
-                  model: gemModel,
-                  contents: [
-                    {
-                      role: 'user',
-                      parts: [audioPart, { text: transcribePrompt }],
-                    },
-                  ],
-                })
-              );
-              const gemText = String(gemRes.text || '').trim();
-              if (gemText) {
-                transcript = gemText;
-                transcriptionModel = gemModel;
-              }
-            } catch (gemErr: any) {
-              console.warn(`[AI Voice] Gemini transcription fallback (${gemModel}) failed:`, gemErr?.message);
-            }
+            fallbackDiag = String(audioChatErr?.message || audioChatErr || '');
+            console.warn('[AI Voice] input_audio fallback error:', candidateModel, fallbackDiag);
           }
         }
       }
 
       if (!transcript) {
+        if (noSpeechDetected) {
+          throw new Error(
+            'صدای گفتار واضحی در فایل صوتی تشخیص داده نشد. لطفاً نزدیک‌تر به میکروفون و کمی بلندتر صحبت کنید یا پیام را به‌صورت متنی با کلمه «ورود» ارسال نمایید.'
+          );
+        }
         throw new Error(
-          `سرویس هوش مصنوعی انتخاب‌شده از رونویسی صوتی Whisper (/audio/transcriptions) پشتیبانی نمی‌کند${whisperErrMsg ? ` (${whisperErrMsg})` : ''}. لطفاً در «پنل مدیریت › هوش مصنوعی»، ارائه‌دهنده را روی Gemini تنظیم کنید یا پیام را به‌صورت متنی با کلمه «ورود» ارسال نمایید.`
+          `سرویس هوش مصنوعی انتخاب‌شده از رونویسی صوتی Whisper (/audio/transcriptions) پشتیبانی نمی‌کند${fallbackDiag ? ` (${fallbackDiag})` : whisperErrMsg ? ` (${whisperErrMsg})` : ''}. لطفاً در «پنل مدیریت › هوش مصنوعی»، ارائه‌دهنده را روی Gemini تنظیم کنید یا پیام را به‌صورت متنی با کلمه «ورود» ارسال نمایید.`
         );
       }
     }
@@ -10627,31 +10841,49 @@ async function processVoiceWithAI(
       buildExtractionInstruction(rankedProducts) +
       '\n\nفقط و فقط یک آبجکت JSON خالص با کلیدهای transcript, supplierName, items (شامل productName, quantity, unit, unitPrice, category, matchedProductId, notes) بازگردان.';
 
-    const chatRes = await withAiRetry(() =>
+    const buildChatBody = (includeResponseFormat: boolean) =>
+      JSON.stringify({
+        model: chatModel,
+        messages: [
+          { role: 'system', content: sysInst },
+          {
+            role: 'user',
+            content: captionHint
+              ? `متن پیاده‌سازی‌شده: «${transcript}»\nکپشن همراه: «${captionHint}»`
+              : `متن پیاده‌سازی‌شده: «${transcript}»`,
+          },
+        ],
+        ...(includeResponseFormat ? { response_format: { type: 'json_object' } } : {}),
+      });
+
+    let chatRes = await withAiRetry(() =>
       fetch(chatUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
         },
-        body: JSON.stringify({
-          model: chatModel,
-          messages: [
-            { role: 'system', content: sysInst },
-            {
-              role: 'user',
-              content: captionHint
-                ? `متن پیاده‌سازی‌شده: «${transcript}»\nکپشن همراه: «${captionHint}»`
-                : `متن پیاده‌سازی‌شده: «${transcript}»`,
-            },
-          ],
-          response_format: { type: 'json_object' },
-        }),
+        body: buildChatBody(true),
         signal: AbortSignal.timeout(35000),
       })
     );
 
-    const chatData = await chatRes.json().catch(() => ({}));
+    let chatData = await chatRes.json().catch(() => ({}));
+    if (!chatRes.ok && (chatRes.status === 400 || chatRes.status === 422)) {
+      chatRes = await withAiRetry(() =>
+        fetch(chatUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+          },
+          body: buildChatBody(false),
+          signal: AbortSignal.timeout(35000),
+        })
+      );
+      chatData = await chatRes.json().catch(() => ({}));
+    }
+
     if (!chatRes.ok) {
       throw new Error(`خطا در استخراج اقلام: ${chatData?.error?.message || chatRes.statusText}`);
     }
@@ -10982,6 +11214,8 @@ async function processInvoicePhotoWithAI(
 // 12.4.2 Direct Voice / Text Analysis (for Live Test Studio in UI or direct audio upload)
 app.post('/api/ai/process-voice', requireAdminOrInventory, async (req, res) => {
   const startedAt = Date.now();
+  let activeProvider = 'gemini';
+  let activeModel = '-';
   try {
     const { audioBase64, mimeType, text } = req.body || {};
     const cleanText = String(text || '').trim();
@@ -10992,11 +11226,13 @@ app.post('/api/ai/process-voice', requireAdminOrInventory, async (req, res) => {
 
     const { data: dbData } = await getLatestConvergedDatabase();
     const settings = dbData?.settings || {};
+    activeProvider = String(settings?.aiProvider || 'gemini');
+    activeModel = String(settings?.aiModel || '-');
     const products = Array.isArray(dbData?.products) ? dbData.products : [];
 
     let audioBuffer: Buffer | undefined;
     if (audioBase64) {
-      const cleanBase64 = String(audioBase64).replace(/^data:[^;]+;base64,/, '').trim();
+      const cleanBase64 = String(audioBase64).replace(/^data:[^,]*;base64,/i, '').trim();
       audioBuffer = Buffer.from(cleanBase64, 'base64');
       if (audioBuffer.length === 0) {
         return res.status(400).json({ success: false, error: 'فایل صوتی ارسالی خالی است.' });
@@ -11006,10 +11242,11 @@ app.post('/api/ai/process-voice', requireAdminOrInventory, async (req, res) => {
       }
     }
 
+    const cleanMime = String(mimeType || 'audio/ogg').split(';')[0].trim() || 'audio/ogg';
     const result = await processVoiceWithAI(
       {
         audioBuffer,
-        mimeType: mimeType || 'audio/ogg',
+        mimeType: cleanMime,
         textInput: cleanText || undefined,
       },
       settings,
@@ -11018,7 +11255,7 @@ app.post('/api/ai/process-voice', requireAdminOrInventory, async (req, res) => {
 
     recordAiVoiceLog({
       source: 'studio_test',
-      provider: settings?.aiProvider || 'gemini',
+      provider: activeProvider,
       model: result.engineUsed,
       transcriptionModel: result.transcriptionModel,
       durationMs: result.durationMs,
@@ -11035,8 +11272,8 @@ app.post('/api/ai/process-voice', requireAdminOrInventory, async (req, res) => {
     const friendlyError = formatAiErrorPersian(err);
     recordAiVoiceLog({
       source: 'studio_test',
-      provider: 'ai',
-      model: '-',
+      provider: activeProvider,
+      model: activeModel,
       durationMs: Date.now() - startedAt,
       status: 'error',
       itemCount: 0,
@@ -11210,27 +11447,35 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       return;
     }
 
-    // 4. Fail-closed Chat ID Allowlist Enforcement (defaults to configured admin telegramChatId when allowlist is empty)
+    // 4. Optional Chat ID Allowlist Enforcement (empty = all chats/users permitted)
     const allowedChatIds = parseAllowedChatIds(settings.aiVoiceAllowedChatIds);
-    const defaultAdminChatId = String(settings.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
-    if (allowedChatIds.size === 0 && defaultAdminChatId) {
-      allowedChatIds.add(defaultAdminChatId);
-    }
-    if (allowedChatIds.size === 0 || !allowedChatIds.has(String(chatId))) {
-      await callTelegramApi('sendMessage', {
-        token: botToken,
-        body: {
-          chat_id: chatId,
-          reply_to_message_id: message.message_id,
-          text: [
-            '⛔ <b>دسترسی ثبت ورودی برای این چت فعال نیست.</b>',
-            `شناسه چت شما: <code>${escapeTelegramHtml(String(chatId))}</code>`,
-            'لطفاً این شناسه را برای مدیر سیستم ارسال کنید تا در لیست چت‌های مجاز ثبت شود.',
-          ].join('\n'),
-          parse_mode: 'HTML',
-        },
-      });
-      return;
+    if (allowedChatIds.size > 0) {
+      const normalizedChatId = String(chatId).trim().toLowerCase();
+      const chatUsername = message.chat?.username ? `@${String(message.chat.username).trim().toLowerCase()}` : '';
+      const senderId = sender?.id ? String(sender.id).trim().toLowerCase() : '';
+      const senderUsername = sender?.username ? `@${String(sender.username).trim().toLowerCase()}` : '';
+      const isAuthorizedChat =
+        allowedChatIds.has(normalizedChatId) ||
+        (chatUsername && allowedChatIds.has(chatUsername)) ||
+        (senderId && allowedChatIds.has(senderId)) ||
+        (senderUsername && allowedChatIds.has(senderUsername));
+
+      if (!isAuthorizedChat) {
+        await callTelegramApi('sendMessage', {
+          token: botToken,
+          body: {
+            chat_id: chatId,
+            reply_to_message_id: message.message_id,
+            text: [
+              '⛔ <b>دسترسی ثبت ورودی برای این چت فعال نیست.</b>',
+              `شناسه چت شما: <code>${escapeTelegramHtml(String(chatId))}</code>`,
+              'لطفاً این شناسه را برای مدیر سیستم ارسال کنید تا در لیست چت‌های مجاز ثبت شود.',
+            ].join('\n'),
+            parse_mode: 'HTML',
+          },
+        });
+        return;
+      }
     }
 
     // 5. Deduplication guard against Telegram webhook retries

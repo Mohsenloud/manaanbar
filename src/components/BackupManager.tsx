@@ -84,7 +84,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
   const [autoBackupInterval, setAutoBackupInterval] = useState<number>(4);
   const [newLabel, setNewLabel] = useState<string>('');
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
-  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
 
   // Filter, Sort & Pagination for Server Backups List
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -187,10 +187,10 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
     };
   }, []);
 
-  const showNotification = (type: 'success' | 'error', text: string) => {
+  const showNotification = (type: 'success' | 'error' | 'warning', text: string) => {
     if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
     setStatusMessage({ type, text });
-    statusTimerRef.current = setTimeout(() => setStatusMessage(null), 5500);
+    statusTimerRef.current = setTimeout(() => setStatusMessage(null), type === 'warning' ? 10000 : 5500);
   };
 
   // Load backups on mount
@@ -332,25 +332,22 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
     }
   };
 
-  // Download Instant JSON Backup (Syncs first, then downloads complete JSON)
+  // Download authoritative full server JSON backup (includes hashed user credentials & checksum envelope)
   const handleDownloadJsonBackup = async () => {
     setDownloadingJson(true);
     try {
       await StorageService.pushToServer();
-      const jsonStr = StorageService.exportAllData();
-      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      const dateStr = new Date().toISOString().slice(0, 10);
-      link.href = url;
-      link.download = `mana_backup_${dateStr}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showNotification('success', `فایل پشتیبان کامل JSON (mana_backup_${dateStr}.json) با موفقیت دانلود شد.`);
-    } catch {
-      showNotification('error', 'خطا در آماده‌سازی فایل پشتیبان JSON.');
+      const res = await StorageService.downloadServerJsonBackup();
+      if (res.success) {
+        showNotification(
+          'success',
+          res.message || 'فایل پشتیبان کامل JSON با موفقیت دانلود شد.'
+        );
+      } else {
+        showNotification('error', res.message || 'خطا در دریافت فایل پشتیبان کامل JSON از سرور.');
+      }
+    } catch (err: any) {
+      showNotification('error', err?.message || 'خطا در آماده‌سازی فایل پشتیبان JSON.');
     } finally {
       setDownloadingJson(false);
     }
@@ -585,8 +582,9 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
     try {
       const res = await StorageService.sendDatabaseBackupToTelegram(filename);
       if (res.success) {
+        const isPartial = (res.sqlSent === false || res.jsonSent === false);
         showNotification(
-          'success',
+          isPartial ? 'warning' : 'success',
           res.message || 'نسخه پشتیبان پایگاه‌داده با موفقیت به تلگرام ثبت‌شده در سیستم ارسال شد.'
         );
       } else {
@@ -618,15 +616,19 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
       if (restoreTarget.mode === 'server_backup') {
         const res = await StorageService.restoreServerBackup(restoreTarget.filename, modulesToPass);
         if (res.success) {
-          showNotification('success', res.message || 'اطلاعات با موفقیت به نسخه انتخاب‌شده بازگردانی شد.');
+          const hasWarnings = Boolean(res.reauthRequired || (res.warnings && res.warnings.length > 0));
+          showNotification(
+            hasWarnings ? 'warning' : 'success',
+            res.message || 'اطلاعات با موفقیت به نسخه انتخاب‌شده بازگردانی شد.'
+          );
           setRestoreTarget(null);
           if (res.backups) {
             setBackups(res.backups);
-          } else {
+          } else if (!res.reauthRequired) {
             await fetchBackups();
           }
           setLiveVersion((v) => v + 1);
-          if (onDataRestored) onDataRestored();
+          if (onDataRestored && !res.reauthRequired) onDataRestored();
         } else {
           showNotification('error', res.message || 'خطا در بازیابی اطلاعات.');
         }
@@ -639,30 +641,23 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
           modulesToPass
         );
         if (res.success) {
-          showNotification('success', res.message || 'فایل پشتیبان با موفقیت پردازش شد.');
+          const hasWarnings = Boolean(res.reauthRequired || (res.warnings && res.warnings.length > 0));
+          showNotification(
+            hasWarnings ? 'warning' : 'success',
+            res.message || 'فایل پشتیبان با موفقیت پردازش شد.'
+          );
           setRestoreTarget(null);
           if (res.backups) {
             setBackups(res.backups);
-          } else {
+          } else if (!res.reauthRequired) {
             await fetchBackups();
           }
           setLiveVersion((v) => v + 1);
-          if (shouldRestoreNow && onDataRestored) {
+          if (shouldRestoreNow && onDataRestored && !res.reauthRequired) {
             onDataRestored();
           }
         } else {
-          // Offline fallback if server upload fails
-          if (shouldRestoreNow) {
-            const imported = StorageService.importAllData(restoreTarget.rawJsonContent, modulesToPass);
-            if (imported) {
-              showNotification('success', 'فایل پشتیبان با موفقیت در حافظه سیستم بازیابی شد.');
-              setRestoreTarget(null);
-              setLiveVersion((v) => v + 1);
-              if (onDataRestored) onDataRestored();
-              return;
-            }
-          }
-          showNotification('error', res.message || 'فایل پشتیبان نامعتبر است.');
+          showNotification('error', res.message || 'فایل پشتیبان نامعتبر است یا روی سرور بازیابی نشد.');
         }
       }
     } catch {
@@ -973,6 +968,8 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
           className={`p-3.5 rounded-xl text-xs font-bold flex items-center justify-between gap-3 shadow-xs animate-in fade-in transition-all ${
             statusMessage.type === 'success'
               ? 'bg-emerald-600 text-white'
+              : statusMessage.type === 'warning'
+              ? 'bg-amber-600 text-white'
               : 'bg-rose-600 text-white'
           }`}
         >

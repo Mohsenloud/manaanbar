@@ -2235,7 +2235,7 @@ export async function testAiConnection(params: {
 export interface AiVoiceRunLogEntry {
   id: string;
   timestamp: string;
-  source: 'telegram_voice' | 'telegram_text' | 'studio_test';
+  source: 'telegram_voice' | 'telegram_photo' | 'telegram_text' | 'studio_test';
   provider: string;
   model: string;
   transcriptionModel?: string;

@@ -1730,15 +1730,18 @@ export const StorageService = {
     }
   },
 
-  async restoreServerBackup(filename: string, modules?: string[]): Promise<{ success: boolean; message?: string; backups?: ServerBackupInfo[] }> {
+  async restoreServerBackup(
+    filename: string,
+    modules?: string[]
+  ): Promise<{ success: boolean; message?: string; warnings?: string[]; reauthRequired?: boolean; backups?: ServerBackupInfo[] }> {
     try {
       const res = await apiFetch('/api/backups/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename, modules }),
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({ success: false, message: 'پاسخ نامعتبر از سرور دریافت شد.' }));
+      if (data.success && !data.reauthRequired) {
         await this.syncFromServer(true, true);
       }
       return data;
@@ -1763,20 +1766,64 @@ export const StorageService = {
     restoreNow: boolean,
     label?: string,
     modules?: string[]
-  ): Promise<{ success: boolean; message?: string; backups?: ServerBackupInfo[] }> {
+  ): Promise<{ success: boolean; message?: string; warnings?: string[]; reauthRequired?: boolean; backups?: ServerBackupInfo[] }> {
     try {
       const res = await apiFetch('/api/backups/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ backupContent: fileContent, restoreNow, label, modules }),
       });
-      const data = await res.json();
-      if (data.success && restoreNow) {
+      const data = await res.json().catch(() => ({ success: false, message: 'پاسخ نامعتبر از سرور دریافت شد.' }));
+      if (data.success && restoreNow && !data.reauthRequired) {
         await this.syncFromServer(true, true);
       }
       return data;
     } catch (e: any) {
       return { success: false, message: e.message || 'خطا در بارگذاری فایل پشتیبان' };
+    }
+  },
+
+  async downloadServerJsonBackup(): Promise<{ success: boolean; message?: string; filename?: string }> {
+    try {
+      const res = await apiFetch('/api/backup', {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        return {
+          success: false,
+          message: errorData?.message || 'خطا در دریافت فایل پشتیبان کامل JSON از سرور.',
+        };
+      }
+
+      let filename = `mana_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const disposition = res.headers.get('content-disposition');
+      if (disposition && disposition.includes('filename=')) {
+        const match = disposition.match(/filename="?([^"]+)"?/);
+        if (match?.[1]) filename = match[1];
+      }
+
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      return {
+        success: true,
+        filename,
+        message: `فایل پشتیبان کامل JSON (${filename}) با اطلاعات کامل کاربران با موفقیت دانلود شد.`,
+      };
+    } catch (e: any) {
+      return {
+        success: false,
+        message: e?.message || 'خطا در ارتباط با سرور برای دانلود فایل پشتیبان JSON.',
+      };
     }
   },
 
@@ -1788,29 +1835,33 @@ export const StorageService = {
     success: boolean;
     message?: string;
     error?: string;
+    sqlSent?: boolean;
+    jsonSent?: boolean;
+    sqlError?: string;
+    jsonError?: string;
   }> {
     try {
-      // 1. اول اطلاعات کلاینت را در سرور ذخیره و همگام می‌کنیم تا دیتابیس سرور حتماً شامل تمام کالاهای جدید باشد
-      try {
-        await this.pushToServer();
-      } catch (pushErr) {
-        console.warn('[Sync Before Telegram Backup]:', pushErr);
+      const isSpecificArchive =
+        typeof optionsOrFilename === 'string'
+          ? Boolean(optionsOrFilename.trim())
+          : Boolean(optionsOrFilename?.filename?.trim());
+
+      // For live backups, sync client changes to server first so Telegram receives the newest authoritative DB state
+      if (!isSpecificArchive) {
+        try {
+          await this.pushToServer();
+        } catch (pushErr) {
+          console.warn('[Sync Before Telegram Backup]:', pushErr);
+        }
       }
 
-      // 2. اسنپ‌شات کامل کلاینت (شامل تمام ۱۷ کالا، فاکتورها، مشتریان و تنظیمات) را استخراج می‌کنیم
-      const clientSnapshot = this.exportAllDataAsObject();
-
-      let payload: any = {
-        clientData: clientSnapshot,
-        products: clientSnapshot.products,
-        customers: clientSnapshot.customers,
-        invoices: clientSnapshot.invoices,
-      };
-
+      const payload: Record<string, any> = {};
       if (typeof optionsOrFilename === 'string') {
-        payload.filename = optionsOrFilename;
+        if (optionsOrFilename.trim()) payload.filename = optionsOrFilename.trim();
       } else if (optionsOrFilename && typeof optionsOrFilename === 'object') {
-        payload = { ...payload, ...optionsOrFilename };
+        if (optionsOrFilename.filename?.trim()) payload.filename = optionsOrFilename.filename.trim();
+        if (optionsOrFilename.botToken?.trim()) payload.botToken = optionsOrFilename.botToken.trim();
+        if (optionsOrFilename.chatId?.trim()) payload.chatId = optionsOrFilename.chatId.trim();
       }
 
       const res = await apiFetch('/api/telegram/send-backup', {
@@ -1818,8 +1869,14 @@ export const StorageService = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json().catch(() => ({}));
-      return data;
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        return {
+          success: false,
+          error: data?.error || data?.message || `خطا در ارسال فایل پشتیبان به تلگرام (کد ${res.status}).`,
+        };
+      }
+      return data || { success: false, error: 'پاسخ خالی از سرور دریافت شد.' };
     } catch (e: any) {
       return {
         success: false,

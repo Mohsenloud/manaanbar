@@ -67,15 +67,18 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
   const [showOptionalNotes, setShowOptionalNotes] = useState<boolean>(() =>
     Boolean(receipt.warehouseNotes)
   );
+  const isTelegramAiSource = receipt.source === 'telegram_voice' || receipt.source === 'telegram_photo';
   const [showVoiceTranscript, setShowVoiceTranscript] = useState<boolean>(
-    () => receipt.source === 'telegram_voice'
+    () => isTelegramAiSource
   );
   const catalogProducts = useMemo(() => StorageService.getProducts(), []);
 
   const isUnmatchedVoiceItem = (item: InboundReceiptItem) =>
     item.matchConfidence === 'unmatched' ||
     item.productId.startsWith('voice-prod-') ||
+    item.productId.startsWith('photo-prod-') ||
     item.productCode === 'NEW-VOICE' ||
+    item.productCode === 'NEW-PHOTO' ||
     !catalogProducts.some((p) => p.id === item.productId);
 
   const handleLinkCatalogProduct = (index: number, selectedProductId: string) => {
@@ -168,7 +171,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
   const totalReceived = items.reduce((sum, i) => sum + i.receivedQuantity, 0);
   const hasDiscrepancy = items.some((i) => i.discrepancy !== 0);
   const discrepancyItemsCount = items.filter((i) => i.discrepancy !== 0).length;
-  const unmatchedCount = receipt.source === 'telegram_voice' ? items.filter(isUnmatchedVoiceItem).length : 0;
+  const unmatchedCount = isTelegramAiSource ? items.filter(isUnmatchedVoiceItem).length : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,11 +202,21 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                     🎙️ ثبت صوتی
                   </span>
                 )}
+                {receipt.source === 'telegram_photo' && (
+                  <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-400/30 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                    📸 عکس فاکتور
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-400 mt-0.5">
                 {receipt.source === 'telegram_voice' ? (
                   <span>
                     فرستنده: <strong className="text-slate-200">{receipt.voiceSender?.firstName || receipt.supplierName || 'کاربر تلگرام'}</strong>
+                  </span>
+                ) : receipt.source === 'telegram_photo' ? (
+                  <span>
+                    فاکتور خرید: <strong className="text-slate-200 font-mono">{toPersianDigits(receipt.purchaseInvoiceNumber)}</strong>
+                    {receipt.voiceSender?.firstName ? ` • فرستنده: ${receipt.voiceSender.firstName}` : ''}
                   </span>
                 ) : (
                   <span>
@@ -229,26 +242,32 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
-          {/* Compact Collapsible Voice Transcription Box (if created from voice) */}
-          {receipt.voiceTranscription && (
-            <div className="bg-sky-50/80 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 rounded-xl p-2.5 text-xs">
+          {/* Compact Collapsible Voice Transcription / OCR Summary Box */}
+          {(receipt.voiceTranscription || receipt.ocrSummary) && (
+            <div className={`${receipt.source === 'telegram_photo' ? 'bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800/70' : 'bg-sky-50/80 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800/70'} border rounded-xl p-2.5 text-xs`}>
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 font-bold text-sky-900 dark:text-sky-200 truncate">
-                  <span>🎙️</span>
-                  <span className="truncate">متن ویس تلگرام: «{receipt.voiceTranscription}»</span>
+                <div className={`flex items-center gap-1.5 font-bold ${receipt.source === 'telegram_photo' ? 'text-indigo-900 dark:text-indigo-200' : 'text-sky-900 dark:text-sky-200'} truncate`}>
+                  <span>{receipt.source === 'telegram_photo' ? '📸' : '🎙️'}</span>
+                  <span className="truncate">
+                    {receipt.source === 'telegram_photo'
+                      ? `خلاصه عکس فاکتور تلگرام: ${receipt.ocrSummary}`
+                      : `متن ویس تلگرام: «${receipt.voiceTranscription}»`}
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowVoiceTranscript(!showVoiceTranscript)}
-                  className="text-[11px] text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 font-bold shrink-0 flex items-center gap-0.5 cursor-pointer"
+                  className={`text-[11px] ${receipt.source === 'telegram_photo' ? 'text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200' : 'text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200'} font-bold shrink-0 flex items-center gap-0.5 cursor-pointer`}
                 >
                   <span>{showVoiceTranscript ? 'بستن' : 'مشاهده کامل'}</span>
                   {showVoiceTranscript ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </button>
               </div>
               {showVoiceTranscript && (
-                <p className="mt-2 text-xs text-sky-950 dark:text-sky-200 bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-sky-100 dark:border-sky-900/50 leading-relaxed">
-                  «{receipt.voiceTranscription}»
+                <p className={`mt-2 text-xs ${receipt.source === 'telegram_photo' ? 'text-indigo-950 dark:text-indigo-200 border-indigo-100 dark:border-indigo-900/50' : 'text-sky-950 dark:text-sky-200 border-sky-100 dark:border-sky-900/50'} bg-white dark:bg-slate-900 p-2.5 rounded-lg border leading-relaxed`}>
+                  {receipt.source === 'telegram_photo'
+                    ? (receipt.notes || receipt.ocrSummary)
+                    : `«${receipt.voiceTranscription}»`}
                 </p>
               )}
             </div>
@@ -320,12 +339,12 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                           <span className="font-bold text-slate-900 dark:text-slate-100 text-xs sm:text-[13px] truncate" title={item.productName}>
                             {item.productName}
                           </span>
-                          {receipt.source === 'telegram_voice' && isUnmatchedVoiceItem(item) && (
+                          {isTelegramAiSource && isUnmatchedVoiceItem(item) && (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[10px] font-bold shrink-0">
                               نیاز به اتصال به انبار
                             </span>
                           )}
-                          {receipt.source === 'telegram_voice' && item.matchConfidence === 'fuzzy' && !isUnmatchedVoiceItem(item) && (
+                          {isTelegramAiSource && item.matchConfidence === 'fuzzy' && !isUnmatchedVoiceItem(item) && (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 text-[10px] font-bold shrink-0">
                               تطبیق مشابه
                             </span>
@@ -371,7 +390,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
                           }
                           return null;
                         })()}
-                        {receipt.source === 'telegram_voice' && (isUnmatchedVoiceItem(item) || item.matchConfidence === 'fuzzy') && catalogProducts.length > 0 && (
+                        {isTelegramAiSource && (isUnmatchedVoiceItem(item) || item.matchConfidence === 'fuzzy') && catalogProducts.length > 0 && (
                           <div className="flex items-center gap-1.5 pt-0.5">
                             <Link2 className="w-3 h-3 text-slate-400 shrink-0" />
                             <select

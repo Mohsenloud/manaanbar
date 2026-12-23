@@ -703,11 +703,197 @@ function computeBackupStats(d: any) {
   };
 }
 
-function prepareRestoredDatabaseState(currentDb: any, targetData: any, selectedModules?: string[]): any {
+const SENSITIVE_SETTING_KEYS_TO_PRESERVE = [
+  'telegramBotToken',
+  'telegramWebhookSecret',
+  'telegramProxyUrl',
+  'telegramApiUrl',
+  'aiApiKey',
+] as const;
+
+interface RestoreMergeMeta {
+  state: any;
+  credentialsPreservedCount: number;
+  preservedAdminFallback: boolean;
+  secretsPreservedKeys: string[];
+  usersWithoutPasswordCount: number;
+}
+
+function reconcileRestoredUsers(
+  currentUsersRaw: any[],
+  incomingUsersRaw: any[]
+): {
+  users: any[];
+  credentialsPreservedCount: number;
+  preservedAdminFallback: boolean;
+  usersWithoutPasswordCount: number;
+} {
+  const currentUsers = Array.isArray(currentUsersRaw) ? currentUsersRaw.filter((u) => u && typeof u === 'object') : [];
+  const incomingUsers = Array.isArray(incomingUsersRaw) ? incomingUsersRaw.filter((u) => u && typeof u === 'object') : [];
+
+  if (incomingUsers.length === 0) {
+    return {
+      users: currentUsers.length > 0 ? currentUsers : DEFAULT_INITIAL_DATA.users,
+      credentialsPreservedCount: currentUsers.length,
+      preservedAdminFallback: currentUsers.length > 0,
+      usersWithoutPasswordCount: 0,
+    };
+  }
+
+  const byId = new Map<string, any>();
+  const byUsername = new Map<string, any>();
+  for (const cu of currentUsers) {
+    const id = String(cu?.id || '').trim();
+    const uname = String(cu?.username || '').trim().toLowerCase();
+    if (id) byId.set(id, cu);
+    if (uname) byUsername.set(uname, cu);
+  }
+
+  let credentialsPreservedCount = 0;
+  let usersWithoutPasswordCount = 0;
+
+  const mergedUsers = incomingUsers.map((u) => {
+    const { hasPassword: _hp, ...cleanUser } = u;
+    const id = String(cleanUser?.id || '').trim();
+    const uname = String(cleanUser?.username || '').trim().toLowerCase();
+    const prev = (id && byId.get(id)) || (uname && byUsername.get(uname)) || null;
+
+    const incomingPass = typeof cleanUser.password === 'string' ? cleanUser.password.trim() : '';
+    const incomingPin = typeof cleanUser.pin === 'string' ? cleanUser.pin.trim() : '';
+    const prevPass = typeof prev?.password === 'string' ? prev.password.trim() : '';
+    const prevPin = typeof prev?.pin === 'string' ? prev.pin.trim() : '';
+
+    let nextPassword = '';
+    let nextPin = '';
+
+    if (incomingPass || incomingPin) {
+      nextPassword = incomingPass
+        ? (isHashedSecret(incomingPass) ? incomingPass : hashSecret(incomingPass))
+        : (isHashedSecret(incomingPin) ? incomingPin : hashSecret(incomingPin));
+      nextPin = incomingPin
+        ? (isHashedSecret(incomingPin) ? incomingPin : hashSecret(incomingPin))
+        : nextPassword;
+    } else if (prevPass || prevPin) {
+      nextPassword = prevPass
+        ? (isHashedSecret(prevPass) ? prevPass : hashSecret(prevPass))
+        : (isHashedSecret(prevPin) ? prevPin : hashSecret(prevPin));
+      nextPin = prevPin
+        ? (isHashedSecret(prevPin) ? prevPin : hashSecret(prevPin))
+        : nextPassword;
+      credentialsPreservedCount += 1;
+    } else {
+      usersWithoutPasswordCount += 1;
+    }
+
+    const role = String(cleanUser.role || 'cashier');
+    const normalizedPerms = normalizeUserPermissionsServer(role, cleanUser.permissions);
+
+    return {
+      ...cleanUser,
+      role,
+      permissions: normalizedPerms,
+      ...(nextPassword ? { password: nextPassword } : {}),
+      ...(nextPin ? { pin: nextPin } : {}),
+    };
+  });
+
+  // Never allow a restore to leave the server with zero active loginable admins
+  const hasLoginableActiveAdmin = mergedUsers.some(
+    (u) => u?.role === 'admin' && u?.isActive !== false && Boolean(u?.password || u?.pin)
+  );
+  let preservedAdminFallback = false;
+  if (!hasLoginableActiveAdmin) {
+    const existingAdmins = currentUsers.filter(
+      (u) => u?.role === 'admin' && u?.isActive !== false && Boolean(u?.password || u?.pin)
+    );
+    if (existingAdmins.length > 0) {
+      const existingIds = new Set(mergedUsers.map((u) => String(u?.id || '').trim()).filter(Boolean));
+      const existingUnames = new Set(mergedUsers.map((u) => String(u?.username || '').trim().toLowerCase()).filter(Boolean));
+      for (const admin of existingAdmins) {
+        const aid = String(admin?.id || '').trim();
+        const auname = String(admin?.username || '').trim().toLowerCase();
+        if (!existingIds.has(aid) && !existingUnames.has(auname)) {
+          mergedUsers.push(admin);
+          existingIds.add(aid);
+          existingUnames.add(auname);
+          preservedAdminFallback = true;
+        }
+      }
+      // If matching admin ID/username existed in mergedUsers but lacked password, restore from existingAdmin above (already handled)
+      // Double check in case an existing admin was marked isActive: false inside a broken backup
+      const stillNoActiveAdmin = !mergedUsers.some(
+        (u) => u?.role === 'admin' && u?.isActive !== false && Boolean(u?.password || u?.pin)
+      );
+      if (stillNoActiveAdmin) {
+        const firstExistingAdmin = existingAdmins[0];
+        const matchIdx = mergedUsers.findIndex(
+          (u) =>
+            String(u?.id || '').trim() === String(firstExistingAdmin?.id || '').trim() ||
+            String(u?.username || '').trim().toLowerCase() === String(firstExistingAdmin?.username || '').trim().toLowerCase()
+        );
+        if (matchIdx >= 0) {
+          mergedUsers[matchIdx] = {
+            ...mergedUsers[matchIdx],
+            role: 'admin',
+            isActive: true,
+            permissions: normalizeUserPermissionsServer('admin', mergedUsers[matchIdx].permissions),
+            password: mergedUsers[matchIdx].password || firstExistingAdmin.password,
+            pin: mergedUsers[matchIdx].pin || firstExistingAdmin.pin,
+          };
+          preservedAdminFallback = true;
+        }
+      }
+    }
+  }
+
+  return {
+    users: mergedUsers,
+    credentialsPreservedCount,
+    preservedAdminFallback,
+    usersWithoutPasswordCount,
+  };
+}
+
+function reconcileRestoredSettings(
+  currentSettings: any,
+  incomingSettings: any,
+  isSelective: boolean
+): { settings: any; secretsPreservedKeys: string[] } {
+  const prev = currentSettings && typeof currentSettings === 'object' ? currentSettings : {};
+  const next = incomingSettings && typeof incomingSettings === 'object' ? incomingSettings : {};
+  const merged: Record<string, any> = {
+    ...DEFAULT_INITIAL_DATA.settings,
+    ...(isSelective ? prev : {}),
+    ...next,
+  };
+
+  const secretsPreservedKeys: string[] = [];
+  for (const key of SENSITIVE_SETTING_KEYS_TO_PRESERVE) {
+    const incomingVal = String(next[key] ?? '').trim();
+    const prevVal = String(prev[key] ?? '').trim();
+    if (!incomingVal && prevVal) {
+      merged[key] = prevVal;
+      secretsPreservedKeys.push(key);
+    }
+  }
+
+  merged.updatedAt = new Date().toISOString();
+  return { settings: merged, secretsPreservedKeys };
+}
+
+function prepareRestoredDatabaseStateWithMeta(
+  currentDb: any,
+  targetData: any,
+  selectedModules?: string[]
+): RestoreMergeMeta {
   const isSelective = Array.isArray(selectedModules) && selectedModules.length > 0;
   const modSet = new Set(selectedModules || []);
 
   const base = isSelective ? { ...currentDb } : { ...DEFAULT_INITIAL_DATA, ...targetData };
+  let credentialsPreservedCount = 0;
+  let preservedAdminFallback = false;
+  let usersWithoutPasswordCount = 0;
+  let secretsPreservedKeys: string[] = [];
 
   if (isSelective) {
     if (modSet.has('products')) {
@@ -734,23 +920,32 @@ function prepareRestoredDatabaseState(currentDb: any, targetData: any, selectedM
       base.savedVehicles = Array.isArray(targetData.savedVehicles) ? targetData.savedVehicles : [];
     }
     if (modSet.has('users') && Array.isArray(targetData.users) && targetData.users.length > 0) {
-      base.users = targetData.users;
+      const reconciled = reconcileRestoredUsers(currentDb?.users, targetData.users);
+      base.users = reconciled.users;
+      credentialsPreservedCount = reconciled.credentialsPreservedCount;
+      preservedAdminFallback = reconciled.preservedAdminFallback;
+      usersWithoutPasswordCount = reconciled.usersWithoutPasswordCount;
     }
     if (modSet.has('settings') && targetData.settings && typeof targetData.settings === 'object') {
-      base.settings = {
-        ...DEFAULT_INITIAL_DATA.settings,
-        ...(currentDb?.settings || {}),
-        ...targetData.settings,
-        updatedAt: new Date().toISOString(),
-      };
+      const reconciledSettings = reconcileRestoredSettings(currentDb?.settings, targetData.settings, true);
+      base.settings = reconciledSettings.settings;
+      secretsPreservedKeys = reconciledSettings.secretsPreservedKeys;
     }
   } else {
+    const reconciled = reconcileRestoredUsers(currentDb?.users, targetData?.users);
+    base.users = reconciled.users;
+    credentialsPreservedCount = reconciled.credentialsPreservedCount;
+    preservedAdminFallback = reconciled.preservedAdminFallback;
+    usersWithoutPasswordCount = reconciled.usersWithoutPasswordCount;
+
     if (targetData.settings && typeof targetData.settings === 'object') {
-      base.settings = {
-        ...DEFAULT_INITIAL_DATA.settings,
-        ...targetData.settings,
-        updatedAt: new Date().toISOString(),
-      };
+      const reconciledSettings = reconcileRestoredSettings(currentDb?.settings, targetData.settings, false);
+      base.settings = reconciledSettings.settings;
+      secretsPreservedKeys = reconciledSettings.secretsPreservedKeys;
+    } else if (currentDb?.settings && typeof currentDb.settings === 'object') {
+      const reconciledSettings = reconcileRestoredSettings(currentDb?.settings, {}, false);
+      base.settings = reconciledSettings.settings;
+      secretsPreservedKeys = reconciledSettings.secretsPreservedKeys;
     }
   }
 
@@ -805,7 +1000,17 @@ function prepareRestoredDatabaseState(currentDb: any, targetData: any, selectedM
   base.revision = Math.max(currentRev, targetRev) + 5;
   base.updatedAt = new Date().toISOString();
 
-  return base;
+  return {
+    state: base,
+    credentialsPreservedCount,
+    preservedAdminFallback,
+    secretsPreservedKeys,
+    usersWithoutPasswordCount,
+  };
+}
+
+function prepareRestoredDatabaseState(currentDb: any, targetData: any, selectedModules?: string[]): any {
+  return prepareRestoredDatabaseStateWithMeta(currentDb, targetData, selectedModules).state;
 }
 
 function pruneOldBackups(maxKeep = 30) {
@@ -5607,26 +5812,30 @@ app.post('/api/backups/restore', requireAdmin, async (req, res) => {
 
     const content = fs.readFileSync(backupFilePath, 'utf-8');
     const parsed = JSON.parse(content);
-    const targetData = parsed.data || parsed;
+    const targetData =
+      parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+        ? parsed.data
+        : parsed;
 
     const validation = validateDatabaseSchema(targetData);
     if (!validation.valid) {
       return res.status(400).json({ success: false, message: `محتوای فایل پشتیبان معتبر نیست: ${validation.error}` });
     }
 
-    const restoreResult = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const restoreMeta = await enqueueDbWrite(async () => {
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
 
       // Safety step: Create a pre-restore backup of the current database before overwriting!
       createBackup('pre-restore', `پشتیبان خودکار اضطراری قبل از بازیابی نسخه ${safeFilename}`, currentDb);
 
-      const finalState = prepareRestoredDatabaseState(currentDb, targetData, selectedModules);
+      const meta = prepareRestoredDatabaseStateWithMeta(currentDb, targetData, selectedModules);
+      const finalState = meta.state;
       if (Array.isArray(finalState.users)) {
         const hashed = ensureUsersPasswordsHashed(finalState.users);
         finalState.users = hashed.users;
       }
 
-      const authUser = (req as AuthenticatedRequest).authUser;
       const actor = (finalState?.users || currentDb?.users || []).find((u: any) => u.id === authUser?.userId);
       appendLogToDbObject(finalState, req, {
         userId: authUser?.userId || 'admin',
@@ -5657,19 +5866,51 @@ app.post('/api/backups/restore', requireAdmin, async (req, res) => {
         }
       }
 
-      return finalState;
+      const liveCallerAfter = (finalState.users || []).find((u: any) => u?.id === authUser?.userId);
+      const reauthRequired = Boolean(
+        authUser?.pwSig &&
+        (!liveCallerAfter || liveCallerAfter.isActive === false || computeSessionFingerprint(liveCallerAfter) !== authUser.pwSig)
+      );
+
+      return { ...meta, reauthRequired };
     });
+
+    const warnings: string[] = [];
+    if (restoreMeta.credentialsPreservedCount > 0) {
+      warnings.push(
+        `رمز عبور ${restoreMeta.credentialsPreservedCount} کاربر در فایل پشتیبان وجود نداشت؛ رمزهای فعلی سرور حفظ شدند.`
+      );
+    }
+    if (restoreMeta.preservedAdminFallback) {
+      warnings.push('برای جلوگیری از قفل شدن دسترسی مدیریت، حساب مدیر فعال فعلی در سیستم حفظ شد.');
+    }
+    if (restoreMeta.usersWithoutPasswordCount > 0) {
+      warnings.push(
+        `${restoreMeta.usersWithoutPasswordCount} کاربر جدید فاقد رمز عبور بودند؛ لطفاً از بخش مدیریت کاربران برای آن‌ها رمز تعیین کنید.`
+      );
+    }
+    if (restoreMeta.secretsPreservedKeys.length > 0) {
+      warnings.push('تنظیمات امنیتی خالی در فایل پشتیبان (مانند توکن تلگرام یا کلید هوش مصنوعی) با مقادیر فعلی سرور حفظ شدند.');
+    }
+    if (restoreMeta.reauthRequired) {
+      warnings.push('اطلاعات ورود حساب فعلی تغییر کرد؛ لطفاً با نام کاربری و رمز عبور نسخه بازیابی‌شده مجدداً وارد شوید.');
+    }
+
+    const baseMessage =
+      selectedModules && selectedModules.length > 0
+        ? 'بخش‌های انتخاب‌شده با موفقیت از نسخه پشتیبان بازیابی شدند.'
+        : 'پایگاه‌داده با موفقیت به نسخه انتخاب‌شده بازگردانی شد.';
+    const finalMessage = warnings.length > 0 ? `${baseMessage} ${warnings.join(' ')}` : baseMessage;
 
     const backups = getBackupsList();
     console.log(`[Backup Engine] Successfully restored database from backup: ${safeFilename}`);
     res.json({
       success: true,
-      message:
-        selectedModules && selectedModules.length > 0
-          ? 'بخش‌های انتخاب‌شده با موفقیت از نسخه پشتیبان بازیابی شدند.'
-          : 'پایگاه‌داده با موفقیت به نسخه انتخاب‌شده بازگردانی شد.',
+      message: finalMessage,
+      warnings,
+      reauthRequired: restoreMeta.reauthRequired,
       restoredFrom: safeFilename,
-      data: sanitizeDbForClient(restoreResult, (req as AuthenticatedRequest).authUser),
+      data: sanitizeDbForClient(restoreMeta.state, authUser),
       backups,
     });
   } catch (error: any) {
@@ -5755,13 +5996,20 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, message: 'قالب فایل پشتیبان JSON معتبر نیست.' });
     }
 
-    const actualData = parsed.data || parsed;
+    const actualData =
+      parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+        ? parsed.data
+        : parsed;
     const validation = validateDatabaseSchema(actualData);
     if (!validation.valid) {
       return res.status(400).json({ success: false, message: `فایل نامعتبر است: ${validation.error}` });
     }
 
-    // Save as imported backup file
+    if (!fs.existsSync(BACKUPS_DIR)) {
+      fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+    }
+
+    // Save as imported backup file atomically
     const timestamp = new Date();
     const pad = (n: number) => n.toString().padStart(2, '0');
     const timeStr = `${timestamp.getFullYear()}-${pad(timestamp.getMonth() + 1)}-${pad(timestamp.getDate())}_${pad(timestamp.getHours())}-${pad(timestamp.getMinutes())}-${pad(timestamp.getSeconds())}`;
@@ -5778,20 +6026,25 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
       data: actualData,
     };
 
-    fs.writeFileSync(targetPath, JSON.stringify(backupEnvelope, null, 2), 'utf-8');
+    const tempPath = `${targetPath}.tmp.${Date.now()}`;
+    fs.writeFileSync(tempPath, JSON.stringify(backupEnvelope, null, 2), 'utf-8');
+    fs.renameSync(tempPath, targetPath);
+
+    const authUser = (req as AuthenticatedRequest).authUser;
+    let restoreMeta: (RestoreMergeMeta & { reauthRequired: boolean }) | null = null;
 
     // If restoreNow was requested
     if (restoreNow) {
-      await enqueueDbWrite(async () => {
-        const { data: currentDb } = await getLatestConvergedDatabase();
+      restoreMeta = await enqueueDbWrite(async () => {
+        const { data: currentDb } = await getLatestConvergedDatabase(true);
         createBackup('pre-restore', 'پشتیبان خودکار قبل از اعمال فایل بارگذاری‌شده', currentDb);
 
-        const finalState = prepareRestoredDatabaseState(currentDb, actualData, selectedModules);
+        const meta = prepareRestoredDatabaseStateWithMeta(currentDb, actualData, selectedModules);
+        const finalState = meta.state;
         if (Array.isArray(finalState.users)) {
           const hashed = ensureUsersPasswordsHashed(finalState.users);
           finalState.users = hashed.users;
         }
-        const authUser = (req as AuthenticatedRequest).authUser;
         const actor = (finalState?.users || currentDb?.users || []).find((u: any) => u.id === authUser?.userId);
         appendLogToDbObject(finalState, req, {
           userId: authUser?.userId || 'admin',
@@ -5806,7 +6059,10 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
           entityType: 'backup',
           entityId: filename,
         });
-        writeDatabase(finalState, false);
+        const ok = writeDatabase(finalState, false);
+        if (!ok) {
+          throw new Error('خطا در ذخیره‌سازی اطلاعات بازیابی‌شده روی سرور.');
+        }
         if (getPostgresStatus().connected) {
           try {
             await saveStateToPostgres(finalState);
@@ -5814,9 +6070,14 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
             console.warn('[PostgreSQL Upload-Restore Sync Notice]:', pgErr.message);
           }
         }
+        const liveCallerAfter = (finalState.users || []).find((u: any) => u?.id === authUser?.userId);
+        const reauthRequired = Boolean(
+          authUser?.pwSig &&
+          (!liveCallerAfter || liveCallerAfter.isActive === false || computeSessionFingerprint(liveCallerAfter) !== authUser.pwSig)
+        );
+        return { ...meta, reauthRequired };
       });
     } else {
-      const authUser = (req as AuthenticatedRequest).authUser;
       await recordServerActivityLog(req, {
         userId: authUser?.userId || 'admin',
         userName: authUser?.username || 'مدیر سیستم',
@@ -5831,16 +6092,45 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
       });
     }
 
+    const warnings: string[] = [];
+    if (restoreMeta) {
+      if (restoreMeta.credentialsPreservedCount > 0) {
+        warnings.push(
+          `رمز عبور ${restoreMeta.credentialsPreservedCount} کاربر در فایل آپلودشده نبود؛ رمزهای فعلی سرور حفظ شدند.`
+        );
+      }
+      if (restoreMeta.preservedAdminFallback) {
+        warnings.push('برای جلوگیری از قفل شدن دسترسی مدیریت، حساب مدیر فعال فعلی در سیستم حفظ شد.');
+      }
+      if (restoreMeta.usersWithoutPasswordCount > 0) {
+        warnings.push(
+          `${restoreMeta.usersWithoutPasswordCount} کاربر جدید فاقد رمز عبور بودند؛ لطفاً از بخش مدیریت کاربران رمز تعیین کنید.`
+        );
+      }
+      if (restoreMeta.secretsPreservedKeys.length > 0) {
+        warnings.push('تنظیمات امنیتی خالی در فایل پشتیبان با مقادیر فعلی سرور حفظ شدند.');
+      }
+      if (restoreMeta.reauthRequired) {
+        warnings.push('اطلاعات ورود حساب فعلی تغییر کرد؛ لطفاً با نام کاربری و رمز عبور نسخه بازیابی‌شده مجدداً وارد شوید.');
+      }
+    }
+
+    const baseMessage = restoreNow
+      ? selectedModules && selectedModules.length > 0
+        ? 'فایل پشتیبان بارگذاری شد و بخش‌های انتخاب‌شده با موفقیت بازیابی گردید.'
+        : 'فایل پشتیبان بارگذاری و کلیه اطلاعات با موفقیت بازیابی شد.'
+      : 'فایل پشتیبان با موفقیت در آرشیو سرور ذخیره شد.';
+    const finalMessage = warnings.length > 0 ? `${baseMessage} ${warnings.join(' ')}` : baseMessage;
+
     const backups = getBackupsList();
     res.json({
       success: true,
-      message: restoreNow
-        ? selectedModules && selectedModules.length > 0
-          ? 'فایل پشتیبان بارگذاری شد و بخش‌های انتخاب‌شده با موفقیت بازیابی گردید.'
-          : 'فایل پشتیبان بارگذاری و کلیه اطلاعات با موفقیت بازیابی شد.'
-        : 'فایل پشتیبان با موفقیت در آرشیو سرور ذخیره شد.',
+      message: finalMessage,
+      warnings,
+      reauthRequired: Boolean(restoreMeta?.reauthRequired),
       filename,
       restored: !!restoreNow,
+      ...(restoreMeta ? { data: sanitizeDbForClient(restoreMeta.state, authUser) } : {}),
       backups,
     });
   } catch (error: any) {
@@ -5848,11 +6138,15 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
   }
 });
 
-// 11. Download live converged backup JSON with full envelope & checksum
+// 11. Download live converged backup JSON with full envelope, hashed credentials & checksum
 app.get('/api/backup', requireAdmin, async (req, res) => {
   try {
     setNoCacheHeaders(res);
-    const { data } = await getLatestConvergedDatabase();
+    const { data } = await getLatestConvergedDatabase(true);
+    const exportData = { ...(data || {}) };
+    if (Array.isArray(exportData.users)) {
+      exportData.users = ensureUsersPasswordsHashed(exportData.users).users;
+    }
     const now = new Date();
     const dateStr = now.toISOString().slice(0, 10);
     const filename = `mana_backup_${dateStr}.json`;
@@ -5861,9 +6155,9 @@ app.get('/api/backup', requireAdmin, async (req, res) => {
       createdAt: now.toISOString(),
       trigger: 'manual',
       label: `نسخه پشتیبان کامل سامانه (${dateStr})`,
-      checksum: computeChecksum(data),
-      stats: computeBackupStats(data),
-      data,
+      checksum: computeChecksum(exportData),
+      stats: computeBackupStats(exportData),
+      data: exportData,
     };
     res.setHeader('Content-disposition', `attachment; filename="${filename}"`);
     res.setHeader('Content-type', 'application/json; charset=utf-8');
@@ -7046,26 +7340,98 @@ interface TelegramCallOptions {
   timeoutMs?: number;
 }
 
+async function serializeFormDataForHttps(
+  formData: FormData
+): Promise<{ contentType: string; body: Buffer }> {
+  const boundary = `----ManaBotForm${crypto.randomBytes(12).toString('hex')}`;
+  const chunks: Buffer[] = [];
+  const escapeDisposition = (v: string) => v.replace(/["\r\n]/g, '_');
+
+  for (const [key, value] of formData.entries()) {
+    chunks.push(Buffer.from(`--${boundary}\r\n`, 'utf-8'));
+    if (typeof value === 'string') {
+      chunks.push(Buffer.from(`Content-Disposition: form-data; name="${escapeDisposition(key)}"\r\n\r\n`, 'utf-8'));
+      chunks.push(Buffer.from(value, 'utf-8'));
+      chunks.push(Buffer.from('\r\n', 'utf-8'));
+    } else {
+      const fileObj = value as Blob & { name?: string };
+      const fname = escapeDisposition(fileObj.name || 'file.bin');
+      const mime = fileObj.type || 'application/octet-stream';
+      const arrBuf = await fileObj.arrayBuffer();
+      chunks.push(
+        Buffer.from(
+          `Content-Disposition: form-data; name="${escapeDisposition(key)}"; filename="${fname}"\r\nContent-Type: ${mime}\r\n\r\n`,
+          'utf-8'
+        )
+      );
+      chunks.push(Buffer.from(arrBuf));
+      chunks.push(Buffer.from('\r\n', 'utf-8'));
+    }
+  }
+  chunks.push(Buffer.from(`--${boundary}--\r\n`, 'utf-8'));
+
+  return {
+    contentType: `multipart/form-data; boundary=${boundary}`,
+    body: Buffer.concat(chunks),
+  };
+}
+
+function formatTelegramErrorMessage(status: number, rawDesc?: string): string {
+  const desc = String(rawDesc || '').trim();
+  const lower = desc.toLowerCase();
+  if (status === 401 || lower.includes('unauthorized')) {
+    return 'توکن ربات تلگرام نامعتبر است (کد ۴۰۱). لطفاً توکن را در تنظیمات تلگرام بررسی فرمایید.';
+  }
+  if (lower.includes('chat not found')) {
+    return 'شناسه چت یا کانال تلگرام (Chat ID) پیدا نشد. لطفاً مطمئن شوید ربات به گروه/کانال اضافه شده و Chat ID صحیح است.';
+  }
+  if (lower.includes('bot was kicked') || lower.includes('bot is not a member')) {
+    return 'ربات از گروه یا کانال تلگرام حذف شده است یا عضو آن نیست.';
+  }
+  if (lower.includes('not enough rights') || lower.includes('have no rights')) {
+    return 'ربات دسترسی ارسال فایل/پیام در این کانال یا گروه را ندارد (لطفاً ربات را ادمین کنید).';
+  }
+  if (status === 413 || lower.includes('file is too big') || lower.includes('request entity too large')) {
+    return 'حجم فایل پشتیبان بیشتر از حد مجاز تلگرام (۵۰ مگابایت) است.';
+  }
+  if (lower.includes('too many requests')) {
+    return 'تعداد درخواست‌ها به تلگرام بیش از حد مجاز است؛ لطفاً چند ثانیه دیگر دوباره تلاش فرمایید.';
+  }
+  return desc || 'ارسال به تلگرام با خطا مواجه شد. لطفاً تنظیمات ربات و دسترسی به چت را بررسی فرمایید.';
+}
+
 /**
  * Fallback HTTPS request using Node's native `https` module with strict IPv4 (`family: 4`)
  * and optional direct Telegram IPv4 (`149.154.167.220`) to bypass Docker Alpine `undici` IPv6 bugs and DNS poisoning.
+ * Supports both JSON and multipart/form-data (`FormData`) uploads.
  */
 function httpsTelegramFallback(
   urlStr: string,
-  options: { method: string; body?: any; timeoutMs: number; directIp?: string }
+  options: {
+    method: string;
+    body?: any;
+    rawBody?: Buffer;
+    contentType?: string;
+    timeoutMs: number;
+    directIp?: string;
+  }
 ): Promise<{ ok: boolean; status: number; data: any }> {
   return new Promise((resolve, reject) => {
     try {
       const parsed = new URL(urlStr);
-      const payloadStr = options.body ? JSON.stringify(options.body) : undefined;
+      const payloadBuf = options.rawBody
+        ? options.rawBody
+        : options.body
+          ? Buffer.from(JSON.stringify(options.body), 'utf-8')
+          : undefined;
       const headers: Record<string, string> = {
         Host: parsed.host,
         Accept: 'application/json',
         Connection: 'close',
       };
-      if (payloadStr) {
-        headers['Content-Type'] = 'application/json';
-        headers['Content-Length'] = String(Buffer.byteLength(payloadStr));
+      if (payloadBuf) {
+        headers['Content-Type'] = options.contentType || 'application/json';
+        headers['Content-Length'] = String(payloadBuf.length);
       }
 
       const reqOptions: https.RequestOptions = {
@@ -7102,8 +7468,8 @@ function httpsTelegramFallback(
         reject(err);
       });
 
-      if (payloadStr) {
-        req.write(payloadStr);
+      if (payloadBuf) {
+        req.write(payloadBuf);
       }
       req.end();
     } catch (err) {
@@ -7134,7 +7500,7 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
 
   const proxyUrl = (options.proxyUrl || serverSettings?.telegramProxyUrl || '').trim();
   const dispatcher = await getTelegramDispatcher(proxyUrl);
-  const timeoutMs = options.timeoutMs || 15000;
+  const timeoutMs = options.timeoutMs || (options.formData ? 60000 : 15000);
   const httpMethod = options.method || (options.body || options.formData ? 'POST' : 'GET');
 
   const url = `${baseUrl}/bot${cleanToken}/${endpoint.replace(/^\/+/, '')}`;
@@ -7157,7 +7523,7 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
 
   try {
     const response = await fetch(url, buildFetchOptions(dispatcher));
-    const data = await response.json();
+    const data = await response.json().catch(() => ({ ok: false, description: `HTTP ${response.status}` }));
     return { ok: response.ok, status: response.status, data };
   } catch (err: any) {
     // 1. If running inside Docker and proxy points to 127.0.0.1 / localhost, automatically retry via host.docker.internal
@@ -7167,7 +7533,7 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
         const dockerDispatcher = await getTelegramDispatcher(dockerHostProxy);
         if (dockerDispatcher) {
           const retryRes = await fetch(url, buildFetchOptions(dockerDispatcher));
-          const retryData = await retryRes.json();
+          const retryData = await retryRes.json().catch(() => ({ ok: false, description: `HTTP ${retryRes.status}` }));
           return { ok: retryRes.ok, status: retryRes.status, data: retryData };
         }
       } catch {
@@ -7175,27 +7541,42 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
       }
     }
 
-    // 2. For non-multipart requests, try Node native `https` with strict IPv4 (`family: 4`)
+    // 2. Fallback to Node native `https` with strict IPv4 (`family: 4`) for BOTH JSON and multipart uploads
     // This resolves the Alpine Linux Docker `undici` IPv6 Happy-Eyeballs `fetch failed` error
-    if (!options.formData && !proxyUrl && baseUrl.startsWith('https://')) {
-      try {
-        return await httpsTelegramFallback(url, {
-          method: httpMethod,
-          body: options.body,
-          timeoutMs: 10000,
-        });
-      } catch {
-        // 3. Try direct official Telegram Bot API IPv4 (149.154.167.220) to bypass poisoned DNS on VPS
-        if (baseUrl.includes('api.telegram.org')) {
-          try {
-            return await httpsTelegramFallback(url, {
-              method: httpMethod,
-              body: options.body,
-              timeoutMs: 10000,
-              directIp: '149.154.167.220',
-            });
-          } catch {
-            // Continue
+    if (!proxyUrl && baseUrl.startsWith('https://')) {
+      let serializedMultipart: { contentType: string; body: Buffer } | null = null;
+      if (options.formData instanceof FormData) {
+        try {
+          serializedMultipart = await serializeFormDataForHttps(options.formData);
+        } catch {
+          serializedMultipart = null;
+        }
+      }
+      const canFallback = !options.formData || Boolean(serializedMultipart);
+      if (canFallback) {
+        try {
+          return await httpsTelegramFallback(url, {
+            method: httpMethod,
+            body: serializedMultipart ? undefined : options.body,
+            rawBody: serializedMultipart?.body,
+            contentType: serializedMultipart?.contentType,
+            timeoutMs,
+          });
+        } catch {
+          // 3. Try direct official Telegram Bot API IPv4 (149.154.167.220) to bypass poisoned DNS on VPS
+          if (baseUrl.includes('api.telegram.org')) {
+            try {
+              return await httpsTelegramFallback(url, {
+                method: httpMethod,
+                body: serializedMultipart ? undefined : options.body,
+                rawBody: serializedMultipart?.body,
+                contentType: serializedMultipart?.contentType,
+                timeoutMs,
+                directIp: '149.154.167.220',
+              });
+            } catch {
+              // Continue
+            }
           }
         }
       }
@@ -7214,7 +7595,7 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
     if (isNetworkError) {
       const detailedMsg = [
         'عدم برقراری ارتباط با سرور تلگرام (fetch failed).',
-        'دسترسی مستقیم سرور به دامنه api.telegram.org به دلیل فیلترینگ دیتاسنتر مسدود است.',
+        'دسترسی مستقیم سرور به دامنه api.telegram.org به دلیل فیلترینگ دیتاسنتر یا تایم‌اوت مسدود است.',
         'راهکار پیشنهادی: در بخش «تنظیمات > تلگرام»، از «ریورس پروکسی» (مانند Cloudflare Worker) یا «پروکسی محلی سیستم» استفاده فرمایید.',
       ].join(' ');
       throw new Error(detailedMsg);
@@ -8706,10 +9087,11 @@ app.post('/api/telegram/send-pdf', async (req, res) => {
   }
 });
 
-// 12.3.5 Send Database Backup JSON to Chat/Channel/Group via Telegram
+// 12.3.5 Send Database Backup (SQL + restorable JSON envelope) to Chat/Channel/Group via Telegram
 app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
+  const MAX_TELEGRAM_DOC_BYTES = 49 * 1024 * 1024;
   try {
-    const { data: dbData } = await getLatestConvergedDatabase();
+    const { data: dbData } = await getLatestConvergedDatabase(true);
     const serverSettings = dbData?.settings || {};
 
     const botToken = sanitizeTelegramBotToken(
@@ -8719,12 +9101,15 @@ app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
       ''
     );
 
-    const chatId = (
+    const chatId = String(
       req.body?.chatId ||
       serverSettings?.telegramChatId ||
       process.env.TELEGRAM_CHAT_ID ||
       ''
     ).trim();
+
+    const apiUrl = serverSettings?.telegramApiUrl;
+    const proxyUrl = serverSettings?.telegramProxyUrl;
 
     const rawRequestedFilename = req.body?.filename;
     const hasSpecificFilename = rawRequestedFilename !== undefined && rawRequestedFilename !== null && rawRequestedFilename !== '';
@@ -8753,8 +9138,10 @@ app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
       });
     }
 
-    // 1. Get authoritative data from specific backup file, or converged database / PostgreSQL
-    let dbPayload: any = null;
+    // 1. Get authoritative raw database payload (unwrap envelope when reading from archive file)
+    let rawDbPayload: any = null;
+    let sourceLabel = 'نسخه پشتیبان زنده پایگاه‌داده';
+    let sourceCreatedAt = new Date().toISOString();
 
     if (specificTarget) {
       if (!fs.existsSync(specificTarget.filePath)) {
@@ -8767,7 +9154,10 @@ app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
         const raw = fs.readFileSync(specificTarget.filePath, 'utf-8');
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          dbPayload = parsed;
+          const isEnvelope = Boolean(parsed.backupVersion && parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data));
+          rawDbPayload = isEnvelope ? parsed.data : parsed;
+          if (isEnvelope && parsed.label) sourceLabel = String(parsed.label);
+          if (isEnvelope && parsed.createdAt) sourceCreatedAt = String(parsed.createdAt);
         }
       } catch (e) {
         console.warn('[Telegram Backup] Failed reading archive file:', e);
@@ -8776,6 +9166,15 @@ app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
           error: 'خطا در خواندن فایل پشتیبان انتخاب‌شده.',
         });
       }
+    }
+
+    if (!rawDbPayload) {
+      rawDbPayload = dbData || (await loadStateFromPostgres()) || readDatabase();
+    }
+
+    const exportData = { ...(rawDbPayload || {}) };
+    if (Array.isArray(exportData.users)) {
+      exportData.users = ensureUsersPasswordsHashed(exportData.users).users;
     }
 
     let sqlScript = '';
@@ -8789,14 +9188,12 @@ app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
         console.warn('[Telegram Backup] Live database dump failed; falling back to SQL generator:', dumpErr?.message || dumpErr);
       }
     }
-
-    if (!dbPayload) {
-      const { data: converged } = await getLatestConvergedDatabase();
-      dbPayload = converged || await loadStateFromPostgres() || dbData || readDatabase();
-    }
-
     if (!sqlScript) {
-      sqlScript = generatePostgresSqlDump(dbPayload);
+      try {
+        sqlScript = generatePostgresSqlDump(exportData);
+      } catch (sqlGenErr: any) {
+        console.warn('[Telegram Backup] SQL dump generator failed:', sqlGenErr?.message || sqlGenErr);
+      }
     }
 
     const tehranNow = getTehranJalaliDateTime();
@@ -8804,104 +9201,145 @@ app.post('/api/telegram/send-backup', requireAdmin, async (req, res) => {
     const jalaliStr = jalaliDate.replace(/\//g, '-');
     const jalaliTime = tehranNow.time.slice(0, 5);
     const timeStr = jalaliTime.replace(':', '-');
-    const safeFilename = `mana_db_backup_${jalaliStr}_${timeStr}.sql`;
 
-    const fileBuffer = Buffer.from(sqlScript, 'utf-8');
-    const fileBlob = new Blob([fileBuffer], { type: 'application/sql' });
+    const stats = computeBackupStats(exportData);
+    const safeLabel = escapeTelegramHtml(sourceLabel);
 
-    const productsCount = Array.isArray(dbPayload?.products) ? dbPayload.products.length : 0;
-    const invoicesCount = Array.isArray(dbPayload?.invoices) ? dbPayload.invoices.length : 0;
-    const customersCount = Array.isArray(dbPayload?.customers) ? dbPayload.customers.length : 0;
-    const sizeKb = Math.round(fileBuffer.length / 1024);
-
-    const caption = [
-      '🗄 <b>نسخه اسکریپت SQL پایگاه‌داده (PostgreSQL - mana_db)</b>',
-      `📅 <b>تاریخ:</b> ${jalaliDate} ساعت ${jalaliTime}`,
-      `📊 <b>آمار اطلاعات:</b> ${productsCount} کالا | ${invoicesCount} فاکتور | ${customersCount} طرف‌حساب`,
-      `💾 <b>حجم فایل:</b> ${sizeKb} کیلوبایت (فرمت استاندارد .sql)`,
-      '⚡ <i>این فایل شامل اسکریپت کامل ساختار DDL و داده‌های DML دیتابیس PostgreSQL است و مستقیماً در دیتابیس یا ابزارهای مدیریت پایگاه‌داده (DBeaver / pgAdmin / psql) قابل اجرا و بازیابی می‌باشد.</i>',
-    ].join('\n');
-
-    const formData = new FormData();
-    formData.append('chat_id', chatId);
-    formData.append('document', fileBlob, safeFilename);
-    formData.append('caption', caption);
-    formData.append('parse_mode', 'HTML');
-
-    let { ok, data: teleData } = await callTelegramApi('sendDocument', {
-      token: botToken,
-      formData,
-    });
-
-    if (!ok && teleData?.description && teleData.description.includes("can't parse entities")) {
-      const fallbackFd = new FormData();
-      fallbackFd.append('chat_id', chatId);
-      fallbackFd.append('document', fileBlob, safeFilename);
-      fallbackFd.append('caption', caption.replace(/<[^>]+>/g, ''));
-      const retryRes = await callTelegramApi('sendDocument', {
+    const sendDocumentWithRetry = async (blob: Blob, filename: string, captionHtml: string) => {
+      const fd = new FormData();
+      fd.append('chat_id', chatId);
+      fd.append('document', blob, filename);
+      fd.append('caption', captionHtml);
+      fd.append('parse_mode', 'HTML');
+      let resp = await callTelegramApi('sendDocument', {
         token: botToken,
-        formData: fallbackFd,
+        apiUrl,
+        proxyUrl,
+        formData: fd,
+        timeoutMs: 60000,
       });
-      ok = retryRes.ok;
-      teleData = retryRes.data;
+      if (!resp.ok && resp.data?.description && String(resp.data.description).includes("can't parse entities")) {
+        const plainFd = new FormData();
+        plainFd.append('chat_id', chatId);
+        plainFd.append('document', blob, filename);
+        plainFd.append('caption', captionHtml.replace(/<[^>]+>/g, ''));
+        resp = await callTelegramApi('sendDocument', {
+          token: botToken,
+          apiUrl,
+          proxyUrl,
+          formData: plainFd,
+          timeoutMs: 60000,
+        });
+      }
+      return resp;
+    };
+
+    let sqlSent = false;
+    let sqlError = '';
+    let sqlResult: any = null;
+    if (sqlScript) {
+      const sqlFilename = `mana_db_backup_${jalaliStr}_${timeStr}.sql`;
+      const sqlBuffer = Buffer.from(sqlScript, 'utf-8');
+      if (sqlBuffer.length > MAX_TELEGRAM_DOC_BYTES) {
+        sqlError = 'حجم فایل SQL بیشتر از سقف مجاز تلگرام (۵۰ مگابایت) است.';
+      } else {
+        const sqlBlob = new Blob([sqlBuffer], { type: 'application/sql' });
+        const sqlSizeKb = Math.max(1, Math.round(sqlBuffer.length / 1024));
+        const sqlCaption = [
+          '🗄 <b>نسخه اسکریپت SQL پایگاه‌داده (PostgreSQL - mana_db)</b>',
+          `🏷 <b>منبع:</b> ${safeLabel}`,
+          `📅 <b>تاریخ:</b> ${escapeTelegramHtml(jalaliDate)} ساعت ${escapeTelegramHtml(jalaliTime)}`,
+          `📊 <b>آمار:</b> ${stats.productsCount} کالا | ${stats.invoicesCount} فاکتور | ${stats.customersCount} طرف‌حساب | ${stats.usersCount} کاربر`,
+          `💾 <b>حجم فایل:</b> ${sqlSizeKb} کیلوبایت (فرمت .sql)`,
+        ].join('\n');
+
+        try {
+          const sqlResp = await sendDocumentWithRetry(sqlBlob, sqlFilename, sqlCaption);
+          if (sqlResp.ok && sqlResp.data?.ok) {
+            sqlSent = true;
+            sqlResult = sqlResp.data.result;
+          } else {
+            sqlError = formatTelegramErrorMessage(sqlResp.status, sqlResp.data?.description);
+            console.error('[Telegram API] send-backup SQL failed:', sqlResp.data);
+          }
+        } catch (err: any) {
+          sqlError = err?.message || 'خطا در ارسال فایل SQL به تلگرام.';
+          console.error('[Telegram API] send-backup SQL exception:', err);
+        }
+      }
+    } else {
+      sqlError = 'امکان تولید اسکریپت SQL وجود نداشت.';
     }
 
-    if (!ok || !teleData?.ok) {
-      console.error('[Telegram API] send-backup SQL failed:', teleData);
+    // 2. Always attempt to send standard restorable JSON envelope (with hashed user passwords intact)
+    let jsonSent = false;
+    let jsonError = '';
+    let jsonResult: any = null;
+    const backupEnvelope = {
+      backupVersion: 1,
+      createdAt: sourceCreatedAt,
+      trigger: specificTarget ? 'manual' : 'manual',
+      label: sourceLabel,
+      checksum: computeChecksum(exportData),
+      stats,
+      data: exportData,
+    };
+    const jsonBuffer = Buffer.from(JSON.stringify(backupEnvelope, null, 2), 'utf-8');
+    if (jsonBuffer.length > MAX_TELEGRAM_DOC_BYTES) {
+      jsonError = 'حجم فایل JSON بیشتر از سقف مجاز تلگرام (۵۰ مگابایت) است.';
+    } else {
+      const jsonFilename = `mana_db_backup_${jalaliStr}_${timeStr}.json`;
+      const jsonBlob = new Blob([jsonBuffer], { type: 'application/json' });
+      const jsonSizeKb = Math.max(1, Math.round(jsonBuffer.length / 1024));
+      const jsonCaption = [
+        '📦 <b>نسخه کامل و قابل بازیابی سامانه (فرمت JSON)</b>',
+        `🏷 <b>منبع:</b> ${safeLabel}`,
+        `📅 <b>تاریخ:</b> ${escapeTelegramHtml(jalaliDate)} ساعت ${escapeTelegramHtml(jalaliTime)}`,
+        `📊 <b>آمار:</b> ${stats.productsCount} کالا | ${stats.invoicesCount} فاکتور | ${stats.customersCount} طرف‌حساب | ${stats.usersCount} کاربر`,
+        `💾 <b>حجم فایل:</b> ${jsonSizeKb} کیلوبایت (شامل اطلاعات کامل کاربران)`,
+        '🔄 <i>مستقیماً از بخش «پشتیبان‌گیری > بارگذاری و بازیابی از فایل» قابل بازیابی روی سرور پشتیبان است.</i>',
+      ].join('\n');
+
+      try {
+        const jsonResp = await sendDocumentWithRetry(jsonBlob, jsonFilename, jsonCaption);
+        if (jsonResp.ok && jsonResp.data?.ok) {
+          jsonSent = true;
+          jsonResult = jsonResp.data.result;
+        } else {
+          jsonError = formatTelegramErrorMessage(jsonResp.status, jsonResp.data?.description);
+          console.error('[Telegram API] send-backup JSON failed:', jsonResp.data);
+        }
+      } catch (err: any) {
+        jsonError = err?.message || 'خطا در ارسال فایل JSON به تلگرام.';
+        console.error('[Telegram API] send-backup JSON exception:', err);
+      }
+    }
+
+    if (!sqlSent && !jsonSent) {
       return res.status(400).json({
         success: false,
-        error: teleData?.description || 'ارسال فایل SQL به تلگرام با خطا مواجه شد. لطفاً دسترسی ربات به این چت را بررسی فرمایید.',
+        error: jsonError || sqlError || 'ارسال فایل پشتیبان به تلگرام با خطا مواجه شد.',
+        sqlError,
+        jsonError,
       });
     }
 
-    // 3. Also generate and send JSON backup file (علاوه بر فایل sql، فایل json را نیز قرار بده)
-    const jsonStr = JSON.stringify(dbPayload, null, 2);
-    const jsonSafeFilename = `mana_db_backup_${jalaliStr}_${timeStr}.json`;
-    const jsonBuffer = Buffer.from(jsonStr, 'utf-8');
-    const jsonBlob = new Blob([jsonBuffer], { type: 'application/json' });
-    const jsonSizeKb = Math.round(jsonBuffer.length / 1024);
-
-    const jsonCaption = [
-      '📦 <b>نسخه کامل داده‌های سامانه (فرمت استاندارد JSON)</b>',
-      `📅 <b>تاریخ:</b> ${jalaliDate} ساعت ${jalaliTime}`,
-      `📊 <b>آمار اطلاعات:</b> ${productsCount} کالا | ${invoicesCount} فاکتور | ${customersCount} طرف‌حساب`,
-      `💾 <b>حجم فایل:</b> ${jsonSizeKb} کیلوبایت (فرمت استاندارد .json)`,
-      '🔄 <i>این فایل حاوی کل داده‌های سیستم بوده و مستقیماً از بخش «مدیریت پشتیبان‌ها > بازیابی فایل JSON» قابل بازیابی و بارگذاری مجدد در برنامه می‌باشد.</i>',
-    ].join('\n');
-
-    const jsonFormData = new FormData();
-    jsonFormData.append('chat_id', chatId);
-    jsonFormData.append('document', jsonBlob, jsonSafeFilename);
-    jsonFormData.append('caption', jsonCaption);
-    jsonFormData.append('parse_mode', 'HTML');
-
-    let { ok: jsonOk, data: jsonTeleData } = await callTelegramApi('sendDocument', {
-      token: botToken,
-      formData: jsonFormData,
-    });
-
-    if (!jsonOk && jsonTeleData?.description && jsonTeleData.description.includes("can't parse entities")) {
-      const fallbackJsonFd = new FormData();
-      fallbackJsonFd.append('chat_id', chatId);
-      fallbackJsonFd.append('document', jsonBlob, jsonSafeFilename);
-      fallbackJsonFd.append('caption', jsonCaption.replace(/<[^>]+>/g, ''));
-      const jsonRetryRes = await callTelegramApi('sendDocument', {
-        token: botToken,
-        formData: fallbackJsonFd,
-      });
-      jsonOk = jsonRetryRes.ok;
-      jsonTeleData = jsonRetryRes.data;
-    }
-
-    if (!jsonOk || !jsonTeleData?.ok) {
-      console.warn('[Telegram API] send-backup JSON failed:', jsonTeleData);
-    }
+    const message =
+      sqlSent && jsonSent
+        ? 'نسخه‌های پشتیبان پایگاه‌داده (هر دو فایل SQL و JSON قابل بازیابی) با موفقیت به تلگرام ارسال شدند.'
+        : jsonSent
+          ? `فایل پشتیبان JSON با موفقیت به تلگرام ارسال شد (ارسال SQL انجام نشد: ${sqlError}).`
+          : `فایل پشتیبان SQL با موفقیت به تلگرام ارسال شد (ارسال JSON انجام نشد: ${jsonError}).`;
 
     return res.json({
       success: true,
-      message: `نسخه‌های پشتیبان پایگاه‌داده (شامل هر دو فایل SQL و JSON) با موفقیت به تلگرام ثبت‌شده در سیستم ارسال گردیدند.`,
-      result: teleData.result,
-      jsonResult: jsonTeleData?.result,
+      message,
+      sqlSent,
+      jsonSent,
+      sqlError: sqlSent ? undefined : sqlError,
+      jsonError: jsonSent ? undefined : jsonError,
+      result: sqlResult || jsonResult,
+      jsonResult,
     });
   } catch (err: any) {
     console.error('[Telegram API] send-backup exception:', err);
@@ -8955,12 +9393,13 @@ function getJalaliDateStr(date: Date = new Date()): string {
 const GEMINI_DEFAULT_EXTRACTION_MODEL = 'gemini-4-hydrogen';
 const GEMINI_TRANSCRIPTION_MODEL = 'gemini-3.5-transcribe';
 const MAX_VOICE_AUDIO_BYTES = 15 * 1024 * 1024; // 15MB safety cap
+const MAX_INVOICE_MEDIA_BYTES = 10 * 1024 * 1024; // 10MB safety cap for invoice photo/PDF
 const VOICE_DEDUP_TTL_MS = 10 * 60 * 1000; // 10 minutes deduplication window
 
 interface AiVoiceRunLog {
   id: string;
   timestamp: string;
-  source: 'telegram_voice' | 'telegram_text' | 'studio_test';
+  source: 'telegram_voice' | 'telegram_photo' | 'telegram_text' | 'studio_test';
   provider: string;
   model: string;
   transcriptionModel?: string;
@@ -10081,6 +10520,271 @@ async function processVoiceWithAI(
   };
 }
 
+const INVOICE_PHOTO_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    supplierName: {
+      type: 'string',
+      description: 'نام فروشنده، شرکت یا تامین‌کننده درج‌شده در بالای فاکتور خرید (در صورت نبود، رشته خالی)',
+    },
+    invoiceNumber: {
+      type: 'string',
+      description: 'شماره فاکتور یا شماره پیش‌فاکتور/حواله (با ارقام انگلیسی؛ در صورت نبود، رشته خالی)',
+    },
+    invoiceDate: {
+      type: 'string',
+      description: 'تاریخ فاکتور به صورت شمسی YYYY/MM/DD (در صورت نبود، رشته خالی)',
+    },
+    summary: {
+      type: 'string',
+      description: 'خلاصه بسیار کوتاه فارسی از فاکتور خرید خوانده‌شده',
+    },
+    totalAmount: {
+      type: 'number',
+      description: 'جمع کل فاکتور به عدد (در صورت نبود، ۰)',
+    },
+    items: {
+      type: 'array',
+      description: 'تمامی ردیف‌های کالای درج‌شده در جدول فاکتور خرید',
+      items: {
+        type: 'object',
+        properties: {
+          productName: { type: 'string', description: 'شرح یا نام دقیق کالا به فارسی' },
+          quantity: { type: 'number', description: 'تعداد یا مقدار عددی کالا (بزرگ‌تر از صفر)' },
+          unit: { type: 'string', description: 'واحد شمارش (عدد، پاکت، کیسه، شاخه، متر، کیلوگرم، کارتن، بسته و...)' },
+          unitPrice: { type: 'number', description: 'قیمت واحد کالا در صورت درج شدن روی فاکتور؛ در غیر این صورت ۰' },
+          matchedProductId: { type: 'string', description: 'شناسه دقیق id از لیست مرجع انبار در صورت تطبیق قطعی یا بسیار نزدیک؛ وگرنه رشته خالی' },
+          notes: { type: 'string', description: 'توضیح کوتاه ردیف مانند سایز، برند یا رنگ در صورت وجود' },
+        },
+        required: ['productName', 'quantity', 'unit'],
+      },
+    },
+  },
+  required: ['supplierName', 'invoiceNumber', 'summary', 'items'],
+} as const;
+
+async function processInvoicePhotoWithAI(
+  options: {
+    mediaBuffer: Buffer;
+    mimeType: string;
+    captionHint?: string;
+  },
+  settings: any,
+  existingProducts: any[]
+): Promise<{
+  summary: string;
+  supplierName: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  totalAmount: number;
+  items: Array<{
+    productName: string;
+    quantity: number;
+    unit: string;
+    unitPrice: number;
+    notes?: string;
+    matchedProductId?: string;
+    matchedProductName?: string;
+    matchedProductCode?: string;
+    matchConfidence: 'exact' | 'fuzzy' | 'unmatched';
+  }>;
+  engineUsed: string;
+  durationMs: number;
+  rawJson?: any;
+}> {
+  const startedAt = Date.now();
+  const provider = settings?.aiProvider || 'gemini';
+  const apiKey = String(settings?.aiApiKey || (provider === 'gemini' ? process.env.GEMINI_API_KEY : '') || '').trim();
+  const baseUrl = String(settings?.aiBaseUrl || '').trim();
+  const autoMatchEnabled = settings?.aiVoiceAutoMatchProducts !== false;
+  const customPrompt = String(settings?.aiCustomPrompt || '').trim();
+  const captionHint = String(options.captionHint || '').trim();
+  const rawMime = String(options.mimeType || 'image/jpeg').toLowerCase().trim();
+  const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const isPdfDoc = normalizedMime === 'application/pdf';
+  const base64Media = options.mediaBuffer.toString('base64');
+
+  const compactCatalog = autoMatchEnabled
+    ? existingProducts.slice(0, 180).map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        code: p.code || '',
+        unit: p.unit || 'عدد',
+      }))
+    : [];
+
+  const systemInstruction = [
+    'تو متخصص دقیق خواندن (OCR) فاکتورهای خرید فارسی چاپی و دست‌نویس و تبدیل آن به حواله ورود کالا به انبار هستی.',
+    'تمامی ردیف‌های کالا، تعداد، واحد شمارش، قیمت واحد، نام تامین‌کننده، شماره فاکتور و تاریخ را با دقت کامل استخراج کن.',
+    'قوانین مهم:',
+    '۱. اعداد فارسی و عربی را به عدد لاتین تبدیل کن. جداکننده هزارگان را حذف کن.',
+    '۲. فقط اقلام واقعی جدول فاکتور را برگردان؛ ردیف‌های جمع کل، تخفیف، مالیات، حمل و توضیح پایانی را به عنوان کالا اضافه نکن.',
+    '۳. اگر واحدی روی فاکتور مشخص نیست، از واحد کالای مرجع یا «عدد» استفاده کن.',
+    '۴. اگر روی فاکتور دست‌نویس بخشی کمی ناخوانا بود، بهترین خوانش محتمل را بنویس و در notes اشاره کن.',
+    autoMatchEnabled
+      ? '۵. اگر نام هر کالا با یکی از کالاهای لیست مرجع انبار تطبیق قطعی یا بسیار نزدیک دارد، id آن را در matchedProductId قرار بده؛ در غیر این صورت رشته خالی بگذار.'
+      : '۵. تطبیق خودکار غیرفعال است؛ matchedProductId را رشته خالی بگذار.',
+    customPrompt ? `۶. واژگان و دستورالعمل اختصاصی فروشگاه:\n${customPrompt}` : '',
+    autoMatchEnabled && compactCatalog.length > 0
+      ? `لیست کالاهای مرجع انبار (${compactCatalog.length} قلم):\n${JSON.stringify(compactCatalog)}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const userPrompt = captionHint
+    ? `این ${isPdfDoc ? 'فایل PDF' : 'تصویر'} مربوط به یک فاکتور خرید است. توضیح/کپشن فرستنده: «${captionHint}». تمامی اقلام، مقادیر و مشخصات فاکتور را دقیق استخراج کن.`
+    : `این ${isPdfDoc ? 'فایل PDF' : 'تصویر'} مربوط به یک فاکتور خرید است. تمامی اقلام، مقادیر، قیمت‌ها و مشخصات فاکتور را دقیق در قالب JSON استخراج کن.`;
+
+  let parsed: any = null;
+  let engineUsed = '';
+
+  if (provider === 'gemini') {
+    if (!apiKey) {
+      throw new Error('کلید Gemini API در تنظیمات یا متغیر محیطی GEMINI_API_KEY یافت نشد.');
+    }
+    const aiClient = createGeminiClient(apiKey);
+    const extractionModel = resolveGeminiExtractionModel(settings?.aiModel);
+    engineUsed = `gemini:${extractionModel}`;
+
+    const mediaBlock = isPdfDoc
+      ? { type: 'document' as const, mime_type: 'application/pdf', data: base64Media }
+      : { type: 'image' as const, mime_type: normalizedMime, data: base64Media };
+
+    const interaction = await withAiRetry(() =>
+      aiClient.interactions.create({
+        model: extractionModel,
+        input: [
+          mediaBlock,
+          { type: 'text', text: userPrompt },
+        ],
+        system_instruction: systemInstruction,
+        generation_config: supportsThinkingConfig(extractionModel)
+          ? { thinking_level: 'low' }
+          : undefined,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: INVOICE_PHOTO_JSON_SCHEMA,
+        },
+        store: false,
+      })
+    );
+
+    parsed = parseJsonSafely(interaction.output_text || '{}');
+  } else if (provider === 'openai' || provider === 'custom') {
+    if (isPdfDoc) {
+      throw new Error('پردازش مستقیم فایل PDF فاکتور در این ارائه‌دهنده پشتیبانی نمی‌شود؛ لطفاً عکس فاکتور یا Gemini را انتخاب کنید.');
+    }
+    const rawModel = String(settings?.aiModel || '').trim();
+    const chatModel = rawModel && !rawModel.toLowerCase().includes('whisper')
+      ? rawModel
+      : (provider === 'openai' ? 'gpt-4o-mini' : 'custom-model');
+    engineUsed = `${provider}:${chatModel}`;
+
+    const chatUrl = await assertSafeOutboundUrlResolved(
+      baseUrl ? `${baseUrl.replace(/\/$/, '')}/chat/completions` : 'https://api.openai.com/v1/chat/completions',
+      { allowLocalProxy: false }
+    );
+
+    const chatRes = await withAiRetry(() =>
+      fetch(chatUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: chatModel,
+          messages: [
+            {
+              role: 'system',
+              content:
+                systemInstruction +
+                '\n\nفقط و فقط یک آبجکت JSON خالص با کلیدهای supplierName, invoiceNumber, invoiceDate, summary, totalAmount, items (شامل productName, quantity, unit, unitPrice, matchedProductId, notes) بازگردان.',
+            },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: userPrompt },
+                {
+                  type: 'image_url',
+                  image_url: { url: `data:${normalizedMime};base64,${base64Media}` },
+                },
+              ],
+            },
+          ],
+          response_format: { type: 'json_object' },
+        }),
+        signal: AbortSignal.timeout(45000),
+      })
+    );
+
+    const chatData = await chatRes.json().catch(() => ({}));
+    if (!chatRes.ok) {
+      throw new Error(`خطا در تحلیل تصویر فاکتور: ${chatData?.error?.message || chatRes.statusText}`);
+    }
+    parsed = parseJsonSafely(chatData?.choices?.[0]?.message?.content || '{}');
+  } else {
+    throw new Error(`ارائه‌دهنده هوش مصنوعی «${provider}» پشتیبانی نمی‌شود.`);
+  }
+
+  const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+  const normalizedItems = rawItems
+    .map((raw: any) => {
+      const productName = String(raw?.productName || '').trim();
+      const qtyNum = Number(toAsciiDigits(String(raw?.quantity ?? '0')).replace(/[^\d.]/g, ''));
+      if (!productName || !Number.isFinite(qtyNum) || qtyNum <= 0) return null;
+
+      const rawPrice = Number(toAsciiDigits(String(raw?.unitPrice ?? '0')).replace(/[^\d.]/g, ''));
+      const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? Math.round(rawPrice) : 0;
+
+      const { product: matched, confidence } = matchItemToCatalogProduct(
+        { productName, matchedProductId: raw?.matchedProductId },
+        existingProducts,
+        autoMatchEnabled
+      );
+
+      return {
+        productName: matched ? matched.name : productName,
+        quantity: Math.round(qtyNum * 1000) / 1000,
+        unit: normalizeUnitPersian(raw?.unit || matched?.unit || 'عدد'),
+        unitPrice,
+        notes: String(raw?.notes || '').trim() || undefined,
+        matchedProductId: matched ? matched.id : undefined,
+        matchedProductName: matched ? matched.name : undefined,
+        matchedProductCode: matched ? matched.code : undefined,
+        matchConfidence: confidence,
+      };
+    })
+    .filter(Boolean) as Array<{
+      productName: string;
+      quantity: number;
+      unit: string;
+      unitPrice: number;
+      notes?: string;
+      matchedProductId?: string;
+      matchedProductName?: string;
+      matchedProductCode?: string;
+      matchConfidence: 'exact' | 'fuzzy' | 'unmatched';
+    }>;
+
+  const rawTotal = Number(toAsciiDigits(String(parsed?.totalAmount ?? '0')).replace(/[^\d.]/g, ''));
+  const totalAmount = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
+
+  return {
+    summary: String(parsed?.summary || '').trim(),
+    supplierName: String(parsed?.supplierName || '').trim(),
+    invoiceNumber: toAsciiDigits(String(parsed?.invoiceNumber || '')).trim(),
+    invoiceDate: toAsciiDigits(String(parsed?.invoiceDate || '')).trim(),
+    totalAmount,
+    items: normalizedItems,
+    engineUsed,
+    durationMs: Date.now() - startedAt,
+    rawJson: parsed,
+  };
+}
+
 // 12.4.2 Direct Voice / Text Analysis (for Live Test Studio in UI or direct audio upload)
 app.post('/api/ai/process-voice', requireAdminOrInventory, async (req, res) => {
   const startedAt = Date.now();
@@ -10254,6 +10958,9 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       const welcomeText = [
         '👋 <b>دستیار هوشمند ورود کالا به انبار</b>',
         '',
+        '📸 <b>ثبت با عکس فاکتور خرید (جدید):</b>',
+        'عکس یا فایل PDF فاکتور خرید را مستقیم در همین گروه ارسال کنید تا اقلام به‌صورت خودکار استخراج و حواله ورود کالا ثبت شود.',
+        '',
         '🎙️ <b>ثبت با پیام صوتی (Voice):</b>',
         'کافیست ویس ورود کالا را بفرستید؛ مثلاً:',
         '<i>«سلام، امروز ۲۰ پاکت سیمان تیپ ۲ و ۵ شاخه لوله پلیکا از آقای رضایی وارد کارگاه شد.»</i>',
@@ -10271,14 +10978,21 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       return;
     }
 
-    // 3. Determine if message is inbound audio or /in text command
+    // 3. Determine if message is inbound audio, purchase invoice photo/document, or /in text command
     const isVoice = Boolean(message.voice);
     const isAudio = Boolean(message.audio);
-    const isDocumentAudio = Boolean(message.document && String(message.document.mime_type || '').startsWith('audio/'));
+    const docMime = String(message.document?.mime_type || '').toLowerCase().trim();
+    const isDocumentAudio = Boolean(message.document && docMime.startsWith('audio/'));
+    const isPhoto = Array.isArray(message.photo) && message.photo.length > 0;
+    const isInvoiceDoc = Boolean(
+      message.document &&
+      /^(image\/(jpeg|jpg|png|webp|heic|heif)|application\/pdf)$/i.test(docMime)
+    );
+    const isPhotoInbound = isPhoto || isInvoiceDoc;
     const textInboundMatch = rawText.match(/^\/(?:in|ورود)\s+([\s\S]+)/i);
     const isTextInbound = Boolean(textInboundMatch);
 
-    if (!isVoice && !isAudio && !isDocumentAudio && !isTextInbound) {
+    if (!isVoice && !isAudio && !isDocumentAudio && !isPhotoInbound && !isTextInbound) {
       return;
     }
 
@@ -10289,7 +11003,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         body: {
           chat_id: chatId,
           reply_to_message_id: message.message_id,
-          text: '⏸️ قابلیت ثبت ورود کالا از طریق دستیار صوتی در تنظیمات سیستم غیرفعال است.',
+          text: '⏸️ قابلیت ثبت هوشمند ورود کالا در تنظیمات سیستم غیرفعال است.',
           parse_mode: 'HTML',
         },
       });
@@ -10320,7 +11034,9 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
     }
 
     // 5. Deduplication guard against Telegram webhook retries
+    const bestPhoto = isPhoto ? message.photo[message.photo.length - 1] : null;
     const fileUniqueId =
+      bestPhoto?.file_unique_id ||
       message.voice?.file_unique_id ||
       message.audio?.file_unique_id ||
       message.document?.file_unique_id ||
@@ -10337,19 +11053,320 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
     }
 
     // 6. Send single live status message (we will edit this same message upon completion or error)
+    const ackText = isPhotoInbound
+      ? '📸 <b>تصویر فاکتور خرید دریافت شد.</b>\nدر حال خواندن اقلام و تطبیق با انبار توسط هوش مصنوعی...'
+      : isTextInbound
+      ? '🤖 <b>پیام ورود کالا دریافت شد.</b>\nدر حال تحلیل هوشمند و تطبیق اقلام با انبار...'
+      : '🎙️ <b>ویس شما دریافت شد.</b>\nدر حال رونویسی فارسی و استخراج اقلام ورودی به انبار...';
+
     const ackRes = await callTelegramApi('sendMessage', {
       token: botToken,
       body: {
         chat_id: chatId,
         reply_to_message_id: message.message_id,
-        text: isTextInbound
-          ? '🤖 <b>پیام ورود کالا دریافت شد.</b>\nدر حال تحلیل هوشمند و تطبیق اقلام با انبار...'
-          : '🎙️ <b>ویس شما دریافت شد.</b>\nدر حال رونویسی فارسی و استخراج اقلام ورودی به انبار...',
+        text: ackText,
         parse_mode: 'HTML',
       },
     });
     statusMsgId = ackRes?.data?.result?.message_id;
 
+    // Shared Telegram media downloader with strict SSRF, file_path, MIME and size checks
+    const downloadTelegramMedia = async (
+      fileId: string,
+      reportedSize: number,
+      maxBytes: number,
+      label: string
+    ): Promise<Buffer> => {
+      if (!fileId) {
+        throw new Error(`شناسه ${label} در پیام تلگرام یافت نشد.`);
+      }
+      if (reportedSize > maxBytes) {
+        throw new Error(`حجم ${label} بیش از حد مجاز (${Math.round(maxBytes / (1024 * 1024))} مگابایت) است.`);
+      }
+      const { ok: fileOk, data: fileInfo } = await callTelegramApi(`getFile?file_id=${encodeURIComponent(fileId)}`, {
+        token: botToken,
+      });
+      const remotePath = String(fileInfo?.result?.file_path || '').trim();
+      if (!fileOk || !remotePath || !/^[a-zA-Z0-9._\/-]+$/.test(remotePath) || remotePath.includes('..')) {
+        throw new Error(`امکان دریافت آدرس معتبر ${label} از سرور تلگرام وجود نداشت.`);
+      }
+      const rawTgBaseUrl = String(settings.telegramApiUrl || process.env.TELEGRAM_API_URL || 'https://api.telegram.org')
+        .trim()
+        .replace(/\/+$/, '');
+      const tgBaseUrl = (await assertSafeOutboundUrlResolved(rawTgBaseUrl, { allowLocalProxy: false })).replace(/\/+$/, '');
+      const downloadUrl = `${tgBaseUrl}/file/bot${sanitizeTelegramBotToken(botToken)}/${remotePath}`;
+      const dispatcher = await getTelegramDispatcher(settings.telegramProxyUrl);
+
+      const mediaRes = await fetch(downloadUrl, {
+        ...(dispatcher ? ({ dispatcher } as any) : {}),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!mediaRes.ok) {
+        throw new Error(`خطا در دانلود ${label} از تلگرام (کد ${mediaRes.status}).`);
+      }
+      const buf = Buffer.from(await mediaRes.arrayBuffer());
+      if (buf.length === 0) {
+        throw new Error(`${label} دانلودشده خالی بود.`);
+      }
+      if (buf.length > maxBytes) {
+        throw new Error(`حجم ${label} بیش از ${Math.round(maxBytes / (1024 * 1024))} مگابایت است.`);
+      }
+      return buf;
+    };
+
+    const tehranNow = getTehranJalaliDateTime();
+    const nowJalali = tehranNow.dateOnly;
+    const nowTime = tehranNow.time.slice(0, 5);
+    const productsList = Array.isArray(dbData?.products) ? dbData.products : [];
+
+    // BRANCH A: Purchase Invoice Photo / Image Document / PDF
+    if (isPhotoInbound) {
+      const fileId = bestPhoto?.file_id || message.document?.file_id;
+      const reportedSize = Number(bestPhoto?.file_size || message.document?.file_size || 0);
+      const mediaMime = isPhoto ? 'image/jpeg' : (docMime || 'image/jpeg');
+
+      const mediaBuffer = await downloadTelegramMedia(
+        fileId,
+        reportedSize,
+        MAX_INVOICE_MEDIA_BYTES,
+        'تصویر فاکتور'
+      );
+
+      const photoResult = await processInvoicePhotoWithAI(
+        {
+          mediaBuffer,
+          mimeType: mediaMime,
+          captionHint: captionHint || undefined,
+        },
+        settings,
+        productsList
+      );
+
+      if (!photoResult.items || photoResult.items.length === 0) {
+        recordAiVoiceLog({
+          source: 'telegram_photo',
+          provider: settings?.aiProvider || 'gemini',
+          model: photoResult.engineUsed,
+          durationMs: Date.now() - webhookStartedAt,
+          status: 'error',
+          itemCount: 0,
+          matchedCount: 0,
+          sender: senderLabel,
+          transcriptPreview: (photoResult.summary || captionHint || 'تصویر فاکتور').slice(0, 120),
+          error: 'هیچ ردیف کالایی در تصویر فاکتور تشخیص داده نشد',
+        });
+
+        await updateOrSendTelegramReply(
+          botToken,
+          chatId,
+          message.message_id,
+          statusMsgId,
+          [
+            '⚠️ <b>هیچ قلم کالایی در تصویر ارسالی تشخیص داده نشد.</b>',
+            photoResult.summary ? `\n📝 <i>${escapeTelegramHtml(photoResult.summary)}</i>` : '',
+            '',
+            '💡 لطفاً عکسی واضح‌تر، با نور مناسب و به‌صورت مستقیم از جدول فاکتور خرید ارسال کنید.',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        );
+        return;
+      }
+
+      const receiptCode = `REC-PH-${Date.now().toString().slice(-5)}`;
+      const inboundItems = photoResult.items.map((it, idx) => {
+        const matched = it.matchedProductId
+          ? productsList.find((p: any) => p && p.id === it.matchedProductId)
+          : null;
+        const catalogPrice = matched ? Number(matched.buyPrice || matched.purchasePrice || 0) : 0;
+
+        return {
+          id: `item-${Date.now()}-${idx}`,
+          productId: matched ? matched.id : `photo-prod-${Date.now()}-${idx}`,
+          productName: matched ? matched.name : it.productName,
+          productCode: matched ? (matched.code || `PH-${idx + 1}`) : 'NEW-PHOTO',
+          unit: it.unit || matched?.unit || 'عدد',
+          expectedQuantity: Number(it.quantity) || 1,
+          receivedQuantity: Number(it.quantity) || 1,
+          discrepancy: 0,
+          discrepancyReason: it.notes || '',
+          buyPrice: it.unitPrice > 0 ? it.unitPrice : catalogPrice,
+          matchConfidence: it.matchConfidence,
+        };
+      });
+
+      const allMatched = inboundItems.every((it) => it.matchConfidence !== 'unmatched');
+      const autoConfirmAllowed = settings.aiVoiceRequireAdminApproval === false && allMatched;
+      const summaryText =
+        photoResult.summary ||
+        `فاکتور خرید${photoResult.invoiceNumber ? ` شماره ${photoResult.invoiceNumber}` : ''}${photoResult.supplierName ? ` از ${photoResult.supplierName}` : ''} (${inboundItems.length} قلم کالا)`;
+
+      const newReceipt: any = {
+        id: `inb-photo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        receiptNumber: receiptCode,
+        purchaseInvoiceId: '',
+        purchaseInvoiceNumber: photoResult.invoiceNumber || 'عکس-تلگرام',
+        supplierName: photoResult.supplierName || `${senderLabel} (تلگرام)`,
+        date: photoResult.invoiceDate || nowJalali,
+        status: autoConfirmAllowed ? 'confirmed' : 'pending_verification',
+        ...(autoConfirmAllowed ? { verifiedDate: nowJalali, verifiedBy: 'تایید خودکار هوش مصنوعی' } : {}),
+        items: inboundItems,
+        totalExpectedQuantity: inboundItems.reduce((sum, i) => sum + i.expectedQuantity, 0),
+        totalReceivedQuantity: inboundItems.reduce((sum, i) => sum + i.receivedQuantity, 0),
+        totalDiscrepancy: 0,
+        source: 'telegram_photo',
+        ocrSummary: summaryText,
+        voiceSender: {
+          userId: sender.id,
+          username: sender.username,
+          firstName: senderLabel,
+          chatId,
+        },
+        createdByName: senderLabel,
+        notes: `ثبت هوشمند از تصویر فاکتور خرید تلگرام (${senderLabel}).${photoResult.invoiceNumber ? ` شماره فاکتور: ${photoResult.invoiceNumber}.` : ''}${photoResult.totalAmount > 0 ? ` جمع فاکتور: ${photoResult.totalAmount.toLocaleString('fa-IR')}.` : ''}${captionHint ? ` توضیح فرستنده: «${captionHint}»` : ''}`,
+        warehouseNotes: autoConfirmAllowed
+          ? 'ثبت و افزایش موجودی خودکار بر اساس تنظیمات هوش مصنوعی'
+          : 'استخراج‌شده از عکس فاکتور خرید — در انتظار بررسی و تایید انباردار',
+        createdAt: nowJalali,
+        updatedAt: nowJalali,
+      };
+
+      await enqueueDbWrite(async () => {
+        const { data: currentDb } = await getLatestConvergedDatabase();
+        const currentReceipts = Array.isArray(currentDb.inboundReceipts) ? [...currentDb.inboundReceipts] : [];
+        currentReceipts.unshift(newReceipt);
+        currentDb.inboundReceipts = currentReceipts;
+
+        if (autoConfirmAllowed && Array.isArray(currentDb.products)) {
+          const currentMovements = Array.isArray(currentDb.movements) ? [...currentDb.movements] : [];
+          for (const item of inboundItems) {
+            const prodIdx = currentDb.products.findIndex((p: any) => p && p.id === item.productId);
+            if (prodIdx >= 0) {
+              const prevStock = Number(currentDb.products[prodIdx].stock) || 0;
+              const nextStock = prevStock + item.receivedQuantity;
+              currentDb.products[prodIdx] = {
+                ...currentDb.products[prodIdx],
+                stock: nextStock,
+              };
+              currentMovements.unshift({
+                id: `mov-ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                productId: item.productId,
+                productName: item.productName,
+                type: 'purchase',
+                quantity: item.receivedQuantity,
+                previousStock: prevStock,
+                newStock: nextStock,
+                date: nowJalali,
+                note: `ورود خودکار از عکس فاکتور خرید تلگرام (${receiptCode}) توسط ${senderLabel}`,
+                referenceId: receiptCode,
+              });
+            }
+          }
+          currentDb.movements = currentMovements;
+        }
+
+        const currentLogs = Array.isArray(currentDb.activityLogs) ? [...currentDb.activityLogs] : [];
+        currentLogs.unshift({
+          id: `log-ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          userId: 'telegram-bot',
+          userName: senderLabel,
+          userRole: 'system',
+          userRoleTitle: 'دستیار هوشمند تلگرام',
+          category: 'warehouse',
+          actionType: autoConfirmAllowed ? 'telegram_photo_inbound_auto' : 'telegram_photo_inbound_pending',
+          actionTitle: autoConfirmAllowed ? 'ثبت و تایید خودکار ورود از عکس فاکتور' : 'ثبت حواله ورود از عکس فاکتور (در انتظار تایید)',
+          details: `حواله ${receiptCode} شامل ${inboundItems.length} قلم کالا از عکس فاکتور ارسالی ${senderLabel}`,
+          timestamp: `${nowJalali} - ${nowTime}`,
+          dateOnly: nowJalali,
+          createdAtMs: Date.now(),
+          severity: allMatched ? 'info' : 'warning',
+          entityType: 'inbound_receipt',
+          entityId: newReceipt.id,
+          entityLabel: receiptCode,
+        });
+        currentDb.activityLogs = currentLogs.slice(0, 2000);
+
+        currentDb.updatedAt = new Date().toISOString();
+        writeDatabase(currentDb, true, true);
+        if (getPostgresStatus().connected) {
+          await saveStateToPostgres(currentDb);
+        }
+      });
+
+      const matchedCount = inboundItems.filter((i) => i.matchConfidence !== 'unmatched').length;
+      const totalDurationMs = Date.now() - webhookStartedAt;
+
+      recordAiVoiceLog({
+        source: 'telegram_photo',
+        provider: settings?.aiProvider || 'gemini',
+        model: photoResult.engineUsed,
+        durationMs: totalDurationMs,
+        status: 'success',
+        itemCount: inboundItems.length,
+        matchedCount,
+        sender: senderLabel,
+        transcriptPreview: summaryText.slice(0, 120),
+      });
+
+      const itemsSummary = inboundItems
+        .map((it, idx) => {
+          const badge = it.matchConfidence === 'exact' ? '✅' : it.matchConfidence === 'fuzzy' ? '🔎' : '🆕';
+          const priceNote = it.buyPrice > 0 ? ` • فی ${it.buyPrice.toLocaleString('fa-IR')}` : '';
+          return `  ${idx + 1}. ${badge} <b>${escapeTelegramHtml(it.productName)}</b>: ${it.expectedQuantity} ${escapeTelegramHtml(it.unit)}${priceNote}`;
+        })
+        .join('\n');
+
+      const unmatchedNote =
+        matchedCount < inboundItems.length
+          ? '\n⚠️ <i>اقلام با علامت 🆕 در انبار تطبیق قطعی نداشتند و هنگام تایید قابل اتصال به کالای موجود هستند.</i>'
+          : '';
+
+      const replyText = [
+        `📸 <b>حواله ورود کالا از عکس فاکتور ثبت شد</b> (<code>${escapeTelegramHtml(receiptCode)}</code>)`,
+        photoResult.invoiceNumber ? `🧾 <b>شماره فاکتور:</b> <code>${escapeTelegramHtml(photoResult.invoiceNumber)}</code>` : '',
+        photoResult.supplierName ? `🏢 <b>تامین‌کننده:</b> ${escapeTelegramHtml(photoResult.supplierName)}` : '',
+        photoResult.totalAmount > 0 ? `💰 <b>جمع کل فاکتور:</b> ${photoResult.totalAmount.toLocaleString('fa-IR')}` : '',
+        senderLabel ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(senderLabel)}</b>` : '',
+        '',
+        `📦 <b>اقلام استخراج‌شده (${inboundItems.length} ردیف):</b>`,
+        itemsSummary,
+        unmatchedNote,
+        '',
+        autoConfirmAllowed
+          ? '🟢 <b>وضعیت:</b> تایید خودکار انجام شد و موجودی انبار به‌روزرسانی گردید.'
+          : '⏳ <b>وضعیت:</b> در انتظار بررسی و تایید نهایی در بخش «انبارداری › حواله‌های ورود»',
+        `⚡ زمان پردازش: ${(totalDurationMs / 1000).toFixed(1)} ثانیه`,
+      ]
+        .filter((line) => line !== '')
+        .join('\n');
+
+      await updateOrSendTelegramReply(botToken, chatId, message.message_id, statusMsgId, replyText);
+
+      const defaultChannelChatId = String(settings?.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
+      const shouldForwardWebhookInbound = autoConfirmAllowed
+        ? (settings?.telegramAutoSendInboundReceiptConfirm ?? Boolean(settings?.telegramAutoSendInboundReceipt))
+        : (settings?.telegramAutoSendInboundReceiptIssue ?? Boolean(settings?.telegramAutoSendInboundReceipt));
+      if (
+        settings?.telegramBotEnabled &&
+        shouldForwardWebhookInbound &&
+        defaultChannelChatId &&
+        defaultChannelChatId !== String(chatId).trim()
+      ) {
+        callTelegramApi('sendMessage', {
+          token: botToken,
+          apiUrl: settings?.telegramApiUrl,
+          proxyUrl: settings?.telegramProxyUrl,
+          body: {
+            chat_id: defaultChannelChatId,
+            text: replyText,
+            parse_mode: 'HTML',
+          },
+        }).catch((e) => console.warn('[Telegram Webhook] Forward photo inbound notification error:', e));
+      }
+      return;
+    }
+
+    // BRANCH B: Voice / Audio / Text /in Inbound
     let audioBuffer: Buffer | undefined;
     let mimeType = 'audio/ogg';
 
@@ -10357,45 +11374,12 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       const fileId = message.voice?.file_id || message.audio?.file_id || message.document?.file_id;
       const reportedSize = Number(message.voice?.file_size || message.audio?.file_size || message.document?.file_size || 0);
       mimeType = message.voice?.mime_type || message.audio?.mime_type || message.document?.mime_type || 'audio/ogg';
-
-      if (!fileId) {
-        throw new Error('شناسه فایل صوتی در پیام تلگرام یافت نشد.');
-      }
-      if (reportedSize > MAX_VOICE_AUDIO_BYTES) {
-        throw new Error('حجم فایل صوتی بیش از حد مجاز (۱۵ مگابایت) است. لطفاً پیام کوتاه‌تری ارسال کنید.');
-      }
-
-      // Get file path from Telegram
-      const { ok: fileOk, data: fileInfo } = await callTelegramApi(`getFile?file_id=${encodeURIComponent(fileId)}`, {
-        token: botToken,
-      });
-      if (!fileOk || !fileInfo?.result?.file_path) {
-        throw new Error('امکان دریافت آدرس فایل صوتی از سرور تلگرام وجود نداشت.');
-      }
-
-      // Download voice file with SSRF validation, timeout & size validation
-      const rawTgBaseUrl = String(settings.telegramApiUrl || process.env.TELEGRAM_API_URL || 'https://api.telegram.org')
-        .trim()
-        .replace(/\/+$/, '');
-      const tgBaseUrl = (await assertSafeOutboundUrlResolved(rawTgBaseUrl, { allowLocalProxy: false })).replace(/\/+$/, '');
-      const downloadUrl = `${tgBaseUrl}/file/bot${sanitizeTelegramBotToken(botToken)}/${fileInfo.result.file_path}`;
-      const dispatcher = await getTelegramDispatcher(settings.telegramProxyUrl);
-
-      const audioRes = await fetch(downloadUrl, {
-        ...(dispatcher ? ({ dispatcher } as any) : {}),
-        signal: AbortSignal.timeout(25000),
-      });
-      if (!audioRes.ok) {
-        throw new Error(`خطا در دانلود فایل صوتی از تلگرام (کد ${audioRes.status}).`);
-      }
-
-      audioBuffer = Buffer.from(await audioRes.arrayBuffer());
-      if (audioBuffer.length === 0) {
-        throw new Error('فایل صوتی دانلودشده خالی بود.');
-      }
-      if (audioBuffer.length > MAX_VOICE_AUDIO_BYTES) {
-        throw new Error('حجم فایل صوتی بیش از ۱۵ مگابایت است.');
-      }
+      audioBuffer = await downloadTelegramMedia(
+        fileId,
+        reportedSize,
+        MAX_VOICE_AUDIO_BYTES,
+        'فایل صوتی'
+      );
     }
 
     // 7. Run optimized AI extraction
@@ -10407,7 +11391,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         captionHint: captionHint || undefined,
       },
       settings,
-      Array.isArray(dbData?.products) ? dbData.products : []
+      productsList
     );
 
     if (!aiResult.items || aiResult.items.length === 0) {
@@ -10443,11 +11427,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
     }
 
     // 8. Build InboundReceipt & save atomically with proper revision increment, checksum & ActivityLog
-    const tehranNow = getTehranJalaliDateTime();
-    const nowJalali = tehranNow.dateOnly;
-    const nowTime = tehranNow.time.slice(0, 5);
     const receiptCode = `REC-VC-${Date.now().toString().slice(-5)}`;
-    const productsList = Array.isArray(dbData?.products) ? dbData.products : [];
 
     const inboundItems = aiResult.items.map((it, idx) => {
       const matched = it.matchedProductId
@@ -10641,7 +11621,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       }).catch((e) => console.warn('[Telegram Webhook] Forward inbound notification error:', e));
     }
   } catch (webhookErr: any) {
-    console.error('[Telegram Webhook Voice Processing] Error:', webhookErr);
+    console.error('[Telegram Webhook Processing] Error:', webhookErr);
     const friendlyError = formatAiErrorPersian(webhookErr);
     recordAiVoiceLog({
       source: 'telegram_voice',

@@ -39,7 +39,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
 }) => {
   const isReadOnly = isReadOnlyUser(currentUser);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'confirmed' | 'has_discrepancy' | 'voice'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'confirmed' | 'has_discrepancy' | 'voice' | 'photo'>('all');
 
   const [verifyingReceipt, setVerifyingReceipt] = useState<InboundReceipt | null>(() => {
     if (initialSelectedReceiptId) {
@@ -72,6 +72,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
           receipt.receiptNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
           receipt.purchaseInvoiceNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
           receipt.supplierName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (receipt.ocrSummary || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
           receipt.items.some((i) => i.productName.toLowerCase().includes(searchQuery.toLowerCase()));
 
         let matchesStatus = true;
@@ -83,6 +84,8 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
           matchesStatus = receipt.status === 'has_discrepancy';
         } else if (statusFilter === 'voice') {
           matchesStatus = receipt.source === 'telegram_voice';
+        } else if (statusFilter === 'photo') {
+          matchesStatus = receipt.source === 'telegram_photo';
         }
 
         return matchesSearch && matchesStatus;
@@ -94,6 +97,7 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
   const discrepancyCount = inboundReceipts.filter((r) => r.status === 'has_discrepancy').length;
   const confirmedCount = inboundReceipts.filter((r) => r.status === 'confirmed').length;
   const voiceCount = inboundReceipts.filter((r) => r.source === 'telegram_voice').length;
+  const photoCount = inboundReceipts.filter((r) => r.source === 'telegram_photo').length;
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs overflow-hidden">
@@ -167,6 +171,19 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
           >
             دارای مغایرت ({toPersianDigits(discrepancyCount)})
           </button>
+          {photoCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('photo')}
+              className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition-all cursor-pointer flex items-center gap-1 ${
+                statusFilter === 'photo'
+                  ? 'bg-indigo-600 text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span>📸 عکس فاکتور ({toPersianDigits(photoCount)})</span>
+            </button>
+          )}
           {voiceCount > 0 && (
             <button
               type="button"
@@ -223,6 +240,10 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                       {receipt.source === 'telegram_voice' ? (
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300">
                           🎙️ صوتی
+                        </span>
+                      ) : receipt.source === 'telegram_photo' ? (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300">
+                          📸 عکس فاکتور
                         </span>
                       ) : (
                         <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
@@ -329,6 +350,10 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
                           {receipt.source === 'telegram_voice' ? (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800/70">
                               🎙️ ویس تلگرام
+                            </span>
+                          ) : receipt.source === 'telegram_photo' ? (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70">
+                              📸 عکس فاکتور
                             </span>
                           ) : (
                             <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">

@@ -854,8 +854,9 @@ export interface InboundReceipt {
   totalDiscrepancy: number;
   notes?: string;
   warehouseNotes?: string; // یادداشت و گزارش انباردار
-  source?: 'purchase_invoice' | 'telegram_voice' | 'manual'; // منبع صدور حواله ورود
+  source?: 'purchase_invoice' | 'telegram_voice' | 'telegram_photo' | 'manual'; // منبع صدور حواله ورود
   voiceTranscription?: string; // متن پیاده‌سازی شده ویس توسط هوش مصنوعی
+  ocrSummary?: string; // خلاصه استخراج‌شده از عکس فاکتور خرید توسط هوش مصنوعی
   voiceSender?: {
     userId?: number | string;
     username?: string;

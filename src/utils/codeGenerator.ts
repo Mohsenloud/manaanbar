@@ -484,21 +484,23 @@ export function ensureProductCodesAndBarcodes(products: Product[]): {
     let code = p.code?.trim() || '';
     if (!code) {
       code = generateNextProductCode(assignedSoFar, p.category);
-      assignedSoFar[index] = { ...p, code };
+      assignedSoFar[index] = { ...assignedSoFar[index], code };
       pChanged = true;
       changed = true;
     }
 
     let barcode = p.barcode?.trim() || '';
     if (!barcode) {
-      barcode = generateProductBarcode(code, products);
+      barcode = generateProductBarcode(code, assignedSoFar);
       existingBarcodes.add(barcode);
+      assignedSoFar[index] = { ...assignedSoFar[index], code, barcode };
       pChanged = true;
       changed = true;
     }
 
     let updatedVariants = p.variants;
     if (p.hasVariants && p.variants && p.variants.length > 0) {
+      const runningVariants = [...p.variants];
       updatedVariants = p.variants.map((v, vIdx) => {
         let vChanged = false;
         let vCode = v.code?.trim() || '';
@@ -510,26 +512,31 @@ export function ensureProductCodesAndBarcodes(products: Product[]): {
 
         let vBarcode = v.barcode?.trim() || '';
         if (!vBarcode) {
-          vBarcode = generateVariantBarcode(code, vIdx + 1, products);
+          vBarcode = generateVariantBarcode(code, vIdx + 1, assignedSoFar);
           existingBarcodes.add(vBarcode);
           vChanged = true;
           changed = true;
         }
 
         if (vChanged) {
-          return { ...v, code: vCode, barcode: vBarcode };
+          const updatedVar = { ...v, code: vCode, barcode: vBarcode };
+          runningVariants[vIdx] = updatedVar;
+          assignedSoFar[index] = { ...assignedSoFar[index], variants: runningVariants };
+          return updatedVar;
         }
         return v;
       });
     }
 
     if (pChanged || (updatedVariants && updatedVariants !== p.variants)) {
-      return {
+      const nextProd = {
         ...p,
         code,
         barcode,
         variants: updatedVariants,
       };
+      assignedSoFar[index] = nextProd;
+      return nextProd;
     }
     return p;
   });

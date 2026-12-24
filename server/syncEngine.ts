@@ -118,6 +118,13 @@ export const NODE_LOCAL_SETTING_KEYS = [
   'telegramApiUrl',
   'telegramProxyUrl',
   'aiBaseUrl',
+  'aiProvider',
+  'aiModel',
+  'aiApiKey',
+  'aiProfiles',
+  'telegramBotToken',
+  'telegramWebhookSecret',
+  'telegramChatId',
 ] as const;
 
 const COLLECTION_DEFINITIONS: Array<{ key: string; title: string; tombstoneKey?: string }> = [
@@ -218,9 +225,25 @@ function isBlockedIpv6(ip: string): boolean {
   const lower = ip.toLowerCase().split('%')[0];
   if (lower === '::' || lower === '::1') return true;
   if (lower.startsWith('::ffff:')) {
-    return isBlockedIpv4(lower.slice(7));
+    const mapped = lower.slice(7);
+    if (mapped.includes('.')) {
+      return isBlockedIpv4(mapped);
+    }
+    const hexParts = mapped.split(':');
+    if (hexParts.length === 2) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      if (Number.isFinite(hi) && Number.isFinite(lo) && hi >= 0 && hi <= 0xffff && lo >= 0 && lo <= 0xffff) {
+        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isBlockedIpv4(ipv4);
+      }
+    }
+    return true;
   }
-  if (lower.startsWith('fe80:') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
+  if (lower.startsWith('64:ff9b:')) {
+    return true; // NAT64 IPv4/IPv6 translation
+  }
+  if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) {
     return true; // link-local fe80::/10
   }
   if (lower.startsWith('fc') || lower.startsWith('fd')) {

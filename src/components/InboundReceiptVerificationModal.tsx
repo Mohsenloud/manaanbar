@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   InboundReceipt,
   InboundReceiptItem,
@@ -96,8 +96,15 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
   const canShowCreatePurchase = !isReadOnly && canCreatePurchase && !isReceiptLinkedToPurchase;
   const submittingRef = useRef(false);
   const [openPurchaseAfterConfirm, setOpenPurchaseAfterConfirm] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
-  const catalogProducts = useMemo(() => StorageService.getProducts(), []);
+  const [catalogProducts, setCatalogProducts] = useState(() => StorageService.getProducts());
+  useEffect(() => {
+    setCatalogProducts(StorageService.getProducts());
+    return StorageService.subscribe(() => {
+      setCatalogProducts(StorageService.getProducts());
+    });
+  }, [receipt.id]);
   const customerNames = useMemo(() => {
     const names = StorageService.getCustomers()
       .map((c) => String(c.name || '').trim())
@@ -194,6 +201,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
       return;
     }
 
+    setValidationError(null);
     const found = catalogProducts.find((p) => p.id === selectedValue);
     if (!found) return;
     const defaultVariant =
@@ -232,6 +240,7 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
   };
 
   const handleSelectItemVariant = (index: number, variantId: string) => {
+    setValidationError(null);
     setItems((prev) => {
       const copy = [...prev];
       const current = copy[index];
@@ -385,12 +394,32 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
 
       const expectedQty = Math.max(0, Number(item.expectedQuantity) || 0);
       const receivedQty = Math.max(0, Number(item.receivedQuantity) || 0);
+      const linkedProd = catalogProducts.find((p) => p.id === item.productId);
+      let resolvedVariantId = item.variantId;
+      let resolvedVariantName = item.variantName;
+      if (linkedProd?.hasVariants && Array.isArray(linkedProd.variants) && linkedProd.variants.length > 0) {
+        const matchedById = resolvedVariantId
+          ? linkedProd.variants.find((v) => v.id === resolvedVariantId)
+          : undefined;
+        const matchedByName = !matchedById && resolvedVariantName
+          ? linkedProd.variants.find(
+              (v) => v.name.trim().toLowerCase() === String(resolvedVariantName).trim().toLowerCase()
+            )
+          : undefined;
+        const chosenVariant = matchedById || matchedByName || (linkedProd.variants.length === 1 ? linkedProd.variants[0] : undefined);
+        if (chosenVariant) {
+          resolvedVariantId = chosenVariant.id;
+          resolvedVariantName = chosenVariant.name;
+        }
+      }
       return {
         ...item,
         productName: String(item.productName || '').trim(),
         productCode: String(item.productCode || '').trim(),
         category: resolvedCat,
         unit: String(item.unit || 'عدد').trim() || 'عدد',
+        variantId: resolvedVariantId,
+        variantName: resolvedVariantName,
         expectedQuantity: expectedQty,
         receivedQuantity: receivedQty,
         discrepancy: receivedQty - expectedQty,
@@ -398,9 +427,28 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
     });
 
     if (finalizedItems.some((it) => !it.productName)) {
+      setValidationError('لطفاً نام تمام اقلام حواله را وارد نمایید.');
       return;
     }
 
+    const missingVariantItem = finalizedItems.find((it) => {
+      if ((Number(it.receivedQuantity) || 0) <= 0) return false;
+      const linkedProd = catalogProducts.find((p) => p.id === it.productId);
+      return Boolean(
+        linkedProd?.hasVariants &&
+          Array.isArray(linkedProd.variants) &&
+          linkedProd.variants.length > 1 &&
+          !it.variantId
+      );
+    });
+    if (missingVariantItem) {
+      setValidationError(
+        `لطفاً برای کالای «${missingVariantItem.productName}» تنوع کالا را انتخاب کنید تا موجودی انبار به‌درستی ثبت شود.`
+      );
+      return;
+    }
+
+    setValidationError(null);
     submittingRef.current = true;
     onConfirm(receipt.id, finalizedItems, warehouseNotes, verifiedByName, {
       supplierName: supplierName.trim() || receipt.supplierName,
@@ -1121,6 +1169,13 @@ export const InboundReceiptVerificationModal: React.FC<InboundReceiptVerificatio
               <ShoppingBag className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
               <span>پس از تایید حواله، فرم ثبت فاکتور خرید هم باز شود</span>
             </label>
+          )}
+
+          {validationError && (
+            <div className="px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              <span>{validationError}</span>
+            </div>
           )}
 
           {/* Actions Footer */}

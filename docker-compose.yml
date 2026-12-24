@@ -69,7 +69,7 @@ services:
     environment:
       - TZ=Asia/Tehran
       - NODE_ENV=production
-      - NODE_OPTIONS=--dns-result-order=ipv4first --max-old-space-size=256
+      - NODE_OPTIONS=--dns-result-order=ipv4first --max-old-space-size=512
       - PORT=3000
       - DATA_DIR=/app/data
       - APP_URL=${APP_URL:-}

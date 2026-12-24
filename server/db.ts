@@ -6,6 +6,17 @@ let pool: pg.Pool | null = null;
 let isConnected = false;
 let dbInitialized = false;
 
+function safeParseJsonArray(raw: unknown): any[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function getPostgresPool(): pg.Pool | null {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString && !process.env.PGDATABASE) {
@@ -278,7 +289,10 @@ export async function loadStateFromPostgres(): Promise<any | null> {
             category: p.category,
             unit: p.unit,
             stock: Number(p.stock) || 0,
-            minStockAlert: Number(p.min_stock_alert) || 5,
+            minStockAlert:
+              p.min_stock_alert !== undefined && p.min_stock_alert !== null && p.min_stock_alert !== '' && Number.isFinite(Number(p.min_stock_alert))
+                ? Number(p.min_stock_alert)
+                : 5,
             buyPrice: Number(p.purchase_price) || 0,
             sellPrice: Number(p.sell_price) || 0,
             updatedAt: p.updated_at,
@@ -302,7 +316,7 @@ export async function loadStateFromPostgres(): Promise<any | null> {
             customerId: inv.customer_id,
             customerName: inv.customer_name,
             customerPhone: inv.customer_phone,
-            items: typeof inv.items === 'string' ? JSON.parse(inv.items) : (inv.items || []),
+            items: safeParseJsonArray(inv.items),
             totalAmount: Number(inv.total_amount) || 0,
             subtotal: Number(inv.total_amount) || 0,
             discount: Number(inv.discount) || 0,
@@ -510,7 +524,11 @@ export async function saveStateToPostgres(data: any): Promise<boolean> {
             products.map((p) => String(p.category || '')),
             products.map((p) => String(p.unit || 'عدد')),
             products.map((p) => Number(p.stock) || 0),
-            products.map((p) => Number(p.minStockAlert) || 5),
+            products.map((p) =>
+              p.minStockAlert !== undefined && p.minStockAlert !== null && p.minStockAlert !== '' && Number.isFinite(Number(p.minStockAlert))
+                ? Number(p.minStockAlert)
+                : 5
+            ),
             products.map((p) => Number(p.buyPrice || p.purchasePrice) || 0),
             products.map((p) => Number(p.sellPrice) || 0),
           ]
@@ -622,6 +640,11 @@ export async function saveStateToPostgres(data: any): Promise<boolean> {
       }
 
       // Clean up orphaned relational rows not present in active state (beyond tombstone window)
+      if (warehouses.length > 0) {
+        await client.query(`DELETE FROM warehouses WHERE NOT (id = ANY($1::text[]))`, [warehouses.map((w) => String(w.id))]);
+      } else {
+        await client.query(`DELETE FROM warehouses`);
+      }
       if (products.length > 0) {
         await client.query(`DELETE FROM products WHERE NOT (id = ANY($1::text[]))`, [products.map((p) => String(p.id))]);
       } else {
@@ -947,8 +970,14 @@ ON CONFLICT (id) DO UPDATE SET
   if (products.length > 0) {
     lines.push(`-- 4. Products (${products.length} records)`);
     for (const p of products) {
+      const minStockVal =
+        p.minStockAlert !== undefined && p.minStockAlert !== null && p.minStockAlert !== '' && Number.isFinite(Number(p.minStockAlert))
+          ? Number(p.minStockAlert)
+          : p.min_stock_alert !== undefined && p.min_stock_alert !== null && p.min_stock_alert !== '' && Number.isFinite(Number(p.min_stock_alert))
+          ? Number(p.min_stock_alert)
+          : 5;
       lines.push(`INSERT INTO products (id, name, barcode, category, unit, stock, min_stock_alert, purchase_price, sell_price, updated_at)
-VALUES (${escapeSqlString(p.id)}, ${escapeSqlString(p.name)}, ${escapeSqlString(p.barcode || p.code)}, ${escapeSqlString(p.category)}, ${escapeSqlString(p.unit || 'عدد')}, ${Number(p.stock) || 0}, ${Number(p.minStockAlert || p.min_stock_alert) || 5}, ${Number(p.buyPrice || p.purchase_price || p.purchasePrice) || 0}, ${Number(p.sellPrice || p.sell_price) || 0}, CURRENT_TIMESTAMP)
+VALUES (${escapeSqlString(p.id)}, ${escapeSqlString(p.name)}, ${escapeSqlString(p.barcode || p.code)}, ${escapeSqlString(p.category)}, ${escapeSqlString(p.unit || 'عدد')}, ${Number(p.stock) || 0}, ${minStockVal}, ${Number(p.buyPrice || p.purchase_price || p.purchasePrice) || 0}, ${Number(p.sellPrice || p.sell_price) || 0}, CURRENT_TIMESTAMP)
 ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   barcode = EXCLUDED.barcode,
@@ -1200,7 +1229,7 @@ export async function exportLiveDatabaseDump(fallbackDataGetter?: () => Promise<
       customerId: inv.customer_id,
       customerName: inv.customer_name,
       customerPhone: inv.customer_phone,
-      items: typeof inv.items === 'string' ? JSON.parse(inv.items) : (inv.items || []),
+      items: safeParseJsonArray(inv.items),
       totalAmount: Number(inv.total_amount) || 0,
       subtotal: Number(inv.total_amount) || 0,
       discount: Number(inv.discount) || 0,

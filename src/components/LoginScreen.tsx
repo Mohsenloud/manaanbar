@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { StoreSettings, AppUser } from '../types';
-import { getCurrentJalaliDate, getCurrentJalaliTime, toPersianDigits } from '../utils/jalali';
+import { getCurrentJalaliDate, getCurrentJalaliTime, toEnglishDigits, toPersianDigits } from '../utils/jalali';
 import {
   loginWithServer,
   fetchAuthBootstrap,
@@ -254,8 +254,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       setRecoveryError('لطفاً کد تأیید ۶ رقمی ارسال‌شده در تلگرام را وارد نمایید.');
       return;
     }
-    if (recoveryNewPass.trim().length < 4) {
-      setRecoveryError('رمز عبور جدید باید حداقل ۴ کاراکتر باشد.');
+    const normalizedPass = toEnglishDigits(recoveryNewPass.trim());
+    if (normalizedPass.length < 6) {
+      setRecoveryError('رمز عبور جدید باید حداقل ۶ کاراکتر باشد.');
+      return;
+    }
+    const weakPasswords = new Set([
+      '1234', '12345', '123456', '0000', '1111', '111111', '000000',
+      '1234567', '12345678', 'abcdef', 'password', 'admin', 'admin123',
+    ]);
+    if (weakPasswords.has(normalizedPass.toLowerCase())) {
+      setRecoveryError('استفاده از رمزهای ساده و پیش‌فرض مجاز نیست. لطفاً رمز قویتری انتخاب کنید.');
       return;
     }
     if (recoveryNewPass.trim() !== recoveryConfirmPass.trim()) {
@@ -589,7 +598,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
                       <div>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                          رمز عبور جدید (حداقل ۴ کاراکتر)
+                          رمز عبور جدید (حداقل ۶ کاراکتر)
                         </label>
                         <div className="relative">
                           <input

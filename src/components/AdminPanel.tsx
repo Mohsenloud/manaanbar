@@ -5,7 +5,7 @@ import { apiFetch } from '../utils/authClient';
 import { confirmAction } from '../utils/confirmDialog';
 import { formatPrice, toPersianDigits, toEnglishDigits } from '../utils/jalali';
 import { exportInvoicesToCsv } from '../utils/csvExport';
-import { PDF_QUALITY_PRESETS } from '../utils/pdfHelper';
+import { PDF_QUALITY_PRESETS } from '../utils/pdfPresets';
 import { hasPhysicalGoods } from '../utils/serviceHelper';
 import { UsersManager } from './UsersManager';
 import { ActivityLogsViewer } from './ActivityLogsViewer';
@@ -1234,7 +1234,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     link.href = url;
     link.download = fileName;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
     StorageService.logActivity({
       actionType: 'create_backup',
       actionTitle: 'دریافت فایل پشتیبان سیستم (JSON)',

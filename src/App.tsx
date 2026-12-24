@@ -41,7 +41,6 @@ import { ConfirmDialogHost } from './components/ConfirmDialogHost';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { QuickDashboard } from './components/QuickDashboard';
-import { InvoiceViewModal } from './components/InvoiceViewModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { UserLoginModal } from './components/UserLoginModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -78,6 +77,7 @@ const AdminPanel = lazy(() => import('./components/AdminPanel').then((m) => ({ d
 const PublicWebInvoiceView = lazy(() => import('./components/PublicWebInvoiceView').then((m) => ({ default: m.PublicWebInvoiceView })));
 const StandaloneLivePreviewView = lazy(() => import('./components/StandaloneLivePreviewView').then((m) => ({ default: m.StandaloneLivePreviewView })));
 const MessagesCenter = lazy(() => import('./components/MessagesCenter').then((m) => ({ default: m.MessagesCenter })));
+const InvoiceViewModal = lazy(() => import('./components/InvoiceViewModal').then((m) => ({ default: m.InvoiceViewModal })));
 
 function LazySectionFallback() {
   return (
@@ -1309,11 +1309,9 @@ export default function App() {
     }
     const inv = invoices.find((i) => i.id === invoiceId);
     StorageService.markInvoiceDeleted(invoiceId);
-    StorageService.deleteExitSlipLog(invoiceId);
 
     const updatedInvoices = invoices.filter((i) => i.id !== invoiceId);
     setInvoices(updatedInvoices);
-    StorageService.saveInvoices(updatedInvoices);
 
     StorageService.logActivity({
       category: 'sales',
@@ -2332,45 +2330,53 @@ export default function App() {
       }
     }
 
+    const draftState = {
+      products: StorageService.getProducts(),
+      categories: StorageService.getCategories(),
+      movements: StorageService.getMovements(),
+      revivedCategoryNames: [] as string[],
+    };
+    let productsModified = false;
+    let stockModified = false;
+
     if (newProductsCreated && newProductsCreated.length > 0) {
-      newProductsCreated.forEach((p) => StorageService.saveProduct(p));
+      newProductsCreated.forEach((p) => {
+        StorageService.prepareProductUpsert(draftState, p, 'ثبت اولیه قیمت خرید کالا');
+        productsModified = true;
+      });
     }
 
     // Update buyPrice / purchasePrice of existing physical products (and variant buyPrice) if a new positive buyPrice was entered
     try {
-      const latestProducts = StorageService.getProducts();
       newPurchaseInvoice.items.forEach((item) => {
         if (item.isService || item.itemType === 'service' || !item.productId || (item.buyPrice || 0) <= 0) return;
-        const existingProd = latestProducts.find((p) => p.id === item.productId);
+        const existingProd = draftState.products.find((p) => p.id === item.productId);
         if (!existingProd) return;
 
         if (item.variantId && existingProd.hasVariants && Array.isArray(existingProd.variants)) {
           const targetVar = existingProd.variants.find((v) => v.id === item.variantId);
           if (targetVar && targetVar.buyPrice !== item.buyPrice) {
-            StorageService.saveProduct({
+            StorageService.prepareProductUpsert(draftState, {
               ...existingProd,
               variants: existingProd.variants.map((v) =>
                 v.id === item.variantId ? { ...v, buyPrice: item.buyPrice } : v
               ),
               updatedAt: getCurrentJalaliDate(),
             });
+            productsModified = true;
           }
         } else if (existingProd.buyPrice !== item.buyPrice) {
-          StorageService.saveProduct({
+          StorageService.prepareProductUpsert(draftState, {
             ...existingProd,
             buyPrice: item.buyPrice,
             purchasePrice: item.buyPrice,
             updatedAt: getCurrentJalaliDate(),
           });
+          productsModified = true;
         }
       });
     } catch (e) {
       console.warn('Could not sync product buyPrice from purchase invoice:', e);
-    }
-
-    // If edited to service-only and previously had an inbound receipt, remove old receipt
-    if (isEdit && existingPurchase?.inboundReceiptId && !newInboundReceipt) {
-      StorageService.deleteInboundReceipt(existingPurchase.inboundReceiptId);
     }
 
     const activeUser = currentUser || StorageService.getLoggedInUser();
@@ -2392,8 +2398,11 @@ export default function App() {
       updatedByName: isEdit ? activeUserName : newPurchaseInvoice.updatedByName,
     };
 
+    const currentReceipts = StorageService.getInboundReceipts();
     const existingInboundReceipt = newInboundReceipt
-      ? inboundReceipts.find((r) => r.id === newInboundReceipt.id)
+      ? currentReceipts.find((r) => r.id === newInboundReceipt.id)
+      : isEdit && existingPurchase?.inboundReceiptId
+      ? currentReceipts.find((r) => r.id === existingPurchase.inboundReceiptId)
       : undefined;
 
     const enrichedInboundReceipt: InboundReceipt | undefined = newInboundReceipt
@@ -2411,10 +2420,71 @@ export default function App() {
         }
       : undefined;
 
-    StorageService.savePurchaseInvoice(enrichedPurchaseInvoice);
-    if (enrichedInboundReceipt) {
-      StorageService.saveInboundReceipt(enrichedInboundReceipt);
+    if (
+      isEdit &&
+      existingInboundReceipt &&
+      existingInboundReceipt.status !== 'pending_verification' &&
+      existingInboundReceipt.status !== 'rejected' &&
+      Array.isArray(existingInboundReceipt.items)
+    ) {
+      const keptIds = new Set(
+        (enrichedInboundReceipt?.items || []).map((ri) => ri.id).filter(Boolean)
+      );
+      existingInboundReceipt.items.forEach((oldItem) => {
+        if (enrichedInboundReceipt && keptIds.has(oldItem.id)) return;
+        const revertQty = Math.max(0, Number(oldItem.receivedQuantity) || 0);
+        if (oldItem.productId && revertQty > 0) {
+          const adjusted = StorageService.prepareStockAdjustment(
+            draftState,
+            oldItem.productId,
+            'adjustment',
+            -revertQty,
+            `برگشت موجودی قلم حذف‌شده در ویرایش فاکتور خرید ${enrichedPurchaseInvoice.invoiceNumber}${oldItem.variantName ? ` [تنوع: ${oldItem.variantName}]` : ''} (حواله ورود ${existingInboundReceipt.receiptNumber})`,
+            enrichedPurchaseInvoice.invoiceNumber,
+            oldItem.variantId,
+            oldItem.variantName
+          );
+          if (adjusted) stockModified = true;
+        }
+      });
     }
+
+    const nextPurchases = StorageService.getPurchaseInvoices();
+    const pIdx = nextPurchases.findIndex((i) => i.id === enrichedPurchaseInvoice.id);
+    if (pIdx >= 0) {
+      nextPurchases[pIdx] = enrichedPurchaseInvoice;
+    } else {
+      nextPurchases.unshift(enrichedPurchaseInvoice);
+    }
+
+    let nextReceipts: InboundReceipt[] | undefined;
+    let deletedReceiptIds: string[] | undefined;
+    if (isEdit && existingPurchase?.inboundReceiptId && !newInboundReceipt) {
+      deletedReceiptIds = [existingPurchase.inboundReceiptId];
+      nextReceipts = currentReceipts.filter((r) => r.id !== existingPurchase.inboundReceiptId);
+    } else if (enrichedInboundReceipt) {
+      nextReceipts = [...currentReceipts];
+      const rIdx = nextReceipts.findIndex((r) => r.id === enrichedInboundReceipt.id);
+      if (rIdx >= 0) {
+        nextReceipts[rIdx] = enrichedInboundReceipt;
+      } else {
+        nextReceipts.unshift(enrichedInboundReceipt);
+      }
+    }
+
+    StorageService.saveInboundTransaction({
+      ...(draftState.revivedCategoryNames.length > 0
+        ? {
+            categories: draftState.categories,
+            revivedCategoryNames: draftState.revivedCategoryNames,
+          }
+        : {}),
+      ...(productsModified || stockModified ? { products: draftState.products } : {}),
+      ...(stockModified ? { movements: draftState.movements } : {}),
+      ...(nextReceipts ? { inboundReceipts: nextReceipts } : {}),
+      ...(deletedReceiptIds ? { deletedInboundReceiptIds: deletedReceiptIds } : {}),
+      purchaseInvoices: nextPurchases,
+    });
     loadData(true);
 
     const isServiceOnly = Boolean(newPurchaseInvoice.isServiceOnly || !newInboundReceipt);
@@ -2554,8 +2624,15 @@ export default function App() {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز حذف فاکتور خرید را ندارد.');
       return;
     }
-    const inv = purchaseInvoices.find((p) => p.id === invoiceId);
+    const inv = StorageService.getPurchaseInvoices().find((p) => p.id === invoiceId) ||
+      purchaseInvoices.find((p) => p.id === invoiceId);
+    const stockState = {
+      products: StorageService.getProducts(),
+      movements: StorageService.getMovements(),
+    };
     let reversedConfirmedStock = false;
+    let deletedReceiptId: string | undefined;
+
     if (inv?.inboundReceiptId) {
       const receipt =
         StorageService.getInboundReceipts().find((r) => r.id === inv.inboundReceiptId) ||
@@ -2564,7 +2641,8 @@ export default function App() {
         receipt.items.forEach((it) => {
           const qty = Math.max(0, Number(it.receivedQuantity) || 0);
           if (it.productId && qty > 0) {
-            StorageService.adjustStock(
+            const adjusted = StorageService.prepareStockAdjustment(
+              stockState,
               it.productId,
               'adjustment',
               -qty,
@@ -2572,13 +2650,25 @@ export default function App() {
               inv.invoiceNumber,
               it.variantId
             );
-            reversedConfirmedStock = true;
+            if (adjusted) reversedConfirmedStock = true;
           }
         });
       }
-      StorageService.deleteInboundReceipt(inv.inboundReceiptId);
+      deletedReceiptId = inv.inboundReceiptId;
     }
-    StorageService.deletePurchaseInvoice(invoiceId);
+
+    const remainingPurchases = StorageService.getPurchaseInvoices().filter((p) => p.id !== invoiceId);
+    const remainingReceipts = deletedReceiptId
+      ? StorageService.getInboundReceipts().filter((r) => r.id !== deletedReceiptId)
+      : undefined;
+
+    StorageService.saveInboundTransaction({
+      ...(reversedConfirmedStock ? { products: stockState.products, movements: stockState.movements } : {}),
+      ...(remainingReceipts ? { inboundReceipts: remainingReceipts } : {}),
+      ...(deletedReceiptId ? { deletedInboundReceiptIds: [deletedReceiptId] } : {}),
+      purchaseInvoices: remainingPurchases,
+      deletedPurchaseInvoiceIds: [invoiceId],
+    });
     loadData(true);
 
     StorageService.logActivity({
@@ -2623,23 +2713,28 @@ export default function App() {
 
     const alreadyVerified = receipt.status !== 'pending_verification';
     const actorCanViewBuyPrices = !currentUser || canUserViewBuyPrices(currentUser);
-    const catalogBefore = StorageService.getProducts();
+    const txState = {
+      products: StorageService.getProducts(),
+      categories: StorageService.getCategories(),
+      movements: StorageService.getMovements(),
+      revivedCategoryNames: [] as string[],
+    };
     const createdProductMap = new Map<string, Product>();
     let createdProductsCount = 0;
 
-    // 1. Resolve/create categories and create or update catalog products for edited items
+    // 1. Resolve/create categories and create or update catalog products for edited items in memory
     const resolvedItems: InboundReceiptItem[] = verifiedItems.map((rawItem) => {
       const cleanName = String(rawItem.productName || '').replace(/\s+/g, ' ').trim();
       const cleanUnit = String(rawItem.unit || 'عدد').trim() || 'عدد';
       const rawCat = normalizeCategoryName(rawItem.category || '') || 'عمومی';
 
-      // Ensure category exists in StorageService
-      const existingCats = StorageService.getCategories();
-      let canonicalCat = existingCats.find((c) => categoryKey(c) === categoryKey(rawCat));
+      let canonicalCat = txState.categories.find((c) => categoryKey(c) === categoryKey(rawCat));
       if (!canonicalCat) {
-        StorageService.addCategory(rawCat);
-        const refreshedCats = StorageService.getCategories();
-        canonicalCat = refreshedCats.find((c) => categoryKey(c) === categoryKey(rawCat)) || rawCat;
+        txState.categories = [...txState.categories, rawCat];
+        canonicalCat = rawCat;
+      }
+      if (!txState.revivedCategoryNames.some((c) => categoryKey(c) === categoryKey(canonicalCat!))) {
+        txState.revivedCategoryNames = [...txState.revivedCategoryNames, canonicalCat];
       }
 
       const rawCode = String(rawItem.productCode || '').trim();
@@ -2654,8 +2749,7 @@ export default function App() {
         rawItem.productId.startsWith('photo-prod-') ||
         rawItem.productId.startsWith('manual-prod-');
       const existingProd = !isTempId
-        ? catalogBefore.find((p) => p.id === rawItem.productId) ||
-          StorageService.getProducts().find((p) => p.id === rawItem.productId)
+        ? txState.products.find((p) => p.id === rawItem.productId)
         : undefined;
 
       if (existingProd) {
@@ -2679,29 +2773,77 @@ export default function App() {
           nextSell !== (Number(existingProd.sellPrice) || 0);
 
         if (changedCatalogFields && !existingProd.hasVariants) {
-          StorageService.quickSaveProduct({
-            id: existingProd.id,
-            name: nextName,
-            code: nextCode,
-            category: canonicalCat,
-            unit: cleanUnit,
-            buyPrice: nextBuy,
-            sellPrice: nextSell,
-            stock: existingProd.stock,
-          });
-        } else if (
-          changedCatalogFields &&
-          existingProd.hasVariants &&
-          (nextName !== existingProd.name || canonicalCat !== existingProd.category || cleanUnit !== existingProd.unit)
-        ) {
-          StorageService.quickSaveProduct({
-            id: existingProd.id,
-            name: nextName,
-            code: nextCode,
-            category: canonicalCat,
-            unit: cleanUnit,
-            stock: existingProd.stock,
-          });
+          StorageService.prepareProductUpsert(
+            txState,
+            {
+              id: existingProd.id,
+              name: nextName,
+              code: nextCode,
+              category: canonicalCat,
+              unit: cleanUnit,
+              buyPrice: nextBuy,
+              sellPrice: nextSell,
+              stock: existingProd.stock,
+            },
+            'ویرایش سریع در تایید حواله ورود'
+          );
+        } else if (existingProd.hasVariants) {
+          const targetVarIdx = Array.isArray(existingProd.variants)
+            ? existingProd.variants.findIndex(
+                (v) =>
+                  (rawItem.variantId && v.id === rawItem.variantId) ||
+                  (!rawItem.variantId && existingProd.variants!.length === 1) ||
+                  (rawItem.variantName &&
+                    v.name.trim().toLowerCase() === rawItem.variantName.trim().toLowerCase())
+              )
+            : -1;
+          const targetVar = targetVarIdx >= 0 ? existingProd.variants![targetVarIdx] : undefined;
+          const nextVarBuy =
+            actorCanViewBuyPrices && Number(rawItem.buyPrice) > 0
+              ? Number(rawItem.buyPrice)
+              : Number(targetVar?.buyPrice) || 0;
+          const nextVarSell =
+            Number(rawItem.sellPrice) > 0
+              ? Number(rawItem.sellPrice)
+              : Number(targetVar?.sellPrice) || 0;
+          const variantPriceChanged =
+            Boolean(targetVar) &&
+            ((actorCanViewBuyPrices && nextVarBuy > 0 && nextVarBuy !== (Number(targetVar?.buyPrice) || 0)) ||
+              (nextVarSell > 0 && nextVarSell !== (Number(targetVar?.sellPrice) || 0)));
+
+          if (
+            variantPriceChanged ||
+            nextName !== existingProd.name ||
+            canonicalCat !== existingProd.category ||
+            cleanUnit !== existingProd.unit ||
+            nextCode !== existingProd.code
+          ) {
+            const nextVariants =
+              variantPriceChanged && Array.isArray(existingProd.variants)
+                ? existingProd.variants.map((v, vIdx) =>
+                    vIdx === targetVarIdx
+                      ? {
+                          ...v,
+                          ...(actorCanViewBuyPrices && nextVarBuy > 0 ? { buyPrice: nextVarBuy } : {}),
+                          ...(nextVarSell > 0 ? { sellPrice: nextVarSell } : {}),
+                        }
+                      : v
+                  )
+                : existingProd.variants;
+            StorageService.prepareProductUpsert(
+              txState,
+              {
+                id: existingProd.id,
+                name: nextName,
+                code: nextCode,
+                category: canonicalCat,
+                unit: cleanUnit,
+                variants: nextVariants,
+                stock: existingProd.stock,
+              },
+              'ویرایش سریع در تایید حواله ورود'
+            );
+          }
         }
 
         return {
@@ -2725,7 +2867,7 @@ export default function App() {
         const dedupKey = `${cleanName.toLowerCase()}::${categoryKey(canonicalCat)}`;
         let targetProduct = createdProductMap.get(dedupKey);
         if (!targetProduct) {
-          targetProduct = StorageService.quickSaveProduct({
+          targetProduct = StorageService.prepareProductUpsert(txState, {
             name: cleanName,
             code: cleanCode,
             category: canonicalCat,
@@ -2780,7 +2922,6 @@ export default function App() {
         ? receiptUpdates.date.trim()
         : receipt.date;
 
-    // 2. Update Inbound Receipt first so repeated triggers see updated baseline
     const updatedReceipt: InboundReceipt = {
       ...receipt,
       supplierName: nextSupplierName,
@@ -2795,9 +2936,8 @@ export default function App() {
       verifiedBy,
       verifiedDate: receipt.verifiedDate || getCurrentJalaliDate(),
     };
-    StorageService.saveInboundReceipt(updatedReceipt);
 
-    // 3. Adjust inventory stock using delta against previously confirmed quantities (prevents double-counting)
+    // 2. Adjust inventory stock in memory using delta against previously confirmed quantities
     const stockDeltaMap = new Map<
       string,
       {
@@ -2847,12 +2987,15 @@ export default function App() {
       stockDeltaMap.set(key, prev);
     });
 
+    const skippedStockProducts: string[] = [];
     stockDeltaMap.forEach((entry) => {
       const delta = entry.newQty - entry.oldQty;
       if (delta === 0) return;
 
+      let adjusted = false;
       if (delta > 0) {
-        StorageService.adjustStock(
+        adjusted = StorageService.prepareStockAdjustment(
+          txState,
           entry.productId,
           'purchase',
           delta,
@@ -2862,30 +3005,62 @@ export default function App() {
               : ''
           }`,
           nextPurchaseInvoiceNumber,
-          entry.variantId
+          entry.variantId,
+          entry.variantName
         );
       } else {
-        StorageService.adjustStock(
+        adjusted = StorageService.prepareStockAdjustment(
+          txState,
           entry.productId,
           'adjustment',
           delta,
           `اصلاح کاهشی شمارش حواله ورود ${receipt.receiptNumber}${entry.variantName ? ` [تنوع: ${entry.variantName}]` : ''} (${nextSupplierName})`,
           nextPurchaseInvoiceNumber,
-          entry.variantId
+          entry.variantId,
+          entry.variantName
         );
+      }
+      if (!adjusted) {
+        const skippedProd = txState.products.find((p) => p.id === entry.productId);
+        if (skippedProd) {
+          skippedStockProducts.push(skippedProd.name);
+        }
       }
     });
 
-    // 4. Update corresponding Purchase Invoice status
-    const purchaseInv = purchaseInvoices.find((p) => p.id === receipt.purchaseInvoiceId);
-    if (purchaseInv) {
-      const updatedPurchaseInv: PurchaseInvoice = {
-        ...purchaseInv,
-        supplierName: nextSupplierName || purchaseInv.supplierName,
-        status: hasDiscrepancy ? 'has_discrepancy' : 'completed',
-      };
-      StorageService.savePurchaseInvoice(updatedPurchaseInv);
+    // 3. Prepare Inbound Receipt list & corresponding Purchase Invoice status update
+    const nextReceipts = StorageService.getInboundReceipts();
+    const recIdx = nextReceipts.findIndex((r) => r.id === updatedReceipt.id);
+    if (recIdx >= 0) {
+      nextReceipts[recIdx] = updatedReceipt;
+    } else {
+      nextReceipts.unshift(updatedReceipt);
     }
+
+    const currentPurchases = StorageService.getPurchaseInvoices();
+    const purIdx = currentPurchases.findIndex((p) => p.id === receipt.purchaseInvoiceId);
+    let nextPurchases: PurchaseInvoice[] | undefined;
+    if (purIdx >= 0) {
+      nextPurchases = currentPurchases.map((p, idx) =>
+        idx === purIdx
+          ? {
+              ...p,
+              supplierName: nextSupplierName || p.supplierName,
+              status: hasDiscrepancy ? 'has_discrepancy' : 'completed',
+            }
+          : p
+      );
+    }
+
+    // 4. Commit all changes atomically in one localStorage + server push batch
+    StorageService.saveInboundTransaction({
+      categories: txState.categories,
+      revivedCategoryNames: txState.revivedCategoryNames,
+      products: txState.products,
+      movements: txState.movements,
+      inboundReceipts: nextReceipts,
+      ...(nextPurchases ? { purchaseInvoices: nextPurchases } : {}),
+    });
 
     loadData(true);
 
@@ -2911,10 +3086,14 @@ export default function App() {
     });
 
     const createdNotice = createdProductsCount > 0 ? ` و ${createdProductsCount} کالای جدید در انبار تعریف شد` : '';
+    const skippedNotice =
+      skippedStockProducts.length > 0
+        ? ` (⚠️ به دلیل نامشخص بودن تنوع، موجودی ${Array.from(new Set(skippedStockProducts)).join('، ')} تغییر نکرد)`
+        : '';
     showToast(
-      hasDiscrepancy
+      (hasDiscrepancy
         ? `حواله ورود ${receipt.receiptNumber} با ثبت مغایرت تایید شد${createdNotice} و موجودی انبار به‌روزرسانی گردید.`
-        : `حواله ورود ${receipt.receiptNumber} تایید شد${createdNotice} و موجودی انبار افزایش یافت.`
+        : `حواله ورود ${receipt.receiptNumber} تایید شد${createdNotice} و موجودی انبار افزایش یافت.`) + skippedNotice
     );
 
     // حذف پیام «در انتظار بررسی» در تلگرام و ارسال پیام تایید ورود کالا
@@ -2933,12 +3112,17 @@ export default function App() {
 
     if (isTelegramInbound) {
       completeInboundReceiptTelegramNotification(updatedReceipt, liveSettings).then((tgRes) => {
+        const latestStoredReceipt =
+          StorageService.getInboundReceipts().find((r) => r.id === updatedReceipt.id) || updatedReceipt;
+        let receiptForReport = latestStoredReceipt;
+
         if (tgRes.success && !tgRes.skipped) {
           const clearedReceipt: InboundReceipt = {
-            ...updatedReceipt,
+            ...latestStoredReceipt,
             telegramPendingMessages: [],
             telegramPendingMessagesCleared: true,
           };
+          receiptForReport = clearedReceipt;
           StorageService.saveInboundReceipt(clearedReceipt);
           loadData(true);
           if (tgRes.deletedCount > 0) {
@@ -2953,7 +3137,7 @@ export default function App() {
         // اگر ارسال خودکار گزارش تایید ورود فعال است و هنوز به کانال پیش‌فرض (یا در حالت PDF) ارسال نشده باشد
         const alreadySentDefault = Boolean(defaultTgChatId && tgRes.sentChatIds.includes(defaultTgChatId));
         if (liveSettings.telegramBotEnabled && shouldSendInboundConfirm && (!alreadySentDefault || !isTextOnlyMode)) {
-          autoSendInboundReceiptReportToTelegram(updatedReceipt, true, liveSettings, {
+          autoSendInboundReceiptReportToTelegram(receiptForReport, true, liveSettings, {
             onStart: () => showToast('در حال ارسال خودکار گزارش تایید ورود به تلگرام...'),
             onSuccess: (msg) => showToast(msg || '✈️ گزارش تایید ورود کالا با موفقیت به تلگرام ارسال شد.'),
             onError: (err) => showToast('⚠️ خطا در ارسال گزارش تایید ورود به تلگرام: ' + err),
@@ -3000,11 +3184,11 @@ export default function App() {
     const canDeleteReceipt =
       currentUser &&
       !isReadOnlyUser(currentUser) &&
+      currentUser.role !== 'warehouse' &&
       (currentUser.role === 'admin' ||
         currentUser.permissions?.canAccessAdmin ||
         currentUser.permissions?.canManageInventory ||
-        currentUser.permissions?.canDeleteInvoice ||
-        canUserOperateWarehouseVouchers(currentUser));
+        currentUser.permissions?.canDeleteInvoice);
     if (!canDeleteReceipt) {
       showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز حذف حواله ورود را ندارد.');
       return;
@@ -3015,6 +3199,10 @@ export default function App() {
       inboundReceipts.find((r) => r.id === receiptId);
     if (!receipt) return;
 
+    const stockState = {
+      products: StorageService.getProducts(),
+      movements: StorageService.getMovements(),
+    };
     let reversedConfirmedStock = false;
     if (
       receipt.status !== 'pending_verification' &&
@@ -3024,7 +3212,8 @@ export default function App() {
       receipt.items.forEach((it) => {
         const qty = Math.max(0, Number(it.receivedQuantity) || 0);
         if (it.productId && qty > 0) {
-          StorageService.adjustStock(
+          const adjusted = StorageService.prepareStockAdjustment(
+            stockState,
             it.productId,
             'adjustment',
             -qty,
@@ -3032,27 +3221,39 @@ export default function App() {
             receipt.purchaseInvoiceNumber || receipt.receiptNumber,
             it.variantId
           );
-          reversedConfirmedStock = true;
+          if (adjusted) reversedConfirmedStock = true;
         }
       });
     }
 
-    const linkedPurchase = purchaseInvoices.find(
-      (p) => p.id === receipt.purchaseInvoiceId || p.inboundReceiptId === receipt.id
-    );
-    if (linkedPurchase) {
-      StorageService.savePurchaseInvoice({
-        ...linkedPurchase,
-        inboundReceiptId: undefined,
-        status: reversedConfirmedStock ? 'pending_receipt' : linkedPurchase.status,
-      });
-    }
+    const currentPurchases = StorageService.getPurchaseInvoices();
+    const linkedPurchase =
+      currentPurchases.find((p) => p.id === receipt.purchaseInvoiceId || p.inboundReceiptId === receipt.id) ||
+      purchaseInvoices.find((p) => p.id === receipt.purchaseInvoiceId || p.inboundReceiptId === receipt.id);
+
+    const nextPurchases = linkedPurchase
+      ? currentPurchases.map((p) =>
+          p.id === linkedPurchase.id
+            ? {
+                ...p,
+                inboundReceiptId: undefined,
+                status: reversedConfirmedStock ? ('pending_receipt' as const) : p.status,
+              }
+            : p
+        )
+      : undefined;
 
     if (purchaseDraftFromReceipt?.id === receipt.id) {
       setPurchaseDraftFromReceipt(null);
     }
 
-    StorageService.deleteInboundReceipt(receipt.id);
+    const remainingReceipts = StorageService.getInboundReceipts().filter((r) => r.id !== receipt.id);
+    StorageService.saveInboundTransaction({
+      ...(reversedConfirmedStock ? { products: stockState.products, movements: stockState.movements } : {}),
+      inboundReceipts: remainingReceipts,
+      deletedInboundReceiptIds: [receipt.id],
+      ...(nextPurchases ? { purchaseInvoices: nextPurchases } : {}),
+    });
     loadData(true);
 
     StorageService.logActivity({
@@ -3942,26 +4143,28 @@ export default function App() {
 
       {/* Printable Invoice Modal */}
       {viewingInvoice && (
-        <InvoiceViewModal
-          invoice={viewingInvoice}
-          settings={settings}
-          onClose={() => setViewingInvoice(null)}
-          onEditInvoice={
-            !isReadOnlyUser(currentUser) && (currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice)
-              ? handleStartEditInvoice
-              : undefined
-          }
-          onConvertProforma={
-            !isReadOnlyUser(currentUser) && (currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice)
-              ? (inv) => {
-                  const success = handleConvertProforma(inv);
-                  if (success !== false) {
-                    setViewingInvoice(null);
+        <Suspense fallback={<LazySectionFallback />}>
+          <InvoiceViewModal
+            invoice={viewingInvoice}
+            settings={settings}
+            onClose={() => setViewingInvoice(null)}
+            onEditInvoice={
+              !isReadOnlyUser(currentUser) && (currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice)
+                ? handleStartEditInvoice
+                : undefined
+            }
+            onConvertProforma={
+              !isReadOnlyUser(currentUser) && (currentUser?.role === 'admin' || currentUser?.permissions.canCreateInvoice)
+                ? (inv) => {
+                    const success = handleConvertProforma(inv);
+                    if (success !== false) {
+                      setViewingInvoice(null);
+                    }
                   }
-                }
-              : undefined
-          }
-        />
+                : undefined
+            }
+          />
+        </Suspense>
       )}
 
       {/* Settings & Quick Branding Modal */}

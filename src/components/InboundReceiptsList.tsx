@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { InboundReceipt, InboundReceiptItem, InboundReceiptVerificationUpdates, PurchaseInvoice, StoreSettings, AppUser } from '../types';
 import { toPersianDigits } from '../utils/jalali';
 import { compareInboundReceiptsDesc } from '../utils/voucherSort';
-import { isReadOnlyUser, canUserCreatePurchase, canUserOperateWarehouseVouchers } from '../utils/permissions';
+import { isReadOnlyUser, canUserCreatePurchase } from '../utils/permissions';
 import { confirmAction } from '../utils/confirmDialog';
 import { InboundReceiptVerificationModal } from './InboundReceiptVerificationModal';
 import { InboundReceiptPrintModal } from './InboundReceiptPrintModal';
@@ -54,11 +54,11 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
     Boolean(
       onDeleteReceipt &&
         currentUser &&
+        currentUser.role !== 'warehouse' &&
         (currentUser.role === 'admin' ||
           currentUser.permissions?.canAccessAdmin ||
           currentUser.permissions?.canManageInventory ||
-          currentUser.permissions?.canDeleteInvoice ||
-          canUserOperateWarehouseVouchers(currentUser))
+          currentUser.permissions?.canDeleteInvoice)
     );
   const hasLinkedPurchase = (receipt: InboundReceipt): boolean =>
     Boolean(

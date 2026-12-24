@@ -465,7 +465,7 @@ export const InvoiceViewModal: React.FC<InvoiceViewModalProps> = ({
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
         showToast('فایل PDF دانلود شد و آماده ارسال در برنامه‌هاست.');
       }
     } catch (err: any) {

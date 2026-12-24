@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { Invoice, ExitSlipData, StoreSettings, AppUser, InboundReceipt, PurchaseInvoice, Customer, CustomerTransaction, CustomerFollowUpNote } from '../types';
 import { toPersianDigits, formatPrice, getCurrentJalaliTime, getCurrentJalaliDate, getInvoiceDaysAge } from './jalali';
-import { generatePdfBlob, getInvoicePdfFilename } from './pdfHelper';
+import { getInvoicePdfFilename } from './pdfPresets';
 import { StorageService } from './storage';
 import { apiFetch } from './authClient';
 import { SimpleInvoiceLayout } from '../components/SimpleInvoiceLayout';
@@ -1008,6 +1008,7 @@ export async function generateInvoicePdfBlob(
       } catch {}
     }
 
+    const { generatePdfBlob } = await import('./pdfHelper');
     const result = await generatePdfBlob(containerId, filename, {
       pageSize,
       orientation,
@@ -1142,6 +1143,7 @@ export async function generateExitSlipPdfBlob(
       } catch {}
     }
 
+    const { generatePdfBlob } = await import('./pdfHelper');
     const result = await generatePdfBlob(containerId, filename, {
       pageSize,
       orientation,
@@ -1182,6 +1184,7 @@ export async function generateInboundReceiptPdfBlob(
   // If the print modal is currently open in the DOM, reuse its visible layout directly
   const existingEl = document.getElementById('printable-inbound-receipt');
   if (existingEl) {
+    const { generatePdfBlob } = await import('./pdfHelper');
     return generatePdfBlob('printable-inbound-receipt', filename, {
       pageSize: 'a4',
       orientation: 'portrait',
@@ -1246,6 +1249,7 @@ export async function generateInboundReceiptPdfBlob(
       } catch {}
     }
 
+    const { generatePdfBlob } = await import('./pdfHelper');
     const result = await generatePdfBlob(containerId, filename, {
       pageSize: 'a4',
       orientation: 'portrait',
@@ -2498,15 +2502,15 @@ export function formatCustomerFollowUpReminderText(
     `🔔 <b>یادآوری تماس با مشتری (موعد پیگیری مذاکره)</b>`,
     `━━━━━━━━━━━━━━━━━━━━`,
     `👤 <b>نام مشتری / طرف‌حساب:</b> <b>${escapeTelegramHtml(customer.name)}</b>${customer.customerType === 'colleague' ? ' (همکار / عمده)' : ''}`,
-    customer.phone ? `📞 <b>شماره تماس:</b> <code>${toPersianDigits(customer.phone)}</code>` : '',
-    `📅 <b>تاریخ یادآور تماس:</b> <b>${toPersianDigits(dueDate)}</b>${dueDate === todayJalali ? ' (موعد امروز)' : ''}`,
+    customer.phone ? `📞 <b>شماره تماس:</b> <code>${escapeTelegramHtml(toPersianDigits(customer.phone))}</code>` : '',
+    `📅 <b>تاریخ یادآور تماس:</b> <b>${escapeTelegramHtml(toPersianDigits(dueDate))}</b>${dueDate === todayJalali ? ' (موعد امروز)' : ''}`,
     `📝 <b>متن یادداشت مذاکره:</b>`,
     `<i>«${escapeTelegramHtml(noteText)}»</i>`,
-    `🗓️ <b>تاریخ ثبت مذاکره:</b> ${toPersianDigits(noteDate)}`,
+    `🗓️ <b>تاریخ ثبت مذاکره:</b> ${escapeTelegramHtml(toPersianDigits(noteDate))}`,
     createdBy ? `👨‍💼 <b>ثبت‌کننده:</b> <b>${escapeTelegramHtml(createdBy)}</b>` : '',
     `━━━━━━━━━━━━━━━━━━━━`,
-    `📌 <b>اقدام لازم:</b> زمان یادآوری تماس با <b>${customer.name}</b> فرا رسیده است. لطفاً جهت پیگیری مذاکرات و هماهنگی سفارش با مشتری تماس حاصل فرمایید.`,
-    store ? `🏪 <i>${store}</i>` : '',
+    `📌 <b>اقدام لازم:</b> زمان یادآوری تماس با <b>${escapeTelegramHtml(customer.name)}</b> فرا رسیده است. لطفاً جهت پیگیری مذاکرات و هماهنگی سفارش با مشتری تماس حاصل فرمایید.`,
+    store ? `🏪 <i>${escapeTelegramHtml(store)}</i>` : '',
   ].filter(Boolean);
 
   return lines.join('\n');

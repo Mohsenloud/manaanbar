@@ -712,7 +712,7 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
       showToast('فایل PDF با موفقیت دانلود شد.');
     } catch (err: any) {
       console.error(err);

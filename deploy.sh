@@ -49,13 +49,42 @@ read_env_var() {
   local fallback="$2"
   if [ -f ".env" ]; then
     local val
-    val=$(grep -E "^${key}=" .env | tail -n1 | cut -d'=' -f2- | sed 's/[[:space:]]*#.*$//' | tr -d '\r"' | tr -d "'" | xargs || true)
+    val=$(grep -E "^${key}=" .env | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)
+    # Trim leading/trailing whitespace safely without mangling quotes or # inside values
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    if [[ "$val" == \"*\" ]] && [ "${#val}" -ge 2 ]; then
+      val="${val:1:${#val}-2}"
+    elif [[ "$val" == \'*\' ]] && [ "${#val}" -ge 2 ]; then
+      val="${val:1:${#val}-2}"
+    else
+      # Unquoted value: strip only whitespace-preceded inline comments
+      val=$(printf '%s' "$val" | sed -E 's/[[:space:]]+#.*$//')
+      val="${val%"${val##*[![:space:]]}"}"
+    fi
     if [ -n "$val" ]; then
-      echo "$val"
+      printf '%s\n' "$val"
       return
     fi
   fi
-  echo "$fallback"
+  printf '%s\n' "$fallback"
+}
+
+url_encode() {
+  local raw="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$raw"
+    return
+  fi
+  local LC_ALL=C i char out=""
+  for (( i = 0; i < ${#raw}; i++ )); do
+    char="${raw:i:1}"
+    case "$char" in
+      [a-zA-Z0-9._~-]) out+="$char" ;;
+      *) printf -v char '%%%02X' "'$char"; out+="$char" ;;
+    esac
+  done
+  printf '%s' "$out"
 }
 
 set_env_var_in_file() {
@@ -198,8 +227,9 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
     RAND_ADMIN_PASS=$(generate_random_hex 8)
     RAND_USER_PASS=$(generate_random_hex 8)
 
+    ENC_DB_PASS=$(url_encode "$RAND_DB_PASS")
     set_env_var_in_file ".env" "POSTGRES_PASSWORD" "$RAND_DB_PASS"
-    set_env_var_in_file ".env" "DATABASE_URL" "postgresql://mana_user:${RAND_DB_PASS}@localhost:5432/mana_db"
+    set_env_var_in_file ".env" "DATABASE_URL" "postgresql://mana_user:${ENC_DB_PASS}@localhost:5432/mana_db"
     set_env_var_in_file ".env" "SESSION_SECRET" "$RAND_SESSION_SECRET"
     set_env_var_in_file ".env" "INITIAL_ADMIN_PASSWORD" "$RAND_ADMIN_PASS"
     set_env_var_in_file ".env" "INITIAL_USER_PASSWORD" "$RAND_USER_PASS"
@@ -234,10 +264,13 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
       FINAL_PG_DB="${RECOVERED_PG_DB:-mana_db}"
       FINAL_SESSION_SECRET="${RECOVERED_SESSION_SECRET:-$(generate_random_hex 32)}"
 
+      ENC_PG_USER=$(url_encode "$FINAL_PG_USER")
+      ENC_PG_PASS=$(url_encode "$RECOVERED_PG_PASS")
+      ENC_PG_DB=$(url_encode "$FINAL_PG_DB")
       set_env_var_in_file ".env" "POSTGRES_USER" "$FINAL_PG_USER"
       set_env_var_in_file ".env" "POSTGRES_DB" "$FINAL_PG_DB"
       set_env_var_in_file ".env" "POSTGRES_PASSWORD" "$RECOVERED_PG_PASS"
-      set_env_var_in_file ".env" "DATABASE_URL" "postgresql://${FINAL_PG_USER}:${RECOVERED_PG_PASS}@localhost:5432/${FINAL_PG_DB}"
+      set_env_var_in_file ".env" "DATABASE_URL" "postgresql://${ENC_PG_USER}:${ENC_PG_PASS}@localhost:5432/${ENC_PG_DB}"
       set_env_var_in_file ".env" "SESSION_SECRET" "$FINAL_SESSION_SECRET"
       chmod 600 .env
       echo "✅ فایل .env با مشخصات دیتابیس فعلی شما ساخته شد (مجوز 600)."

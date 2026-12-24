@@ -500,11 +500,11 @@ export const InvoicesList: React.FC<InvoicesListProps> = ({
       const debtInfo = getInvoiceDebtInfo(inv);
       const remaining = debtInfo.remainingDebt;
       if (remaining <= 0) return;
-      const key = inv.customerId || inv.customerName.trim().toLowerCase();
+      let matchedCust = effectiveCustomers.find(
+        (c) => c.id === inv.customerId || c.name.trim().toLowerCase() === inv.customerName.trim().toLowerCase()
+      );
+      const key = matchedCust ? matchedCust.id : (inv.customerId || inv.customerName.trim().toLowerCase());
       if (!debtMap.has(key)) {
-        let matchedCust = effectiveCustomers.find(
-          (c) => c.id === inv.customerId || c.name.trim().toLowerCase() === inv.customerName.trim().toLowerCase()
-        );
         if (!matchedCust) {
           matchedCust = {
             id: inv.customerId || `cust-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,

@@ -6,6 +6,7 @@ import fs from 'fs';
 import os from 'os';
 import crypto from 'crypto';
 import dns from 'dns';
+import net from 'net';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import helmet from 'helmet';
@@ -87,12 +88,47 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .map((o) => o.trim())
   .filter(Boolean);
 
+function sanitizeHostHeaderServer(rawHost: unknown): string {
+  const first = typeof rawHost === 'string' ? rawHost.split(',')[0].trim() : '';
+  if (!first || first.length > 255) return '';
+  const match = first.match(
+    /^(?:([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)|(\[[0-9a-f:.]+\]))(?::(\d{1,5}))?$/i
+  );
+  if (!match) return '';
+  if (match[3]) {
+    const port = Number(match[3]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return '';
+  }
+  return first;
+}
+
+function sanitizeHttpProtocolServer(rawProto: unknown, fallback: unknown = 'http'): 'http' | 'https' {
+  const first = typeof rawProto === 'string' ? rawProto.split(',')[0].trim().toLowerCase() : '';
+  if (first === 'https' || first === 'http') return first;
+  const fb = typeof fallback === 'string' ? fallback.trim().toLowerCase() : '';
+  return fb === 'https' ? 'https' : 'http';
+}
+
+const DANGEROUS_OBJECT_KEYS_SET = new Set(['__proto__', 'constructor', 'prototype']);
+function hasDangerousObjectKeysServer(value: any, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 5) return false;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (hasDangerousObjectKeysServer(value[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (DANGEROUS_OBJECT_KEYS_SET.has(key)) return true;
+    if (hasDangerousObjectKeysServer(value[key], depth + 1)) return true;
+  }
+  return false;
+}
+
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const host = req.headers.host;
-  const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
-    ? req.headers['x-forwarded-host'].split(',')[0].trim()
-    : '';
+  const host = sanitizeHostHeaderServer(req.headers.host);
+  const forwardedHost = sanitizeHostHeaderServer(req.headers['x-forwarded-host']);
   const isSameOrigin = Boolean(
     origin &&
       (
@@ -1642,21 +1678,29 @@ function sealShareLinkServer(link: any, prevLink?: any): any {
     if (cleanPin) {
       result.pinHash = hashSecret(cleanPin);
       result.pinCodeEncrypted = encryptSharePinServer(cleanPin);
-    } else {
-      result.pinRequired = false;
+      return result;
     }
-    return result;
+    if (!result.pinRequired) {
+      result.pinRequired = false;
+      return result;
+    }
+    // Fall through to preserve existing prevLink PIN when pinRequired=true and empty string was sent
   }
 
   if (prevLink && typeof prevLink === 'object' && (!link.token || prevLink.token === link.token)) {
     if (prevLink.pinHash && prevLink.pinCodeEncrypted) {
       result.pinHash = prevLink.pinHash;
       result.pinCodeEncrypted = prevLink.pinCodeEncrypted;
+      return result;
     } else if (typeof prevLink.pinCode === 'string' && prevLink.pinCode.trim()) {
       const legacyPin = prevLink.pinCode.trim();
       result.pinHash = hashSecret(legacyPin);
       result.pinCodeEncrypted = encryptSharePinServer(legacyPin);
+      return result;
     }
+  }
+  if (incomingRawPin !== undefined && !String(incomingRawPin || '').trim()) {
+    result.pinRequired = false;
   }
   return result;
 }
@@ -2640,7 +2684,7 @@ async function recordServerActivityLog(
 ) {
   try {
     return await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const updatedDb = { ...currentDb };
       const entry = appendLogToDbObject(updatedDb, req, params);
       updatedDb.revision = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
@@ -2903,7 +2947,7 @@ app.post('/api/auth/recovery/confirm-telegram', authLoginLimiter, async (req, re
     let updatedAdminName = rawUsername;
 
     await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const users = Array.isArray(currentDb.users) && currentDb.users.length > 0
         ? [...currentDb.users]
         : [...DEFAULT_INITIAL_DATA.users];
@@ -2946,7 +2990,7 @@ app.post('/api/auth/recovery/confirm-telegram', authLoginLimiter, async (req, re
         entityId: users[idx].id,
         entityLabel: rawUsername,
       });
-      writeDatabase(nextDb, false, false);
+      await writeDatabaseAsync(nextDb, false, false);
       if (getPostgresStatus().connected) {
         await saveStateToPostgres(nextDb);
       }
@@ -3080,7 +3124,7 @@ app.post('/api/auth/login', authLoginLimiter, async (req, res) => {
 
     // Upgrade legacy plaintext password (if needed) and record server-verified login log atomically
     await enqueueDbWrite(async () => {
-      const { data: latestDb } = await getLatestConvergedDatabase();
+      const { data: latestDb } = await getLatestConvergedDatabase(true);
       const hashedResult = !isHashedSecret(matchedUser.password)
         ? ensureUsersPasswordsHashed(latestDb.users || [])
         : { changed: false, users: latestDb.users };
@@ -3105,7 +3149,7 @@ app.post('/api/auth/login', authLoginLimiter, async (req, res) => {
         latestDb.revision = (typeof latestDb.revision === 'number' ? latestDb.revision : 1) + 1;
       }
       latestDb.updatedAt = new Date().toISOString();
-      writeDatabase(latestDb, true, false);
+      await writeDatabaseAsync(latestDb, true, false);
       if (getPostgresStatus().connected) {
         saveStateToPostgres(latestDb).catch(() => {});
       }
@@ -3197,10 +3241,8 @@ const authGuardMiddleware: express.RequestHandler = async (req, res, next) => {
         try { return new URL(refererHeader).origin; } catch { return ''; }
       })();
       if (sourceOrigin) {
-        const host = req.headers.host;
-        const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
-          ? req.headers['x-forwarded-host'].split(',')[0].trim()
-          : '';
+        const host = sanitizeHostHeaderServer(req.headers.host);
+        const forwardedHost = sanitizeHostHeaderServer(req.headers['x-forwarded-host']);
         const matchesHost = Boolean(
           (host && (sourceOrigin === `https://${host}` || sourceOrigin === `http://${host}`)) ||
           (forwardedHost && (sourceOrigin === `https://${forwardedHost}` || sourceOrigin === `http://${forwardedHost}`)) ||
@@ -3575,10 +3617,16 @@ app.post('/api/database/import-sql', requireAdmin, express.text({ type: ['applic
     const forbiddenSqlPatterns: Array<{ pattern: RegExp; label: string }> = [
       { pattern: /\bALTER\s+SYSTEM\b/i, label: 'ALTER SYSTEM' },
       { pattern: /\b(?:CREATE|ALTER|DROP)\s+(?:ROLE|USER)\b/i, label: 'مدیریت نقش یا کاربر پایگاه‌داده' },
-      { pattern: /\b(?:CREATE|DROP)\s+DATABASE\b/i, label: 'ایجاد یا حذف پایگاه‌داده' },
+      { pattern: /\b(?:CREATE|ALTER|DROP)\s+DATABASE\b/i, label: 'ایجاد، تغییر یا حذف پایگاه‌داده' },
+      { pattern: /\b(?:CREATE|ALTER|DROP)\s+SCHEMA\b/i, label: 'تغییر ساختار Schema پایگاه‌داده' },
       { pattern: /\b(?:CREATE|ALTER)\s+(?:EXTENSION|FUNCTION|PROCEDURE)\b/i, label: 'ایجاد افزونه یا تابع پایگاه‌داده' },
+      { pattern: /\b(?:CREATE|ALTER|DROP)\s+(?:EVENT\s+)?TRIGGER\b/i, label: 'ایجاد یا تغییر Trigger پایگاه‌داده' },
+      { pattern: /\bSECURITY\s+DEFINER\b/i, label: 'SECURITY DEFINER' },
+      { pattern: /\bDO\s+(?:\$\$|\$[a-zA-Z0-9_]*\$|')/i, label: 'بلوک اجرایی PL/pgSQL (DO)' },
+      { pattern: /\b(?:EXECUTE|PREPARE|DEALLOCATE|CALL|LOAD)\b/i, label: 'دستور اجرایی پویا (EXECUTE/PREPARE/CALL/LOAD)' },
       { pattern: /\b(?:GRANT|REVOKE)\b/i, label: 'تغییر مجوزهای پایگاه‌داده' },
-      { pattern: /\bSET\s+(?:ROLE|SESSION\s+AUTHORIZATION)\b/i, label: 'تغییر نقش نشست پایگاه‌داده' },
+      { pattern: /\bSET\s+(?:ROLE|SESSION\s+AUTHORIZATION|(?:LOCAL\s+|SESSION\s+)?search_path)\b/i, label: 'تغییر نقش یا مسیر جستجوی نشست پایگاه‌داده' },
+      { pattern: /\b(?:INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP)\b[\s\S]*?\bpg_(?:catalog|proc|authid|roles|shadow|class|extension)\b/i, label: 'دستکاری جداول سیستمی PostgreSQL' },
       { pattern: /\bCOPY\b[\s\S]*?\b(?:PROGRAM|FROM\s+['"])/i, label: 'COPY PROGRAM / FILE' },
       { pattern: /\bpg_execute_server_program\b/i, label: 'pg_execute_server_program' },
       { pattern: /\bpg_read_(?:server_|binary_)?file\b/i, label: 'pg_read_file' },
@@ -3617,7 +3665,7 @@ app.post('/api/database/import-sql', requireAdmin, express.text({ type: ['applic
       // Reload system_state from PostgreSQL if updated
       const reloaded = await loadStateFromPostgres();
       if (reloaded) {
-        writeDatabase(reloaded, true, false);
+        await writeDatabaseAsync(reloaded, true, false);
       }
       return reloaded;
     }).catch((err: any) => {
@@ -3714,28 +3762,39 @@ async function getLatestConvergedDatabase(forceFresh = false): Promise<{ data: a
     }
   }
 
+  const hasBusinessRecords = (candidate: any): boolean => {
+    if (!candidate || typeof candidate !== 'object') return false;
+    return (
+      (Array.isArray(candidate.products) && candidate.products.length > 0) ||
+      (Array.isArray(candidate.invoices) && candidate.invoices.length > 0) ||
+      (Array.isArray(candidate.customers) && candidate.customers.length > 0) ||
+      (Array.isArray(candidate.purchaseInvoices) && candidate.purchaseInvoices.length > 0) ||
+      (Array.isArray(candidate.inboundReceipts) && candidate.inboundReceipts.length > 0)
+    );
+  };
+
   let resolved: { data: any; source: 'postgresql' | 'local-file' } = {
     data: localData,
     source: 'local-file',
   };
 
-  // If Postgres has populated data, PostgreSQL is the authoritative source of truth
-  if (pgData && typeof pgData === 'object' && Array.isArray(pgData.products) && pgData.products.length > 0) {
+  if (pgData && typeof pgData === 'object') {
     const pgRev = typeof pgData.revision === 'number' ? pgData.revision : 1;
     const pgUpdated = pgData.updatedAt ? new Date(pgData.updatedAt).getTime() : 0;
+    const pgHasEntities = hasBusinessRecords(pgData);
+    const localHasEntities = hasBusinessRecords(localData);
 
-    // Only prefer local if local has both higher revision AND contains actual products
-    if (
-      (localRev > pgRev || (localRev === pgRev && localUpdated > pgUpdated)) &&
-      Array.isArray(localData?.products) &&
-      localData.products.length > 0
-    ) {
+    // Do not allow an unpopulated fresh PostgreSQL DB (rev <= 1, no records) to overwrite populated local state
+    if (!pgHasEntities && pgRev <= 1 && localHasEntities) {
+      resolved = { data: localData, source: 'local-file' };
+    } else if (!localHasEntities && localRev <= 1 && pgHasEntities) {
+      // Fresh local seed should always yield to populated PostgreSQL state
+      resolved = { data: pgData, source: 'postgresql' };
+    } else if (localRev > pgRev || (localRev === pgRev && localUpdated > pgUpdated)) {
       resolved = { data: localData, source: 'local-file' };
     } else {
       resolved = { data: pgData, source: 'postgresql' };
     }
-  } else if (pgData && typeof pgData === 'object' && (Array.isArray(pgData.invoices) || Array.isArray(pgData.customers))) {
-    resolved = { data: pgData, source: 'postgresql' };
   }
 
   updateConvergedDbCache(resolved.data, resolved.source);
@@ -3821,12 +3880,9 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
     }
 
     // Anti-prototype pollution check
-    const dangerousKeys = ['__proto__', 'constructor', 'prototype'];
-    for (const key of Object.keys(incomingData)) {
-      if (dangerousKeys.includes(key)) {
-        console.warn(`[Security Alert] Blocked suspicious key: ${key}`);
-        return res.status(403).json({ success: false, message: 'درخواست غیرمجاز شناسایی و مسدود شد.' });
-      }
+    if (hasDangerousObjectKeysServer(incomingData)) {
+      console.warn('[Security Alert] Blocked suspicious prototype-pollution key in /api/db payload');
+      return res.status(403).json({ success: false, message: 'درخواست غیرمجاز شناسایی و مسدود شد.' });
     }
 
     // Execute save operation inside the serialized write queue to prevent concurrent race conditions
@@ -4163,6 +4219,7 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
               };
             });
       } else if (canAdjustProductStockOnly && Array.isArray(incomingData.products)) {
+        const allowNegativeStock = Boolean(currentDb.settings?.allowNegativeStock);
         const incomingProdById = new Map<string, any>();
         incomingData.products.forEach((p: any) => {
           if (p?.id) incomingProdById.set(p.id, p);
@@ -4180,24 +4237,35 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
               const iv = pv?.id ? incVarById.get(pv.id) : null;
               if (!iv || iv.stock === undefined) return pv;
               const parsedStock = Number(iv.stock);
-              return Number.isFinite(parsedStock) ? { ...pv, stock: parsedStock } : pv;
+              if (!Number.isFinite(parsedStock) || (!allowNegativeStock && parsedStock < 0)) {
+                const err: any = new Error('مقدار موجودی کالا نامعتبر است یا با تنظیمات عدم فروش منفی مغایرت دارد.');
+                err.statusCode = 400;
+                throw err;
+              }
+              return { ...pv, stock: parsedStock };
             });
             const totalStock = nextVariants.reduce((sum: number, v: any) => sum + (Number(v.stock) || 0), 0);
             return {
               ...prevProd,
               variants: nextVariants,
               stock: totalStock,
-              updatedAt: incProd.updatedAt || prevProd.updatedAt,
+              updatedAt: typeof incProd.updatedAt === 'string' ? incProd.updatedAt.slice(0, 60) : prevProd.updatedAt,
             };
           }
+          if (incProd.stock === undefined) return prevProd;
           const parsedStock = Number(incProd.stock);
-          if (!Number.isFinite(parsedStock) || parsedStock === Number(prevProd.stock)) {
+          if (!Number.isFinite(parsedStock) || (!allowNegativeStock && parsedStock < 0)) {
+            const err: any = new Error('مقدار موجودی کالا نامعتبر است یا با تنظیمات عدم فروش منفی مغایرت دارد.');
+            err.statusCode = 400;
+            throw err;
+          }
+          if (parsedStock === Number(prevProd.stock)) {
             return prevProd;
           }
           return {
             ...prevProd,
             stock: parsedStock,
-            updatedAt: incProd.updatedAt || prevProd.updatedAt,
+            updatedAt: typeof incProd.updatedAt === 'string' ? incProd.updatedAt.slice(0, 60) : prevProd.updatedAt,
           };
         });
       } else {
@@ -4451,31 +4519,73 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
         incomingData.purchaseInvoices.forEach((pi: any) => {
           if (pi?.id) incomingPiById.set(pi.id, pi);
         });
+        const allowedPurchaseStatuses = new Set(['pending_receipt', 'has_discrepancy', 'completed', 'cancelled']);
+        const allowedPayStatuses = new Set(['paid', 'partial', 'unpaid']);
+        const allowedPayMethods = new Set(['cash', 'pos', 'transfer', 'cheque', 'credit']);
         finalPurchases = currentPurchasesList.map((prevPi: any) => {
           const incPi = prevPi?.id ? incomingPiById.get(prevPi.id) : null;
           if (!incPi) return prevPi;
           const nextPi = { ...prevPi };
-          if (canSyncPurchaseStatusOnly && incPi.status) {
+          if (canSyncPurchaseStatusOnly && incPi.status !== undefined) {
+            if (!allowedPurchaseStatuses.has(String(incPi.status))) {
+              const err: any = new Error('وضعیت فاکتور خرید نامعتبر است.');
+              err.statusCode = 400;
+              throw err;
+            }
             nextPi.status = incPi.status;
           }
           if (canSettlePurchasesOnly) {
+            const maxTotal = Math.max(0, Number(prevPi.finalTotal) || 0);
+            if (incPi.paidAmount !== undefined) {
+              const parsedPaid = Number(incPi.paidAmount);
+              if (!Number.isFinite(parsedPaid) || parsedPaid < 0 || parsedPaid > maxTotal + 0.01) {
+                const err: any = new Error('مبلغ پرداختی فاکتور خرید باید عددی معتبر بین صفر تا جمع کل فاکتور باشد.');
+                err.statusCode = 400;
+                throw err;
+              }
+              nextPi.paidAmount = Math.min(parsedPaid, maxTotal);
+            }
+            if (incPi.paymentStatus !== undefined) {
+              if (!allowedPayStatuses.has(String(incPi.paymentStatus))) {
+                const err: any = new Error('وضعیت تسویه فاکتور خرید نامعتبر است.');
+                err.statusCode = 400;
+                throw err;
+              }
+              nextPi.paymentStatus = incPi.paymentStatus;
+            }
+            if (incPi.paymentMethod !== undefined) {
+              if (!allowedPayMethods.has(String(incPi.paymentMethod))) {
+                const err: any = new Error('روش پرداخت فاکتور خرید نامعتبر است.');
+                err.statusCode = 400;
+                throw err;
+              }
+              nextPi.paymentMethod = incPi.paymentMethod;
+            }
             const dueChanged =
-              incPi.paymentMethod === 'cheque' &&
+              nextPi.paymentMethod === 'cheque' &&
               normalizeJalaliDateServer(incPi.chequeDueDate) !== normalizeJalaliDateServer(prevPi.chequeDueDate);
-            nextPi.paymentStatus = incPi.paymentStatus ?? prevPi.paymentStatus;
-            nextPi.paidAmount = incPi.paidAmount !== undefined ? incPi.paidAmount : prevPi.paidAmount;
-            nextPi.paymentMethod = incPi.paymentMethod ?? prevPi.paymentMethod;
-            nextPi.chequeNumber = incPi.chequeNumber !== undefined ? incPi.chequeNumber : prevPi.chequeNumber;
-            nextPi.chequeDueDate = incPi.chequeDueDate !== undefined ? incPi.chequeDueDate : prevPi.chequeDueDate;
-            nextPi.chequeName = incPi.chequeName !== undefined ? incPi.chequeName : prevPi.chequeName;
+            nextPi.chequeNumber =
+              incPi.chequeNumber !== undefined
+                ? (incPi.chequeNumber ? String(incPi.chequeNumber).slice(0, 80) : undefined)
+                : prevPi.chequeNumber;
+            nextPi.chequeDueDate =
+              incPi.chequeDueDate !== undefined
+                ? (incPi.chequeDueDate ? String(incPi.chequeDueDate).slice(0, 30) : undefined)
+                : prevPi.chequeDueDate;
+            nextPi.chequeName =
+              incPi.chequeName !== undefined
+                ? (incPi.chequeName ? String(incPi.chequeName).slice(0, 120) : undefined)
+                : prevPi.chequeName;
             nextPi.transferDescription =
-              incPi.transferDescription !== undefined ? incPi.transferDescription : prevPi.transferDescription;
+              incPi.transferDescription !== undefined
+                ? (incPi.transferDescription ? String(incPi.transferDescription).slice(0, 300) : undefined)
+                : prevPi.transferDescription;
             if (dueChanged) {
               nextPi.chequeReminderSentAt = undefined;
               nextPi.chequeReminderSentForDate = undefined;
             }
           }
-          nextPi.updatedAt = incPi.updatedAt || prevPi.updatedAt;
+          nextPi.updatedAt = typeof incPi.updatedAt === 'string' ? incPi.updatedAt.slice(0, 60) : prevPi.updatedAt;
           return nextPi;
         });
       } else {
@@ -4485,6 +4595,12 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
       // 5. Inbound Receipts (warehouse & purchase creators only — never cashiers)
       let finalInbound: any[];
       if (callerIsWarehouse) {
+        const ALLOWED_INBOUND_STATUSES = new Set([
+          'pending_verification',
+          'confirmed',
+          'has_discrepancy',
+          'rejected',
+        ]);
         const incomingInboundById = new Map<string, any>();
         if (Array.isArray(incomingData.inboundReceipts)) {
           incomingData.inboundReceipts.forEach((r: any) => {
@@ -4509,25 +4625,63 @@ app.post('/api/db', dbWriteLimiter, async (req, res) => {
                   prevIt && Number(prevIt.buyPrice) > 0
                     ? Number(prevIt.buyPrice)
                     : lookupServerBuyPrice(it.productId, it.variantId);
+                const prevExpected = Number(prevIt?.expectedQuantity ?? it.expectedQuantity);
+                const safeExpected = Number.isFinite(prevExpected) ? Math.max(0, prevExpected) : 0;
+                const rawReceived =
+                  it.receivedQuantity !== undefined
+                    ? Number(it.receivedQuantity)
+                    : Number(prevIt?.receivedQuantity);
+                const safeReceived = Number.isFinite(rawReceived)
+                  ? Math.max(0, rawReceived)
+                  : Math.max(0, Number(prevIt?.receivedQuantity) || 0);
+                const rawDiscrepancy =
+                  it.discrepancy !== undefined
+                    ? Number(it.discrepancy)
+                    : safeReceived - safeExpected;
+                const safeDiscrepancy = Number.isFinite(rawDiscrepancy)
+                  ? rawDiscrepancy
+                  : safeReceived - safeExpected;
                 return {
                   ...(prevIt || {}),
-                  receivedQuantity: it.receivedQuantity !== undefined ? Number(it.receivedQuantity) || 0 : prevIt?.receivedQuantity,
-                  discrepancy: it.discrepancy !== undefined ? Number(it.discrepancy) || 0 : prevIt?.discrepancy,
-                  discrepancyReason: it.discrepancyReason !== undefined ? it.discrepancyReason : prevIt?.discrepancyReason,
+                  receivedQuantity: safeReceived,
+                  discrepancy: safeDiscrepancy,
+                  discrepancyReason:
+                    typeof it.discrepancyReason === 'string'
+                      ? it.discrepancyReason.slice(0, 500)
+                      : prevIt?.discrepancyReason,
                   buyPrice: serverBuy,
                 };
               })
             : prevR.items;
+          const computedTotalReceived = Array.isArray(nextItems)
+            ? nextItems.reduce((sum: number, item: any) => sum + (Math.max(0, Number(item?.receivedQuantity) || 0)), 0)
+            : Number(prevR.totalReceivedQuantity) || 0;
+          const computedTotalDiscrepancy = Array.isArray(nextItems)
+            ? nextItems.reduce((sum: number, item: any) => sum + (Number(item?.discrepancy) || 0), 0)
+            : Number(prevR.totalDiscrepancy) || 0;
+          const nextStatus =
+            typeof incR.status === 'string' && ALLOWED_INBOUND_STATUSES.has(incR.status)
+              ? incR.status
+              : prevR.status;
           return {
             ...prevR,
             items: nextItems,
-            totalReceivedQuantity: incR.totalReceivedQuantity !== undefined ? incR.totalReceivedQuantity : prevR.totalReceivedQuantity,
-            totalDiscrepancy: incR.totalDiscrepancy !== undefined ? incR.totalDiscrepancy : prevR.totalDiscrepancy,
-            status: incR.status ?? prevR.status,
-            warehouseNotes: incR.warehouseNotes !== undefined ? incR.warehouseNotes : prevR.warehouseNotes,
-            verifiedBy: incR.verifiedBy !== undefined ? incR.verifiedBy : prevR.verifiedBy,
-            verifiedDate: incR.verifiedDate !== undefined ? incR.verifiedDate : prevR.verifiedDate,
-            updatedAt: incR.updatedAt || nowIso,
+            totalReceivedQuantity: computedTotalReceived,
+            totalDiscrepancy: computedTotalDiscrepancy,
+            status: nextStatus,
+            warehouseNotes:
+              typeof incR.warehouseNotes === 'string'
+                ? incR.warehouseNotes.slice(0, 1500)
+                : prevR.warehouseNotes,
+            verifiedBy:
+              typeof incR.verifiedBy === 'string'
+                ? incR.verifiedBy.slice(0, 120)
+                : prevR.verifiedBy,
+            verifiedDate:
+              typeof incR.verifiedDate === 'string'
+                ? incR.verifiedDate.slice(0, 60)
+                : prevR.verifiedDate,
+            updatedAt: typeof incR.updatedAt === 'string' ? incR.updatedAt.slice(0, 60) : nowIso,
           };
         });
         // Auto-sync linked purchase invoice status when warehouse verifies an inbound receipt
@@ -4979,7 +5133,7 @@ app.post('/api/activity-logs', activityLogWriteLimiter, async (req, res) => {
     }
 
     const savedLog = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const liveUser = (currentDb?.users || []).find((u: any) => u.id === authUser.userId);
       if (!liveUser || liveUser.isActive === false) {
         throw new Error('حساب کاربری معتبر نیست.');
@@ -5042,7 +5196,7 @@ app.delete('/api/activity-logs', requireAdmin, async (req, res) => {
     setNoCacheHeaders(res);
     const authUser = (req as AuthenticatedRequest).authUser!;
     const result = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const prevCount = Array.isArray(currentDb.activityLogs) ? currentDb.activityLogs.length : 0;
       const liveUser = (currentDb?.users || []).find((u: any) => u.id === authUser.userId);
       const updatedDb = { ...currentDb, activityLogs: [] as any[] };
@@ -5152,7 +5306,7 @@ app.post('/api/messages', dbWriteLimiter, async (req, res) => {
     const shouldShowOnLogin = showOnLogin !== false;
 
     const result = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const settings = currentDb?.settings || {};
       if (settings.enableUserMessaging === false) {
         const err: any = new Error('ماژول پیام‌رسان داخلی توسط مدیر غیرفعال شده است.');
@@ -5249,9 +5403,8 @@ app.post('/api/messages', dbWriteLimiter, async (req, res) => {
 
       currentDb.revision = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
       currentDb.updatedAt = now.toISOString();
-      currentDb.checksum = crypto.createHash('sha256').update(JSON.stringify(currentDb, null, 2)).digest('hex');
 
-      const successLocal = writeDatabase(currentDb, true, false);
+      const successLocal = await writeDatabaseAsync(currentDb, true, false);
       let pgSaved = false;
       if (getPostgresStatus().connected) {
         try {
@@ -5287,7 +5440,7 @@ app.post('/api/messages/read-all', async (req, res) => {
     }
 
     const result = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const existingMessages = Array.isArray(currentDb.userMessages) ? currentDb.userMessages : [];
       const now = new Date();
       const dt = getTehranJalaliDateTime(now);
@@ -5312,8 +5465,7 @@ app.post('/api/messages/read-all', async (req, res) => {
       if (changed) {
         currentDb.revision = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
         currentDb.updatedAt = now.toISOString();
-        currentDb.checksum = crypto.createHash('sha256').update(JSON.stringify(currentDb, null, 2)).digest('hex');
-        writeDatabase(currentDb, true, false);
+        await writeDatabaseAsync(currentDb, true, false);
         if (getPostgresStatus().connected) {
           saveStateToPostgres(currentDb).catch(() => {});
         }
@@ -5341,7 +5493,7 @@ app.post('/api/messages/:id/read', async (req, res) => {
     }
 
     const result = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const existingMessages = Array.isArray(currentDb.userMessages) ? currentDb.userMessages : [];
       const now = new Date();
       const dt = getTehranJalaliDateTime(now);
@@ -5374,8 +5526,7 @@ app.post('/api/messages/:id/read', async (req, res) => {
       if (changed) {
         currentDb.revision = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
         currentDb.updatedAt = now.toISOString();
-        currentDb.checksum = crypto.createHash('sha256').update(JSON.stringify(currentDb, null, 2)).digest('hex');
-        writeDatabase(currentDb, true, false);
+        await writeDatabaseAsync(currentDb, true, false);
         if (getPostgresStatus().connected) {
           saveStateToPostgres(currentDb).catch(() => {});
         }
@@ -5402,7 +5553,7 @@ app.delete('/api/messages/:id', async (req, res) => {
     const deleteAllScope = req.query?.scope === 'all';
 
     const result = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       const existingMessages = Array.isArray(currentDb.userMessages) ? currentDb.userMessages : [];
       const targetMsg = existingMessages.find((m: any) => m?.id === targetId);
       if (!targetMsg) {
@@ -5435,7 +5586,7 @@ app.delete('/api/messages/:id', async (req, res) => {
 
       currentDb.revision = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
       currentDb.updatedAt = new Date().toISOString();
-      writeDatabase(currentDb, true, false);
+      await writeDatabaseAsync(currentDb, true, false);
       if (getPostgresStatus().connected) {
         saveStateToPostgres(currentDb).catch(() => {});
       }
@@ -5510,7 +5661,7 @@ app.post('/api/db/delete-item', dbWriteLimiter, async (req, res) => {
 
     const cleanId = id.trim();
     const result = await enqueueDbWrite(async () => {
-      const { data: currentDb } = await getLatestConvergedDatabase();
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
       if (type === 'user') {
         if (cleanId === authUser?.userId) {
           const err: any = new Error('امکان حذف حساب کاربری فعال خودتان وجود ندارد.');
@@ -5858,7 +6009,7 @@ app.post('/api/backups/restore', requireAdmin, async (req, res) => {
       return res.status(404).json({ success: false, message: 'فایل پشتیبان مورد نظر یافت نشد.' });
     }
 
-    const content = fs.readFileSync(backupFilePath, 'utf-8');
+    const content = await fs.promises.readFile(backupFilePath, 'utf-8');
     const parsed = JSON.parse(content);
     const targetData =
       parsed?.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
@@ -5868,6 +6019,9 @@ app.post('/api/backups/restore', requireAdmin, async (req, res) => {
     const validation = validateDatabaseSchema(targetData);
     if (!validation.valid) {
       return res.status(400).json({ success: false, message: `محتوای فایل پشتیبان معتبر نیست: ${validation.error}` });
+    }
+    if (hasDangerousObjectKeysServer(targetData)) {
+      return res.status(403).json({ success: false, message: 'فایل پشتیبان حاوی ساختار غیرمجاز است.' });
     }
 
     const authUser = (req as AuthenticatedRequest).authUser;
@@ -5900,7 +6054,7 @@ app.post('/api/backups/restore', requireAdmin, async (req, res) => {
       });
 
       // Overwrite database with target backup
-      const ok = writeDatabase(finalState, false);
+      const ok = await writeDatabaseAsync(finalState, false);
       if (!ok) {
         throw new Error('خطا در اعمال اطلاعات نسخه پشتیبان بر روی پایگاه‌داده.');
       }
@@ -6052,6 +6206,9 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
     if (!validation.valid) {
       return res.status(400).json({ success: false, message: `فایل نامعتبر است: ${validation.error}` });
     }
+    if (hasDangerousObjectKeysServer(actualData)) {
+      return res.status(403).json({ success: false, message: 'فایل بارگذاری‌شده حاوی ساختار غیرمجاز است.' });
+    }
 
     if (!fs.existsSync(BACKUPS_DIR)) {
       fs.mkdirSync(BACKUPS_DIR, { recursive: true });
@@ -6107,7 +6264,7 @@ app.post('/api/backups/upload', requireAdmin, async (req, res) => {
           entityType: 'backup',
           entityId: filename,
         });
-        const ok = writeDatabase(finalState, false);
+        const ok = await writeDatabaseAsync(finalState, false);
         if (!ok) {
           throw new Error('خطا در ذخیره‌سازی اطلاعات بازیابی‌شده روی سرور.');
         }
@@ -6435,6 +6592,9 @@ app.post('/api/peer-sync/push', peerSyncLimiter, requirePeerSyncAuth, async (req
     if (!validation.valid) {
       return res.status(400).json({ success: false, message: `داده ارسالی نامعتبر است: ${validation.error}` });
     }
+    if (hasDangerousObjectKeysServer(incomingData)) {
+      return res.status(403).json({ success: false, message: 'داده ارسالی حاوی ساختار غیرمجاز است.' });
+    }
 
     const incomingBizChecksum = computeBusinessChecksum(incomingData);
 
@@ -6513,7 +6673,7 @@ app.post('/api/peer-sync/push', peerSyncLimiter, requirePeerSyncAuth, async (req
         entityType: 'system',
       });
 
-      const ok = writeDatabase(finalState, false);
+      const ok = await writeDatabaseAsync(finalState, false);
       if (!ok) {
         throw new Error('خطا در ذخیره داده‌های همگام‌سازی شده روی دیسک سرور.');
       }
@@ -6944,7 +7104,7 @@ app.post('/api/server-sync/apply', requireAdmin, async (req, res) => {
         entityType: 'system',
       });
 
-      const ok = writeDatabase(nextState, false);
+      const ok = await writeDatabaseAsync(nextState, false);
       if (!ok) {
         throw new Error('خطا در ذخیره‌سازی نسخه نهایی روی دیسک سرور.');
       }
@@ -7174,7 +7334,7 @@ async function executeScheduledOrManualSyncCycle(forceAttempt = false): Promise<
             mergeActivityLogs,
           }
         );
-        writeDatabase(mirrored, false);
+        await writeDatabaseAsync(mirrored, false);
         if (getPostgresStatus().connected) {
           await saveStateToPostgres(mirrored).catch(() => {});
         }
@@ -7251,31 +7411,61 @@ export function sanitizeTelegramBotToken(rawToken?: string): string {
 }
 
 function isPrivateOrMetadataIp(rawIp: string): boolean {
-  const cleaned = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const cleaned = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
   if (!cleaned) return true;
-  const ipv4Mapped = cleaned.startsWith('::ffff:') ? cleaned.slice(7) : cleaned;
 
-  if (ipv4Mapped === '0.0.0.0' || ipv4Mapped === '::1' || ipv4Mapped === '::') {
+  let ipv4Candidate = cleaned;
+  if (cleaned.startsWith('::ffff:')) {
+    const mapped = cleaned.slice(7);
+    if (mapped.includes('.')) {
+      ipv4Candidate = mapped;
+    } else {
+      const hexParts = mapped.split(':');
+      if (hexParts.length !== 2) return true;
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      if (!Number.isFinite(hi) || !Number.isFinite(lo) || hi < 0 || hi > 0xffff || lo < 0 || lo > 0xffff) {
+        return true;
+      }
+      ipv4Candidate = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    }
+  }
+
+  if (ipv4Candidate === '0.0.0.0' || ipv4Candidate === '::1' || ipv4Candidate === '::') {
     return true;
   }
 
-  // IPv6 link-local / unique-local
-  if (ipv4Mapped.startsWith('fe80:') || ipv4Mapped.startsWith('fc') || ipv4Mapped.startsWith('fd')) {
+  // IPv6 NAT64 / link-local (fe80::/10) / unique-local (fc00::/7) / multicast (ff00::/8)
+  if (
+    ipv4Candidate.startsWith('64:ff9b:') ||
+    ipv4Candidate.startsWith('fe8') ||
+    ipv4Candidate.startsWith('fe9') ||
+    ipv4Candidate.startsWith('fea') ||
+    ipv4Candidate.startsWith('feb') ||
+    ipv4Candidate.startsWith('fc') ||
+    ipv4Candidate.startsWith('fd') ||
+    ipv4Candidate.startsWith('ff')
+  ) {
     return true;
   }
 
   // Dotted-quad IPv4 checks
-  const v4 = ipv4Mapped.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  const v4 = ipv4Candidate.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4) {
-    const a = Number(v4[1]);
-    const b = Number(v4[2]);
+    const octets = [Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4])];
+    if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return true;
+    const [a, b] = octets;
     if (a === 127 || a === 10 || a === 0) return true;
     if (a === 169 && b === 254) return true; // Cloud metadata / link-local
     if (a === 192 && b === 168) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 100 && b >= 64 && b <= 127) return true; // Carrier-grade NAT
+    if (a >= 224) return true; // Multicast & reserved
+    return false;
   }
-  return false;
+
+  // Valid global IPv6 stays permitted; non-IP strings fail closed
+  return net.isIP(ipv4Candidate) !== 6;
 }
 
 function isPrivateOrMetadataHost(rawHostname: string): boolean {
@@ -7555,6 +7745,7 @@ async function callTelegramApi(endpoint: string, options: TelegramCallOptions = 
   const buildFetchOptions = (customDispatcher?: any) => {
     const opts: any = {
       method: httpMethod,
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     };
     if (customDispatcher) {
@@ -8094,7 +8285,7 @@ async function checkAndSendServerProformaReminders(overrides?: {
 
     if (sentUpdates.length > 0) {
       await enqueueDbWrite(async () => {
-        const { data: latestDb } = await getLatestConvergedDatabase();
+        const { data: latestDb } = await getLatestConvergedDatabase(true);
         const currentInvoices = Array.isArray(latestDb?.invoices) ? [...latestDb.invoices] : [];
         let anyUpdated = false;
 
@@ -8122,7 +8313,7 @@ async function checkAndSendServerProformaReminders(overrides?: {
           invoices: currentInvoices,
           updatedAt: new Date().toISOString(),
         };
-        writeDatabase(nextDb, true, true);
+        await writeDatabaseAsync(nextDb, true, true);
         if (getPostgresStatus().connected) {
           try {
             await saveStateToPostgres(nextDb);
@@ -8183,11 +8374,17 @@ app.post('/api/telegram/check-proforma-reminders', requireAdmin, async (req, res
 });
 
 // Proforma reminders status endpoint
-app.get('/api/telegram/proforma-reminders-status', requireAdmin, (req, res) => {
+app.get('/api/telegram/proforma-reminders-status', requireAdmin, async (req, res) => {
   try {
-    const dbData = readDatabase();
+    const { data: dbData } = await getLatestConvergedDatabase();
     const invoices = Array.isArray(dbData?.invoices) ? dbData.invoices : [];
-    const activeProformas = invoices.filter((inv: any) => inv.isProforma && !inv.convertedAt);
+    const activeProformas = invoices.filter(
+      (inv: any) =>
+        (inv.isProforma === true || inv.isProforma === 'true') &&
+        !inv.convertedAt &&
+        !inv.isDeleted &&
+        inv.deleted !== true
+    );
 
     const dueList = activeProformas
       .map((inv: any) => ({
@@ -8214,12 +8411,14 @@ app.get('/api/telegram/proforma-reminders-status', requireAdmin, (req, res) => {
 });
 
 // Run background proforma reminder check periodically (every 30 mins) & 10 seconds after startup
-setTimeout(() => {
+const proformaStartupTimer = setTimeout(() => {
   checkAndSendServerProformaReminders().catch((e) => console.warn('[Proforma Reminder] Initial check error:', e));
 }, 10000);
-setInterval(() => {
+proformaStartupTimer.unref();
+const proformaInterval = setInterval(() => {
   checkAndSendServerProformaReminders().catch((e) => console.warn('[Proforma Reminder] Interval check error:', e));
 }, 30 * 60 * 1000);
+proformaInterval.unref();
 
 // 12.2.3 Customer Negotiation Notes & Next Call Reminder (یادآوری تماس با مشتری در تلگرام در زمان فرا رسیدن موعد)
 function normalizeJalaliDateServer(raw?: string | null): string {
@@ -8385,7 +8584,7 @@ async function checkAndSendCustomerFollowUpReminders(overrides?: {
 
     if (sentUpdates.length > 0) {
       await enqueueDbWrite(async () => {
-        const { data: latestDb } = await getLatestConvergedDatabase();
+        const { data: latestDb } = await getLatestConvergedDatabase(true);
         const currentCustomers = Array.isArray(latestDb?.customers) ? [...latestDb.customers] : [];
         let anyUpdated = false;
 
@@ -8419,7 +8618,7 @@ async function checkAndSendCustomerFollowUpReminders(overrides?: {
           customers: currentCustomers,
           updatedAt: new Date().toISOString(),
         };
-        writeDatabase(nextDb, true, true);
+        await writeDatabaseAsync(nextDb, true, true);
         if (getPostgresStatus().connected) {
           try {
             await saveStateToPostgres(nextDb);
@@ -8491,12 +8690,14 @@ app.post('/api/telegram/check-followup-reminders', async (req, res) => {
 });
 
 // Run background customer follow-up reminder check periodically (every 15 mins) & 12 seconds after startup
-setTimeout(() => {
+const followUpStartupTimer = setTimeout(() => {
   checkAndSendCustomerFollowUpReminders().catch((e) => console.warn('[Follow-Up Reminder] Initial check error:', e));
 }, 12000);
-setInterval(() => {
+followUpStartupTimer.unref();
+const followUpInterval = setInterval(() => {
   checkAndSendCustomerFollowUpReminders().catch((e) => console.warn('[Follow-Up Reminder] Interval check error:', e));
 }, 15 * 60 * 1000);
+followUpInterval.unref();
 
 // 12.2.4 Receivable & Payable Cheque 7-Day Advance Telegram Reminders (یادآوری یک هفته قبل از سررسید چک‌ها)
 let chequeReminderDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -8858,7 +9059,7 @@ async function checkAndSendServerChequeReminders(overrides?: {
 
     if (sentUpdates.length > 0) {
       await enqueueDbWrite(async () => {
-        const { data: latestDb } = await getLatestConvergedDatabase();
+        const { data: latestDb } = await getLatestConvergedDatabase(true);
         const nextDb = {
           ...latestDb,
           invoices: Array.isArray(latestDb?.invoices) ? [...latestDb.invoices] : [],
@@ -8916,7 +9117,7 @@ async function checkAndSendServerChequeReminders(overrides?: {
         });
 
         nextDb.updatedAt = new Date().toISOString();
-        writeDatabase(nextDb, true, true);
+        await writeDatabaseAsync(nextDb, true, true);
         if (getPostgresStatus().connected) {
           try {
             await saveStateToPostgres(nextDb);
@@ -9016,12 +9217,14 @@ app.get('/api/telegram/cheque-reminders-status', requireAdmin, (_req, res) => {
 });
 
 // Run background 7-day cheque reminder check periodically (every 30 mins) & 15 seconds after startup
-setTimeout(() => {
+const chequeStartupTimer = setTimeout(() => {
   checkAndSendServerChequeReminders().catch((e) => console.warn('[Cheque Reminder] Initial check error:', e));
 }, 15000);
-setInterval(() => {
+chequeStartupTimer.unref();
+const chequeInterval = setInterval(() => {
   checkAndSendServerChequeReminders().catch((e) => console.warn('[Cheque Reminder] Interval check error:', e));
 }, 30 * 60 * 1000);
+chequeInterval.unref();
 
 // 12.3 Send PDF Document to Chat/Channel/Group (sendDocument)
 app.post('/api/telegram/send-pdf', async (req, res) => {
@@ -10282,6 +10485,7 @@ app.post('/api/ai/scan-plate', async (req, res) => {
       const chatRes = await withAiRetry(() =>
         fetch(chatUrl, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -10447,6 +10651,7 @@ app.post('/api/ai/test-connection', requireAdmin, async (req, res) => {
 
       const response = await fetch(targetUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -10714,6 +10919,7 @@ async function processVoiceWithAI(
         try {
           const whisperRes = await fetch(whisperUrl, {
             method: 'POST',
+            redirect: 'error',
             headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
             body: form,
             signal: AbortSignal.timeout(18000),
@@ -10756,68 +10962,75 @@ async function processVoiceWithAI(
         }
       }
 
-      // Secondary Fallback: Chat completions multimodal input_audio (only if Gemini STT wasn't configured or failed)
+      // Secondary Fallback: Chat completions multimodal input_audio (supports mp3/wav only; skip unsupported raw ogg/webm when ffmpeg is missing)
       if (!transcript && !noSpeechDetected) {
-        const audioPromptText = [
-          'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
-          'نام کالاها، اعداد، قیمت‌ها و واحدها را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
-          customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n');
+        const isInputAudioSupportedFormat = preparedAudio.format === 'mp3' || preparedAudio.format === 'wav';
+        if (!isInputAudioSupportedFormat) {
+          fallbackDiag = `تبدیل فرمت صوتی (${preparedAudio.format}) به mp3 نیازمند نصب ffmpeg روی سرور است`;
+          console.warn('[AI Voice] Skipping input_audio fallback because ffmpeg is unavailable for format:', preparedAudio.format);
+        } else {
+          const audioPromptText = [
+            'متن این پیام صوتی فارسی کارگاهی/انبارداری را با دقت بالا و دقیقاً مطابق گفتار پیاده‌سازی کن.',
+            'نام کالاها، اعداد، قیمت‌ها و واحدها را با دقت کامل بنویس. فقط متن رونویسی‌شده را برگردان.',
+            customPrompt ? `راهنمای اصطلاحات کارگاه: ${customPrompt}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
 
-        const candidateModels = isOpenRouterGateway
-          ? Array.from(new Set([chatModel, 'google/gemini-2.5-flash', 'google/gemini-2.0-flash-001']))
-          : [chatModel];
+          const candidateModels = isOpenRouterGateway
+            ? Array.from(new Set([chatModel, 'google/gemini-2.5-flash', 'google/gemini-2.0-flash-001']))
+            : [chatModel];
 
-        const nonAudioRefusalRegex =
-          /please upload|upload the audio|cannot (hear|listen|process|access) audio|do not have access to (audio|the audio)|don't have access to (audio|the audio)|unable to (hear|listen|process|transcribe) audio|no audio (was )?(provided|attached|uploaded)|send the audio|فایل صوتی ارسال نشده|امکان (شنیدن|پردازش) (فایل )?صوت/i;
+          const nonAudioRefusalRegex =
+            /please upload|upload the audio|cannot (hear|listen|process|access) audio|do not have access to (audio|the audio)|don't have access to (audio|the audio)|unable to (hear|listen|process|transcribe) audio|no audio (was )?(provided|attached|uploaded)|send the audio|فایل صوتی ارسال نشده|امکان (شنیدن|پردازش) (فایل )?صوت/i;
 
-        for (const candidateModel of candidateModels) {
-          if (transcript) break;
-          try {
-            const audioChatRes = await fetch(chatUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-              },
-              body: JSON.stringify({
-                model: candidateModel,
-                messages: [
-                  {
-                    role: 'user',
-                    content: [
-                      { type: 'text', text: audioPromptText },
-                      {
-                        type: 'input_audio',
-                        input_audio: {
-                          data: mp3OrOrigBase64,
-                          format: preparedAudio.format,
+          for (const candidateModel of candidateModels) {
+            if (transcript) break;
+            try {
+              const audioChatRes = await fetch(chatUrl, {
+                method: 'POST',
+                redirect: 'error',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+                },
+                body: JSON.stringify({
+                  model: candidateModel,
+                  messages: [
+                    {
+                      role: 'user',
+                      content: [
+                        { type: 'text', text: audioPromptText },
+                        {
+                          type: 'input_audio',
+                          input_audio: {
+                            data: mp3OrOrigBase64,
+                            format: preparedAudio.format,
+                          },
                         },
-                      },
-                    ],
-                  },
-                ],
-              }),
-              signal: AbortSignal.timeout(15000),
-            });
-            const audioChatData = await audioChatRes.json().catch(() => ({}));
-            if (audioChatRes.ok) {
-              const candidateText = String(audioChatData?.choices?.[0]?.message?.content || '').trim();
-              if (candidateText && !nonAudioRefusalRegex.test(candidateText)) {
-                transcript = candidateText;
-                transcriptionModel = `${candidateModel}:input_audio`;
-              } else if (candidateText) {
-                fallbackDiag = 'مدل متنی انتخاب‌شده از ورودی صوتی پشتیبانی نمی‌کند';
+                      ],
+                    },
+                  ],
+                }),
+                signal: AbortSignal.timeout(15000),
+              });
+              const audioChatData = await audioChatRes.json().catch(() => ({}));
+              if (audioChatRes.ok) {
+                const candidateText = String(audioChatData?.choices?.[0]?.message?.content || '').trim();
+                if (candidateText && !nonAudioRefusalRegex.test(candidateText)) {
+                  transcript = candidateText;
+                  transcriptionModel = `${candidateModel}:input_audio`;
+                } else if (candidateText) {
+                  fallbackDiag = 'مدل متنی انتخاب‌شده از ورودی صوتی پشتیبانی نمی‌کند';
+                }
+              } else {
+                fallbackDiag = String(audioChatData?.error?.message || `HTTP ${audioChatRes.status}`);
+                console.warn('[AI Voice] input_audio fallback failed:', candidateModel, fallbackDiag);
               }
-            } else {
-              fallbackDiag = String(audioChatData?.error?.message || `HTTP ${audioChatRes.status}`);
-              console.warn('[AI Voice] input_audio fallback failed:', candidateModel, fallbackDiag);
+            } catch (audioChatErr: any) {
+              fallbackDiag = String(audioChatErr?.message || audioChatErr || '');
+              console.warn('[AI Voice] input_audio fallback error:', candidateModel, fallbackDiag);
             }
-          } catch (audioChatErr: any) {
-            fallbackDiag = String(audioChatErr?.message || audioChatErr || '');
-            console.warn('[AI Voice] input_audio fallback error:', candidateModel, fallbackDiag);
           }
         }
       }
@@ -10859,6 +11072,7 @@ async function processVoiceWithAI(
     let chatRes = await withAiRetry(() =>
       fetch(chatUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -10873,6 +11087,7 @@ async function processVoiceWithAI(
       chatRes = await withAiRetry(() =>
         fetch(chatUrl, {
           method: 'POST',
+          redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
             ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -11116,6 +11331,7 @@ async function processInvoicePhotoWithAI(
     const chatRes = await withAiRetry(() =>
       fetch(chatUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
@@ -11344,7 +11560,7 @@ async function recordPendingTelegramMessagesOnReceipt(
       };
       currentDb.inboundReceipts = list;
       currentDb.updatedAt = new Date().toISOString();
-      writeDatabase(currentDb, true, true);
+      await writeDatabaseAsync(currentDb, true, true);
       if (getPostgresStatus().connected) {
         await saveStateToPostgres(currentDb);
       }
@@ -11410,7 +11626,6 @@ app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
     }
 
     const receiptId = String(req.body?.receiptId || '').trim();
-    const clientConfirmHtml = String(req.body?.confirmationText || '').trim();
     if (!receiptId) {
       return res.status(400).json({ success: false, error: 'شناسه حواله ورود مشخص نشده است.' });
     }
@@ -11435,20 +11650,17 @@ app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
 
     const list = Array.isArray(dbData?.inboundReceipts) ? dbData.inboundReceipts : [];
     const serverReceipt = list.find((r: any) => r && r.id === receiptId);
-    const receiptForMessage = req.body?.receiptSnapshot && typeof req.body.receiptSnapshot === 'object'
-      ? { ...(serverReceipt || {}), ...req.body.receiptSnapshot }
-      : serverReceipt;
 
-    if (!receiptForMessage) {
-      return res.status(404).json({ success: false, error: 'حواله ورود یافت نشد.' });
+    // Authoritative check: receipt MUST exist on server (never fabricate/route unpersisted client snapshots)
+    if (!serverReceipt) {
+      return res.status(404).json({ success: false, error: 'حواله ورود در سرور یافت نشد.' });
     }
 
     const isTelegramOrigin =
-      receiptForMessage.source === 'telegram_photo' || receiptForMessage.source === 'telegram_voice';
-    const pendingListRaw = Array.isArray(serverReceipt?.telegramPendingMessages)
+      serverReceipt.source === 'telegram_photo' || serverReceipt.source === 'telegram_voice';
+    // Routing metadata is strictly authoritative from serverReceipt (never from req.body.receiptSnapshot)
+    const pendingListRaw = Array.isArray(serverReceipt.telegramPendingMessages)
       ? serverReceipt.telegramPendingMessages
-      : Array.isArray(receiptForMessage?.telegramPendingMessages)
-      ? receiptForMessage.telegramPendingMessages
       : [];
 
     if (!isTelegramOrigin && pendingListRaw.length === 0) {
@@ -11469,7 +11681,7 @@ app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
     for (const entry of pendingListRaw) {
       const cId = String(entry?.chatId || '').trim();
       const mId = Number(entry?.messageId || 0);
-      if (!cId) continue;
+      if (!cId || !/^(?:-?\d+|@[a-zA-Z0-9_]{3,})$/.test(cId)) continue;
       targetChatIds.add(cId);
       if (mId > 0) {
         const key = `${cId}:${mId}`;
@@ -11493,11 +11705,9 @@ app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
       }
     }
 
-    // Also include original sender chatId if not already targeted
-    const senderChatId = String(
-      serverReceipt?.voiceSender?.chatId || receiptForMessage?.voiceSender?.chatId || ''
-    ).trim();
-    if (isTelegramOrigin && senderChatId) {
+    // Also include original sender chatId from authoritative serverReceipt
+    const senderChatId = String(serverReceipt?.voiceSender?.chatId || '').trim();
+    if (isTelegramOrigin && senderChatId && /^(?:-?\d+|@[a-zA-Z0-9_]{3,})$/.test(senderChatId)) {
       targetChatIds.add(senderChatId);
     }
 
@@ -11514,9 +11724,44 @@ app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
       targetChatIds.add(defaultChannelChatId);
     }
 
-    const htmlMessage = (
-      clientConfirmHtml || buildInboundReceiptConfirmTelegramHtml(receiptForMessage, serverSettings)
-    ).slice(0, 4096);
+    // Build safe display snapshot preserving server identity/routing and sanitizing any immediate client verification summary
+    const clientSnap = req.body?.receiptSnapshot && typeof req.body.receiptSnapshot === 'object' ? req.body.receiptSnapshot : null;
+    const safeStatus =
+      clientSnap?.status === 'confirmed' || clientSnap?.status === 'has_discrepancy'
+        ? clientSnap.status
+        : serverReceipt.status;
+    const safeItems = Array.isArray(clientSnap?.items)
+      ? clientSnap.items.slice(0, 100).map((it: any) => ({
+          productName: String(it?.productName || '-').slice(0, 160),
+          unit: it?.unit ? String(it.unit).slice(0, 30) : undefined,
+          receivedQuantity: Math.max(0, Number(it?.receivedQuantity) || 0),
+          discrepancy: Number.isFinite(Number(it?.discrepancy)) ? Number(it.discrepancy) : 0,
+        }))
+      : serverReceipt.items;
+    const receiptForMessage = {
+      ...serverReceipt,
+      status: safeStatus,
+      supplierName: clientSnap?.supplierName ? String(clientSnap.supplierName).slice(0, 160) : serverReceipt.supplierName,
+      purchaseInvoiceNumber: clientSnap?.purchaseInvoiceNumber
+        ? String(clientSnap.purchaseInvoiceNumber).slice(0, 80)
+        : serverReceipt.purchaseInvoiceNumber,
+      verifiedBy: clientSnap?.verifiedBy ? String(clientSnap.verifiedBy).slice(0, 120) : serverReceipt.verifiedBy,
+      verifiedDate: clientSnap?.verifiedDate ? String(clientSnap.verifiedDate).slice(0, 60) : serverReceipt.verifiedDate,
+      warehouseNotes: clientSnap?.warehouseNotes ? String(clientSnap.warehouseNotes).slice(0, 500) : serverReceipt.warehouseNotes,
+      totalReceivedQuantity: Number.isFinite(Number(clientSnap?.totalReceivedQuantity))
+        ? Math.max(0, Number(clientSnap.totalReceivedQuantity))
+        : serverReceipt.totalReceivedQuantity,
+      totalExpectedQuantity: Number.isFinite(Number(clientSnap?.totalExpectedQuantity))
+        ? Math.max(0, Number(clientSnap.totalExpectedQuantity))
+        : serverReceipt.totalExpectedQuantity,
+      totalDiscrepancy: Number.isFinite(Number(clientSnap?.totalDiscrepancy))
+        ? Number(clientSnap.totalDiscrepancy)
+        : serverReceipt.totalDiscrepancy,
+      items: safeItems,
+    };
+
+    // Always generate escaped confirmation HTML strictly on the server (never raw client HTML)
+    const htmlMessage = buildInboundReceiptConfirmTelegramHtml(receiptForMessage, serverSettings).slice(0, 4096);
 
     const sentChatIds: string[] = [];
     for (const cId of targetChatIds) {
@@ -11566,7 +11811,7 @@ app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
           };
           currentDb.inboundReceipts = curList;
           currentDb.updatedAt = new Date().toISOString();
-          writeDatabase(currentDb, true, true);
+          await writeDatabaseAsync(currentDb, true, true);
           if (getPostgresStatus().connected) {
             await saveStateToPostgres(currentDb);
           }
@@ -11815,16 +12060,120 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         .replace(/\/+$/, '');
       const tgBaseUrl = (await assertSafeOutboundUrlResolved(rawTgBaseUrl, { allowLocalProxy: false })).replace(/\/+$/, '');
       const downloadUrl = `${tgBaseUrl}/file/bot${sanitizeTelegramBotToken(botToken)}/${remotePath}`;
-      const dispatcher = await getTelegramDispatcher(settings.telegramProxyUrl);
+      const proxyUrl = String(settings.telegramProxyUrl || '').trim();
+      const dispatcher = await getTelegramDispatcher(proxyUrl);
 
-      const mediaRes = await fetch(downloadUrl, {
-        ...(dispatcher ? ({ dispatcher } as any) : {}),
-        signal: AbortSignal.timeout(30000),
-      });
-      if (!mediaRes.ok) {
-        throw new Error(`خطا در دانلود ${label} از تلگرام (کد ${mediaRes.status}).`);
+      const downloadBufferWithHttpsFallback = (
+        targetUrl: string,
+        directIp?: string
+      ): Promise<{ ok: boolean; status: number; buffer: Buffer }> =>
+        new Promise((resolve, reject) => {
+          try {
+            const parsed = new URL(targetUrl);
+            const req = https.request(
+              {
+                protocol: parsed.protocol,
+                hostname: directIp || parsed.hostname,
+                port: parsed.port || 443,
+                path: parsed.pathname + parsed.search,
+                method: 'GET',
+                headers: {
+                  Host: parsed.host,
+                  Connection: 'close',
+                },
+                family: 4,
+                servername: parsed.hostname,
+                timeout: 30000,
+              },
+              (resp) => {
+                const chunks: Buffer[] = [];
+                let totalLen = 0;
+                resp.on('data', (chunk) => {
+                  const b = Buffer.from(chunk);
+                  totalLen += b.length;
+                  if (totalLen > maxBytes + 1024) {
+                    req.destroy(new Error(`حجم ${label} بیش از ${Math.round(maxBytes / (1024 * 1024))} مگابایت است.`));
+                    return;
+                  }
+                  chunks.push(b);
+                });
+                resp.on('end', () => {
+                  const status = resp.statusCode || 500;
+                  resolve({
+                    ok: status >= 200 && status < 300,
+                    status,
+                    buffer: Buffer.concat(chunks),
+                  });
+                });
+              }
+            );
+            req.on('timeout', () => req.destroy(new Error(`دانلود ${label} از تلگرام منقضی شد (Timeout).`)));
+            req.on('error', reject);
+            req.end();
+          } catch (e) {
+            reject(e);
+          }
+        });
+
+      let buf: Buffer | null = null;
+      let lastDownloadError: any = null;
+      try {
+        const mediaRes = await fetch(downloadUrl, {
+          redirect: 'error',
+          ...(dispatcher ? ({ dispatcher } as any) : {}),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (!mediaRes.ok) {
+          throw new Error(`خطا در دانلود ${label} از تلگرام (کد ${mediaRes.status}).`);
+        }
+        buf = Buffer.from(await mediaRes.arrayBuffer());
+      } catch (fetchErr: any) {
+        lastDownloadError = fetchErr;
+        if (proxyUrl && /(127\.0\.0\.1|localhost)/i.test(proxyUrl)) {
+          try {
+            const dockerHostProxy = proxyUrl.replace(/(127\.0\.0\.1|localhost)/i, 'host.docker.internal');
+            const dockerDispatcher = await getTelegramDispatcher(dockerHostProxy);
+            if (dockerDispatcher) {
+              const retryRes = await fetch(downloadUrl, {
+                redirect: 'error',
+                dispatcher: dockerDispatcher,
+                signal: AbortSignal.timeout(30000),
+              } as any);
+              if (retryRes.ok) {
+                buf = Buffer.from(await retryRes.arrayBuffer());
+              }
+            }
+          } catch (e) {
+            lastDownloadError = e;
+          }
+        }
+        if (!buf && !proxyUrl && tgBaseUrl.startsWith('https://')) {
+          try {
+            const fallbackRes = await downloadBufferWithHttpsFallback(downloadUrl);
+            if (!fallbackRes.ok) {
+              throw new Error(`خطا در دانلود ${label} از تلگرام (کد ${fallbackRes.status}).`);
+            }
+            buf = fallbackRes.buffer;
+          } catch (e1) {
+            lastDownloadError = e1;
+            if (tgBaseUrl.includes('api.telegram.org')) {
+              try {
+                const directRes = await downloadBufferWithHttpsFallback(downloadUrl, '149.154.167.220');
+                if (!directRes.ok) {
+                  throw new Error(`خطا در دانلود ${label} از تلگرام (کد ${directRes.status}).`);
+                }
+                buf = directRes.buffer;
+              } catch (e2) {
+                lastDownloadError = e2;
+              }
+            }
+          }
+        }
       }
-      const buf = Buffer.from(await mediaRes.arrayBuffer());
+
+      if (!buf) {
+        throw lastDownloadError || new Error(`خطا در دانلود ${label} از تلگرام.`);
+      }
       if (buf.length === 0) {
         throw new Error(`${label} دانلودشده خالی بود.`);
       }
@@ -11987,6 +12336,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
               currentDb.products[prodIdx] = {
                 ...currentDb.products[prodIdx],
                 stock: nextStock,
+                updatedAt: nowJalali,
               };
               currentMovements.unshift({
                 id: `mov-ph-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -11994,11 +12344,10 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
                 productName: item.productName,
                 type: 'purchase',
                 quantity: item.receivedQuantity,
-                previousStock: prevStock,
-                newStock: nextStock,
+                remainingStock: nextStock,
+                invoiceNumber: receiptCode,
                 date: nowJalali,
                 note: `ورود خودکار از عکس فاکتور خرید تلگرام (${receiptCode}) توسط ${senderLabel}`,
-                referenceId: receiptCode,
               });
             }
           }
@@ -12027,7 +12376,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         currentDb.activityLogs = currentLogs.slice(0, 2000);
 
         currentDb.updatedAt = new Date().toISOString();
-        writeDatabase(currentDb, true, true);
+        await writeDatabaseAsync(currentDb, true, true);
         if (getPostgresStatus().connected) {
           await saveStateToPostgres(currentDb);
         }
@@ -12271,6 +12620,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
             currentDb.products[prodIdx] = {
               ...currentDb.products[prodIdx],
               stock: nextStock,
+              updatedAt: nowJalali,
             };
             currentMovements.unshift({
               id: `mov-vc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -12278,11 +12628,10 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
               productName: item.productName,
               type: 'purchase',
               quantity: item.receivedQuantity,
-              previousStock: prevStock,
-              newStock: nextStock,
+              remainingStock: nextStock,
+              invoiceNumber: receiptCode,
               date: nowJalali,
               note: `ورود خودکار از ${isTextInbound ? 'پیام متنی' : 'ویس'} تلگرام (${receiptCode}) توسط ${senderLabel}`,
-              referenceId: receiptCode,
             });
           }
         }
@@ -12315,7 +12664,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
 
       // Update timestamp & increment revision atomically so connected clients sync immediately
       currentDb.updatedAt = new Date().toISOString();
-      writeDatabase(currentDb, true, true);
+      await writeDatabaseAsync(currentDb, true, true);
       if (getPostgresStatus().connected) {
         await saveStateToPostgres(currentDb);
       }
@@ -12485,13 +12834,13 @@ app.post('/api/telegram/set-webhook', requireAdmin, async (req, res) => {
     if (data?.ok) {
       // Persist secret token cleanly in DB so webhook verification activates immediately
       await enqueueDbWrite(async () => {
-        const { data: currentDb } = await getLatestConvergedDatabase();
+        const { data: currentDb } = await getLatestConvergedDatabase(true);
         currentDb.settings = {
           ...(currentDb.settings || {}),
           telegramWebhookSecret: secretToken,
         };
         currentDb.updatedAt = new Date().toISOString();
-        writeDatabase(currentDb, false, true);
+        await writeDatabaseAsync(currentDb, false, true);
         if (getPostgresStatus().connected) {
           await saveStateToPostgres(currentDb);
         }
@@ -12697,7 +13046,16 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
       shareLink.pinCodeEncrypted ||
       (shareLink.pinCode && String(shareLink.pinCode).trim().length > 0)
     );
-    if (shareLink.pinRequired && hasConfiguredPin) {
+    if (shareLink.pinRequired) {
+      if (!hasConfiguredPin) {
+        return res.status(403).json({
+          success: false,
+          code: 'PIN_NOT_CONFIGURED',
+          pinRequired: true,
+          message: 'پین‌کد امنیتی برای این لینک تنظیم نشده است. لطفاً از فروشنده لینک جدید دریافت کنید.',
+        });
+      }
+
       const bodyPin = typeof req.body?.pin === 'string' ? req.body.pin : '';
       const headerPin = typeof req.headers['x-invoice-pin'] === 'string' ? req.headers['x-invoice-pin'] : '';
       const clientPin = (bodyPin || headerPin).trim();
@@ -12729,7 +13087,7 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
       }
     }
 
-    // Update view statistics (strict atomic consume for one-time links; short-window deduplication for standard links)
+    // Update view statistics (strict atomic consume for one-time or maxViews-limited links; short-window deduplication for standard links)
     const clientIp = req.ip || 'unknown';
     const shouldCount = shareLink.isOneTime
       ? true
@@ -12762,7 +13120,7 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
         newViewCount = consumedShareLink.viewCount;
         targetObj.shareLink = consumedShareLink;
         invoice.shareLink = consumedShareLink;
-        writeDatabase(current, false, true);
+        await writeDatabaseAsync(current, false, true);
         if (getPostgresStatus().connected) {
           await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres Public View Sync]:', e?.message));
         }
@@ -12776,43 +13134,97 @@ const handlePublicInvoiceRequest: express.RequestHandler = async (req, res) => {
         });
       }
     } else if (shouldCount) {
-      newViewCount = currentViewCount + 1;
-      invoice.shareLink = {
-        ...shareLink,
-        viewCount: newViewCount,
-        lastViewedAt: nowIso,
-        enabled: shareLink.enabled,
-      };
-
-      if (invoiceIndex !== -1) {
-        invoices[invoiceIndex] = invoice;
-      } else if (customerIndex !== -1) {
-        customers[customerIndex].shareLink = invoice.shareLink;
-      }
-
-      // Asynchronous non-blocking write inside serialized queue with revision bump + Postgres await
-      enqueueDbWrite(async () => {
-        const { data: current } = await getLatestConvergedDatabase(true);
-        if (invoiceIndex !== -1 && Array.isArray(current.invoices)) {
-          const idx = current.invoices.findIndex((i: any) => i.id === invoice.id);
-          if (idx !== -1) {
-            current.invoices[idx].shareLink = invoice.shareLink;
-            writeDatabase(current, false, true);
-            if (getPostgresStatus().connected) {
-              await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres Public View Sync]:', e?.message));
-            }
+      const hasMaxViewsLimit = Boolean(shareLink.maxViews && Number(shareLink.maxViews) > 0);
+      if (hasMaxViewsLimit) {
+        let maxViewsRejected = false;
+        let disabledRejected = false;
+        await enqueueDbWrite(async () => {
+          const { data: current } = await getLatestConvergedDatabase(true);
+          const targetObj =
+            invoiceIndex !== -1 && Array.isArray(current.invoices)
+              ? current.invoices.find((i: any) => i.id === invoice.id)
+              : customerIndex !== -1 && Array.isArray(current.customers)
+                ? current.customers.find((c: any) => c.id === matchedCustomer.id)
+                : null;
+          const latestShareLink = targetObj?.shareLink;
+          if (!latestShareLink || latestShareLink.enabled === false) {
+            disabledRejected = true;
+            return;
           }
-        } else if (customerIndex !== -1 && Array.isArray(current.customers)) {
-          const cIdx = current.customers.findIndex((c: any) => c.id === matchedCustomer.id);
-          if (cIdx !== -1) {
-            current.customers[cIdx].shareLink = invoice.shareLink;
-            writeDatabase(current, false, true);
-            if (getPostgresStatus().connected) {
-              await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres Public View Sync]:', e?.message));
-            }
+          const latestViews = Number(latestShareLink.viewCount) || 0;
+          const limit = Number(latestShareLink.maxViews) || 0;
+          if (limit > 0 && latestViews >= limit) {
+            maxViewsRejected = true;
+            return;
           }
+          newViewCount = latestViews + 1;
+          const updatedShareLink = {
+            ...latestShareLink,
+            viewCount: newViewCount,
+            lastViewedAt: nowIso,
+            enabled: latestShareLink.enabled,
+          };
+          targetObj.shareLink = updatedShareLink;
+          invoice.shareLink = updatedShareLink;
+          await writeDatabaseAsync(current, false, true);
+          if (getPostgresStatus().connected) {
+            await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres Public View Sync]:', e?.message));
+          }
+        });
+
+        if (disabledRejected) {
+          return res.status(403).json({
+            success: false,
+            code: 'LINK_DISABLED',
+            message: 'دسترسی به این لینک غیرفعال شده است.',
+          });
         }
-      }).catch(() => {});
+        if (maxViewsRejected) {
+          return res.status(410).json({
+            success: false,
+            code: 'MAX_VIEWS_EXCEEDED',
+            message: 'سقف تعداد دفعات مجاز برای مشاهده این لینک تکمیل شده است.',
+          });
+        }
+      } else {
+        newViewCount = currentViewCount + 1;
+        invoice.shareLink = {
+          ...shareLink,
+          viewCount: newViewCount,
+          lastViewedAt: nowIso,
+          enabled: shareLink.enabled,
+        };
+
+        if (invoiceIndex !== -1) {
+          invoices[invoiceIndex] = invoice;
+        } else if (customerIndex !== -1) {
+          customers[customerIndex].shareLink = invoice.shareLink;
+        }
+
+        // Asynchronous non-blocking write inside serialized queue with revision bump + Postgres await
+        enqueueDbWrite(async () => {
+          const { data: current } = await getLatestConvergedDatabase(true);
+          if (invoiceIndex !== -1 && Array.isArray(current.invoices)) {
+            const idx = current.invoices.findIndex((i: any) => i.id === invoice.id);
+            if (idx !== -1) {
+              current.invoices[idx].shareLink = invoice.shareLink;
+              await writeDatabaseAsync(current, false, true);
+              if (getPostgresStatus().connected) {
+                await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres Public View Sync]:', e?.message));
+              }
+            }
+          } else if (customerIndex !== -1 && Array.isArray(current.customers)) {
+            const cIdx = current.customers.findIndex((c: any) => c.id === matchedCustomer.id);
+            if (cIdx !== -1) {
+              current.customers[cIdx].shareLink = invoice.shareLink;
+              await writeDatabaseAsync(current, false, true);
+              if (getPostgresStatus().connected) {
+                await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres Public View Sync]:', e?.message));
+              }
+            }
+          }
+        }).catch(() => {});
+      }
     }
 
     const sanitizeItem = (item: any) => ({
@@ -13496,19 +13908,25 @@ app.post('/api/invoices/:id/share-link', async (req, res) => {
         ? new Date(Date.now() + defaultExpiryHours * 3600 * 1000).toISOString()
         : null;
 
-    const resolvedExpiresAt =
-      body.expiresAt !== undefined
-        ? body.expiresAt || null
-        : existingShareLink
-        ? existingShareLink.expiresAt || null
-        : defaultExpiresAt;
+    let resolvedExpiresAt: string | null = existingShareLink ? existingShareLink.expiresAt || null : defaultExpiresAt;
+    if (body.expiresAt !== undefined) {
+      if (body.expiresAt === null || body.expiresAt === '') {
+        resolvedExpiresAt = null;
+      } else {
+        const expMs = Date.parse(String(body.expiresAt));
+        if (!Number.isFinite(expMs)) {
+          return res.status(400).json({ success: false, message: 'تاریخ انقضای لینک معتبر نیست.' });
+        }
+        resolvedExpiresAt = new Date(expMs).toISOString();
+      }
+    }
 
     const resolvedIsOneTime = body.isOneTime !== undefined ? !!body.isOneTime : !!existingShareLink?.isOneTime;
     const rawMaxViews = body.maxViews !== undefined ? Number(body.maxViews) : existingShareLink?.maxViews;
     const resolvedMaxViews = resolvedIsOneTime
       ? 1
       : rawMaxViews && Number.isFinite(rawMaxViews) && rawMaxViews > 0
-      ? Math.floor(rawMaxViews)
+      ? Math.min(100000, Math.floor(rawMaxViews))
       : undefined;
 
     const resolvedPinRequired =
@@ -13518,10 +13936,11 @@ app.post('/api/invoices/:id/share-link', async (req, res) => {
         ? !!existingShareLink.pinRequired
         : !!storeSettings.webInvoiceRequirePinDefault;
 
-    const resolvedPinCode =
+    const rawPin =
       body.pinCode !== undefined
-        ? String(body.pinCode || '').trim() || undefined
+        ? String(body.pinCode || '').trim()
         : decryptSharePinServer(existingShareLink?.pinCodeEncrypted) || existingShareLink?.pinCode;
+    const resolvedPinCode = rawPin ? String(rawPin).trim().slice(0, 32) : undefined;
 
     const resolvedAllowPdf =
       body.allowPdfDownload !== undefined
@@ -13589,7 +14008,7 @@ app.post('/api/invoices/:id/share-link', async (req, res) => {
             entityId: invoiceId,
             entityLabel: targetLabel,
           });
-          writeDatabase(current, false, true);
+          await writeDatabaseAsync(current, false, true);
           if (getPostgresStatus().connected) {
             await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres ShareLink Sync]:', e?.message));
           }
@@ -13612,7 +14031,7 @@ app.post('/api/invoices/:id/share-link', async (req, res) => {
             entityId: rawCustomerId,
             entityLabel: targetLabel,
           });
-          writeDatabase(current, false, true);
+          await writeDatabaseAsync(current, false, true);
           if (getPostgresStatus().connected) {
             await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres ShareLink Sync]:', e?.message));
           }
@@ -13620,11 +14039,23 @@ app.post('/api/invoices/:id/share-link', async (req, res) => {
       }
     });
 
-    const configuredAppUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-    const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
-    const forwardedHost = String(req.get('x-forwarded-host') || '').split(',')[0].trim();
-    const host = forwardedHost || req.get('host') || 'localhost:3000';
-    const protocol = forwardedProto || req.protocol || 'http';
+    const configuredAppUrl = (() => {
+      const raw = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+      if (!raw) return '';
+      try {
+        const u = new URL(raw);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
+        }
+      } catch {
+        // ignore invalid APP_URL
+      }
+      return '';
+    })();
+    const forwardedHost = sanitizeHostHeaderServer(req.get('x-forwarded-host'));
+    const directHost = sanitizeHostHeaderServer(req.get('host'));
+    const host = forwardedHost || directHost || 'localhost:3000';
+    const protocol = sanitizeHttpProtocolServer(req.get('x-forwarded-proto'), req.protocol);
     const baseOrigin = configuredAppUrl || `${protocol}://${host}`;
     const fullUrl = `${baseOrigin}/v/${token}`;
 
@@ -13692,7 +14123,7 @@ app.delete('/api/invoices/:id/share-link', async (req, res) => {
             entityId: invoiceId,
             entityLabel: `فاکتور #${current.invoices[idx].invoiceNumber || invoiceId}`,
           });
-          writeDatabase(current, false, true);
+          await writeDatabaseAsync(current, false, true);
           if (getPostgresStatus().connected) {
             await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres ShareLink Revoke Sync]:', e?.message));
           }
@@ -13715,7 +14146,7 @@ app.delete('/api/invoices/:id/share-link', async (req, res) => {
             entityId: rawCustomerId,
             entityLabel: `پورتال مشتری «${current.customers[cIdx].name || rawCustomerId}»`,
           });
-          writeDatabase(current, false, true);
+          await writeDatabaseAsync(current, false, true);
           if (getPostgresStatus().connected) {
             await saveStateToPostgres(current).catch((e: any) => console.warn('[Postgres ShareLink Revoke Sync]:', e?.message));
           }
@@ -13800,7 +14231,7 @@ async function startServer() {
           const migrated = ensureUsersPasswordsHashed(current.users || []);
           if (migrated.changed) {
             current.users = migrated.users;
-            writeDatabase(current, false, false);
+            await writeDatabaseAsync(current, false, false);
             if (getPostgresStatus().connected) {
               await saveStateToPostgres(current).catch(() => {});
             }
@@ -13820,16 +14251,17 @@ async function startServer() {
     })();
 
     // Schedule automated periodic backup check (every 4 hours)
-    setInterval(() => {
+    const autoBackupInterval = setInterval(() => {
       try {
         createBackup('auto', 'پشتیبان‌گیری خودکار دوره‌ای سیستم');
       } catch (err) {
         console.error('[Backup Engine] Scheduled auto-backup error:', err);
       }
     }, 4 * 60 * 60 * 1000);
+    autoBackupInterval.unref();
 
     // Schedule Standby / Primary background auto-sync checker (evaluates every 60s)
-    setInterval(() => {
+    const serverSyncInterval = setInterval(() => {
       try {
         const cfg = loadNodeSyncConfig(DATA_DIR);
         if (!cfg.autoSyncEnabled || !cfg.peerUrl || cfg.splitBrainPaused) return;
@@ -13844,29 +14276,45 @@ async function startServer() {
         console.warn('[ServerSync] Auto-sync scheduler error:', err);
       }
     }, 60 * 1000);
+    serverSyncInterval.unref();
+
+    // Clean shutdown when running as PID 1 in Docker (clears background timers & drains in-flight DB writes)
+    let isShuttingDown = false;
+    const handleShutdown = (signal: string) => {
+      if (isShuttingDown) return;
+      isShuttingDown = true;
+      console.log(`[Factor Server] Received ${signal}, draining in-flight writes and shutting down...`);
+
+      clearInterval(authCleanupTimer);
+      clearTimeout(proformaStartupTimer);
+      clearInterval(proformaInterval);
+      clearTimeout(followUpStartupTimer);
+      clearInterval(followUpInterval);
+      if (chequeReminderDebounceTimer) {
+        clearTimeout(chequeReminderDebounceTimer);
+        chequeReminderDebounceTimer = null;
+      }
+      clearTimeout(chequeStartupTimer);
+      clearInterval(chequeInterval);
+      clearInterval(autoBackupInterval);
+      clearInterval(serverSyncInterval);
+
+      const forceExitTimer = setTimeout(() => process.exit(0), 3000);
+      forceExitTimer.unref();
+
+      server.close(() => {
+        dbWriteQueue
+          .catch(() => {})
+          .finally(() => {
+            clearTimeout(forceExitTimer);
+            process.exit(0);
+          });
+      });
+    };
+
+    process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+    process.on('SIGINT', () => handleShutdown('SIGINT'));
   });
-
-  // Clean shutdown when running as PID 1 in Docker (waits briefly for in-flight DB writes)
-  let isShuttingDown = false;
-  const handleShutdown = (signal: string) => {
-    if (isShuttingDown) return;
-    isShuttingDown = true;
-    console.log(`[Factor Server] Received ${signal}, draining in-flight writes and shutting down...`);
-    const forceExitTimer = setTimeout(() => process.exit(0), 3000);
-    forceExitTimer.unref();
-
-    server.close(() => {
-      dbWriteQueue
-        .catch(() => {})
-        .finally(() => {
-          clearTimeout(forceExitTimer);
-          process.exit(0);
-        });
-    });
-  };
-
-  process.on('SIGTERM', () => handleShutdown('SIGTERM'));
-  process.on('SIGINT', () => handleShutdown('SIGINT'));
 }
 
 startServer();

@@ -536,7 +536,7 @@ export const ExitSlipModal: React.FC<ExitSlipModalProps> = ({
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
         showNotification('فایل PDF برگه خروج دانلود شد و آماده ارسال در هر برنامه و پیام‌رسان است.');
       }
     } catch (err: any) {

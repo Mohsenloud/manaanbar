@@ -260,6 +260,11 @@ export const InvoiceShareLinkModal: React.FC<InvoiceShareLinkModalProps> = ({
 
   const handleToggleEnabled = async () => {
     if (!invoice || isGloballyDisabled) return;
+    const trimmedPin = pinCode.trim();
+    if (pinRequired && !trimmedPin && !invoice.shareLink?.pinRequired) {
+      showToast('لطفاً قبل از تغییر وضعیت، پین‌کد امنیتی را وارد نمایید.');
+      return;
+    }
     const nextState = !enabled;
     setEnabled(nextState);
     try {
@@ -270,7 +275,7 @@ export const InvoiceShareLinkModal: React.FC<InvoiceShareLinkModalProps> = ({
         isOneTime,
         maxViews: isOneTime ? 1 : maxViews > 0 ? maxViews : null,
         pinRequired,
-        pinCode: pinCode.trim(),
+        ...(trimmedPin || !pinRequired ? { pinCode: trimmedPin } : {}),
         allowPdfDownload,
         includeCustomerStatement,
       });

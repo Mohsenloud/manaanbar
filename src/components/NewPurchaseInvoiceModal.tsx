@@ -903,7 +903,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       purchasePrice: newProductBuyPrice,
       stock: 0,
       minStockAlert: 5,
-      updatedAt: new Date().toISOString(),
+      updatedAt: getCurrentJalaliDate(),
     };
 
     setCreatedNewProducts([...createdNewProducts, newProd]);

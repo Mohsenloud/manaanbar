@@ -1031,10 +1031,10 @@ export const StorageService = {
       ids.forEach((item) => list.add(item));
       current[entityType] = Array.from(list).slice(-2000);
 
-      localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(current));
+      safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(current));
 
       if (entityType === 'invoices') {
-        localStorage.setItem(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(current.invoices));
+        safeLocalStorageSet(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(current.invoices));
       }
 
       // Fire dedicated instant delete API to central server
@@ -1093,7 +1093,7 @@ export const StorageService = {
 
       const delSet = this.getDeletedInvoiceIds();
       const remaining = this.getInvoices().filter((inv) => !delSet.has(inv.id));
-      localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(remaining));
+      safeLocalStorageSet(STORAGE_KEYS.INVOICES, JSON.stringify(remaining));
 
       // Also clean up local exit slips
       const logs = this.getExitSlipLogs();
@@ -1105,7 +1105,7 @@ export const StorageService = {
         }
       });
       if (logsChanged) {
-        localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(logs));
+        safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(logs));
       }
 
       this.pushToServer({
@@ -1257,6 +1257,365 @@ export const StorageService = {
 
     this.pushToServer(payload);
     this.notifyChange();
+  },
+
+  // Atomic multi-entity save for purchase & inbound receipt workflows (Categories + Products + Movements + Receipts + Purchases + Tombstones)
+  saveInboundTransaction(params: {
+    categories?: string[];
+    revivedCategoryNames?: string[];
+    products?: Product[];
+    movements?: StockMovement[];
+    inboundReceipts?: InboundReceipt[];
+    purchaseInvoices?: PurchaseInvoice[];
+    deletedInboundReceiptIds?: string[];
+    deletedPurchaseInvoiceIds?: string[];
+  }) {
+    const tombstones = this.getDeletedTombstones();
+    let tombstonesChanged = false;
+
+    const normalizedRevived = (params.revivedCategoryNames || [])
+      .map((n) => normalizeCategoryName(n))
+      .filter(Boolean);
+    if (normalizedRevived.length > 0 && Array.isArray(tombstones.categories) && tombstones.categories.length > 0) {
+      const reviveKeySet = new Set(normalizedRevived.map((n) => categoryKey(n)));
+      const filteredCatTombstones = tombstones.categories.filter((c) => !reviveKeySet.has(categoryKey(c)));
+      if (filteredCatTombstones.length !== tombstones.categories.length) {
+        tombstones.categories = filteredCatTombstones;
+        tombstonesChanged = true;
+      }
+    }
+
+    const delReceiptIds = (params.deletedInboundReceiptIds || []).map((id) => String(id).trim()).filter(Boolean);
+    if (delReceiptIds.length > 0) {
+      const receiptDelSet = new Set(tombstones.inboundReceipts || []);
+      delReceiptIds.forEach((id) => receiptDelSet.add(id));
+      tombstones.inboundReceipts = Array.from(receiptDelSet).slice(-2000);
+      tombstonesChanged = true;
+    }
+
+    const delPurchaseIds = (params.deletedPurchaseInvoiceIds || []).map((id) => String(id).trim()).filter(Boolean);
+    if (delPurchaseIds.length > 0) {
+      const purchaseDelSet = new Set(tombstones.purchaseInvoices || []);
+      delPurchaseIds.forEach((id) => purchaseDelSet.add(id));
+      tombstones.purchaseInvoices = Array.from(purchaseDelSet).slice(-2000);
+      tombstonesChanged = true;
+    }
+
+    let cleanCategories: string[] | undefined;
+    if (params.categories) {
+      const defaultKey = categoryKey('عمومی');
+      const catDelSet = new Set(
+        (tombstones.categories || [])
+          .map((c) => categoryKey(c))
+          .filter((k) => Boolean(k) && k !== defaultKey)
+      );
+      const seenLower = new Set<string>();
+      cleanCategories = [];
+      for (const rawCat of params.categories) {
+        const trimmed = normalizeCategoryName(rawCat);
+        if (!trimmed) continue;
+        const lower = trimmed.toLowerCase();
+        if (lower !== defaultKey && catDelSet.has(lower)) continue;
+        if (seenLower.has(lower)) continue;
+        seenLower.add(lower);
+        cleanCategories.push(lower === defaultKey ? 'عمومی' : trimmed);
+      }
+      if (!seenLower.has(defaultKey)) {
+        cleanCategories.unshift('عمومی');
+      }
+    }
+
+    let ensuredProducts: Product[] | undefined;
+    if (params.products) {
+      const prodDelSet = new Set(tombstones.products || []);
+      const cleanProducts = params.products.filter((p) => !prodDelSet.has(p.id));
+      ensuredProducts = ensureProductCodesAndBarcodes(cleanProducts).products;
+    }
+
+    let cleanReceipts: InboundReceipt[] | undefined;
+    if (params.inboundReceipts) {
+      const inbDelSet = new Set(tombstones.inboundReceipts || []);
+      cleanReceipts = params.inboundReceipts.filter((r) => !inbDelSet.has(r.id));
+    }
+
+    let cleanPurchases: PurchaseInvoice[] | undefined;
+    if (params.purchaseInvoices) {
+      const purchDelSet = new Set(tombstones.purchaseInvoices || []);
+      cleanPurchases = params.purchaseInvoices.filter((p) => !purchDelSet.has(p.id));
+    }
+
+    if (tombstonesChanged) {
+      safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
+    }
+    if (cleanCategories) {
+      safeLocalStorageSet(STORAGE_KEYS.CATEGORIES, JSON.stringify(cleanCategories));
+    }
+    if (ensuredProducts) {
+      safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
+    }
+    if (params.movements) {
+      safeLocalStorageSet(STORAGE_KEYS.MOVEMENTS, JSON.stringify(params.movements));
+    }
+    if (cleanReceipts) {
+      safeLocalStorageSet(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(cleanReceipts));
+    }
+    if (cleanPurchases) {
+      safeLocalStorageSet(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(cleanPurchases));
+    }
+
+    if (this._pushTimer) {
+      clearTimeout(this._pushTimer);
+      this._pushTimer = null;
+    }
+
+    const payload: Record<string, any> = {
+      ...this._pendingPushPayload,
+      tombstones,
+    };
+    if (cleanCategories) payload.categories = cleanCategories;
+    if (normalizedRevived.length > 0) payload.reviveCategories = normalizedRevived;
+    if (ensuredProducts) payload.products = ensuredProducts;
+    if (params.movements) payload.movements = params.movements;
+    if (cleanReceipts) payload.inboundReceipts = cleanReceipts;
+    if (cleanPurchases) payload.purchaseInvoices = cleanPurchases;
+    this._pendingPushPayload = {};
+
+    this.pushToServer(payload);
+    this.notifyChange();
+  },
+
+  // Pure in-memory helpers for atomic inbound/purchase workflows (zero intermediate localStorage or server writes)
+  prepareProductUpsert(
+    state: { products: Product[]; categories: string[]; revivedCategoryNames: string[] },
+    productData: Partial<Product> & { name: string },
+    priceNote = 'ویرایش و بروزرسانی قیمت خرید کالا'
+  ): Product {
+    const cleanName = String(productData.name || '').replace(/\s+/g, ' ').trim();
+    const cleanCatRaw = normalizeCategoryName(productData.category) || 'عمومی';
+    const existingCat = state.categories.find((c) => categoryKey(c) === categoryKey(cleanCatRaw));
+    const cleanCat = existingCat || cleanCatRaw;
+    if (!existingCat) {
+      state.categories = [...state.categories, cleanCat];
+    }
+    if (!state.revivedCategoryNames.some((c) => categoryKey(c) === categoryKey(cleanCat))) {
+      state.revivedCategoryNames = [...state.revivedCategoryNames, cleanCat];
+    }
+
+    const nowShamsi = getCurrentJalaliDate();
+    if (productData.id) {
+      const idx = state.products.findIndex((p) => p.id === productData.id);
+      if (idx >= 0) {
+        const existing = state.products[idx];
+        const hasVars = Boolean(existing.hasVariants && existing.variants && existing.variants.length > 0);
+        const oldBuy = Number(existing.buyPrice ?? existing.purchasePrice) || 0;
+        const oldSell = Number(existing.sellPrice) || 0;
+        const oldWholesale = Number(existing.wholesalePrice) || 0;
+
+        const newBuy =
+          productData.buyPrice !== undefined ? Math.max(0, Number(productData.buyPrice) || 0) : oldBuy;
+        const newSell =
+          productData.sellPrice !== undefined ? Math.max(0, Number(productData.sellPrice) || 0) : oldSell;
+        const newWholesale =
+          productData.wholesalePrice !== undefined
+            ? Math.max(0, Number(productData.wholesalePrice) || 0) || undefined
+            : existing.wholesalePrice;
+
+        const newStock = hasVars
+          ? (Array.isArray(productData.variants) ? productData.variants : existing.variants || []).reduce(
+              (sum, v) => sum + (Number(v.stock) || 0),
+              0
+            )
+          : Math.max(0, Number(productData.stock ?? existing.stock) || 0);
+
+        const prevHistory = Array.isArray(existing.priceHistory) ? [...existing.priceHistory] : [];
+        const priceChanged =
+          newBuy !== oldBuy || newSell !== oldSell || (newWholesale || 0) !== oldWholesale;
+        if (priceChanged && (newBuy > 0 || newSell > 0)) {
+          prevHistory.unshift({
+            id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            date: nowShamsi,
+            buyPrice: newBuy,
+            sellPrice: newSell,
+            wholesalePrice: newWholesale,
+            note: priceNote,
+          });
+        }
+
+        const otherProducts = state.products.filter((p) => p.id !== existing.id);
+        let nextCode = (productData.code !== undefined ? productData.code : existing.code || '').trim();
+        if (!nextCode) {
+          nextCode = generateNextProductCode(otherProducts, cleanCat, state.categories);
+        }
+        let nextBarcode = (productData.barcode !== undefined ? productData.barcode : existing.barcode || '').trim();
+        if (!nextBarcode) {
+          nextBarcode = generateProductBarcode(nextCode, otherProducts);
+        }
+
+        const savedProduct: Product = {
+          ...existing,
+          ...productData,
+          code: nextCode,
+          barcode: nextBarcode,
+          name: cleanName || existing.name,
+          category: cleanCat,
+          unit: normalizeCategoryName(productData.unit || existing.unit || 'عدد') || 'عدد',
+          buyPrice: newBuy,
+          purchasePrice: newBuy,
+          sellPrice: newSell,
+          wholesalePrice: newWholesale,
+          stock: newStock,
+          minStockAlert: Math.max(0, Number(productData.minStockAlert ?? existing.minStockAlert) || 0),
+          priceHistory: prevHistory.slice(0, 30),
+          updatedAt: nowShamsi,
+        };
+
+        state.products = state.products.map((p, i) => (i === idx ? savedProduct : p));
+        return savedProduct;
+      }
+    }
+
+    const initBuy = Math.max(0, Number(productData.buyPrice) || 0);
+    const initSell = Math.max(0, Number(productData.sellPrice) || 0);
+    const initWholesale = productData.wholesalePrice ? Math.max(0, Number(productData.wholesalePrice)) : undefined;
+    const initStock = Math.max(0, Number(productData.stock) || 0);
+    const finalCode =
+      (productData.code || '').trim() || generateNextProductCode(state.products, cleanCat, state.categories);
+    const finalBarcode =
+      (productData.barcode || '').trim() || generateProductBarcode(finalCode, state.products);
+
+    let finalVariants = productData.variants;
+    if (productData.hasVariants && Array.isArray(productData.variants) && productData.variants.length > 0) {
+      finalVariants = productData.variants.map((v, vIdx) => ({
+        ...v,
+        code: v.code && v.code.trim() ? v.code.trim() : generateVariantCode(finalCode, vIdx + 1, v.name),
+        barcode: v.barcode && v.barcode.trim() ? v.barcode.trim() : generateVariantBarcode(finalCode, vIdx + 1, state.products),
+      }));
+    }
+
+    const newProduct: Product = {
+      id: productData.id || `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      code: finalCode,
+      barcode: finalBarcode,
+      name: cleanName,
+      category: cleanCat,
+      unit: normalizeCategoryName(productData.unit || 'عدد') || 'عدد',
+      buyPrice: initBuy,
+      purchasePrice: initBuy,
+      sellPrice: initSell,
+      wholesalePrice: initWholesale,
+      hasVariants: productData.hasVariants,
+      variants: finalVariants,
+      stock: initStock,
+      minStockAlert: Math.max(0, Number(productData.minStockAlert ?? 5) || 0),
+      description: productData.description || '',
+      priceHistory:
+        initBuy > 0 || initSell > 0
+          ? [
+              {
+                id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                date: nowShamsi,
+                buyPrice: initBuy,
+                sellPrice: initSell,
+                wholesalePrice: initWholesale,
+                note: 'ثبت اولیه در تعریف سریع کالا',
+              },
+            ]
+          : [],
+      updatedAt: nowShamsi,
+    };
+
+    state.products = [newProduct, ...state.products];
+    return newProduct;
+  },
+
+  prepareStockAdjustment(
+    state: { products: Product[]; movements: StockMovement[] },
+    productId: string,
+    type: StockMovementType,
+    quantity: number,
+    note?: string,
+    referenceInvoice?: string,
+    variantId?: string,
+    variantName?: string
+  ): boolean {
+    const absQuantity = Math.abs(Number(quantity) || 0);
+    if (absQuantity === 0) return false;
+
+    const prodIdx = state.products.findIndex((p) => p.id === productId);
+    if (prodIdx < 0) return false;
+
+    const prod = { ...state.products[prodIdx] };
+    const isAdding = type === 'purchase' || type === 'return' || (type === 'adjustment' && quantity > 0);
+    const hasVars = !!prod.hasVariants && Array.isArray(prod.variants) && prod.variants.length > 0;
+    const today = getCurrentJalaliDate();
+
+    let newStock = Number(prod.stock) || 0;
+    let actualDelta = 0;
+    let matchedVariantId: string | undefined;
+    let matchedVariantName: string | undefined;
+
+    if (hasVars && prod.variants) {
+      let targetIdx = variantId ? prod.variants.findIndex((v) => v.id === variantId) : -1;
+      if (targetIdx === -1 && !variantId && prod.variants.length === 1) {
+        targetIdx = 0;
+      }
+      if (targetIdx === -1 && variantName && variantName.trim()) {
+        const normalized = variantName.trim().toLowerCase();
+        targetIdx = prod.variants.findIndex((v) => String(v.name || '').trim().toLowerCase() === normalized);
+      }
+      if (targetIdx === -1) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('sepehr-toast', {
+              detail: { message: `⚠️ تنوع کالای «${prod.name}» مشخص یا یافت نشد و موجودی تغییر نکرد.` },
+            })
+          );
+        }
+        return false;
+      }
+      const targetVariant = prod.variants[targetIdx];
+      const oldVStock = Number(targetVariant.stock) || 0;
+      const newVStock = isAdding ? oldVStock + absQuantity : Math.max(0, oldVStock - absQuantity);
+      actualDelta = newVStock - oldVStock;
+      matchedVariantId = targetVariant.id;
+      matchedVariantName = targetVariant.name;
+
+      prod.variants = prod.variants.map((v, idx) =>
+        idx === targetIdx ? { ...v, stock: newVStock } : v
+      );
+      newStock = prod.variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
+    } else {
+      const oldStock = Number(prod.stock) || 0;
+      newStock = isAdding ? oldStock + absQuantity : Math.max(0, oldStock - absQuantity);
+      actualDelta = newStock - oldStock;
+    }
+
+    prod.stock = newStock;
+    prod.updatedAt = today;
+    state.products = state.products.map((p, idx) => (idx === prodIdx ? prod : p));
+
+    if (actualDelta !== 0) {
+      const newMovement: StockMovement = {
+        id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        productId: prod.id,
+        productName: matchedVariantName ? `${prod.name} (${matchedVariantName})` : prod.name,
+        variantId: matchedVariantId,
+        variantName: matchedVariantName,
+        type,
+        quantity: actualDelta,
+        remainingStock: newStock,
+        date: today,
+        note:
+          note ||
+          `${actualDelta > 0 ? 'ورود به انبار' : 'خروج از انبار'}${
+            matchedVariantName ? ` [تنوع: ${matchedVariantName}]` : ''
+          }`,
+        invoiceId: referenceInvoice,
+      };
+      state.movements = [newMovement, ...state.movements];
+    }
+
+    return true;
   },
 
   // Asynchronously sync local changes to centralized server database (strictly serialized queue to prevent revision races)
@@ -1574,6 +1933,11 @@ export const StorageService = {
           const localUpdated = currentLocal.updatedAt ? new Date(currentLocal.updatedAt).getTime() : 0;
           const remoteUpdated = d.settings.updatedAt ? new Date(d.settings.updatedAt).getTime() : 0;
 
+          const logged = this.getLoggedInUser();
+          const canPushGlobalSettings = Boolean(
+            logged && (logged.role === 'admin' || logged.permissions?.canAccessAdmin)
+          );
+
           // Never revert genuinely newer local modifications back to older server defaults,
           // AND never let redacted/empty local secrets overwrite non-empty server secrets!
           if (!isRestore && (isRecentSave || (localUpdated > remoteUpdated && localUpdated > 0))) {
@@ -1588,7 +1952,9 @@ export const StorageService = {
                 ? currentLocal.aiApiKey
                 : (d.settings.aiApiKey || ''),
               aiProfiles:
-                Array.isArray(currentLocal.aiProfiles) && currentLocal.aiProfiles.length > 0
+                canPushGlobalSettings && Array.isArray(currentLocal.aiProfiles)
+                  ? currentLocal.aiProfiles
+                  : Array.isArray(currentLocal.aiProfiles) && currentLocal.aiProfiles.length > 0
                   ? currentLocal.aiProfiles
                   : (Array.isArray(d.settings.aiProfiles) ? d.settings.aiProfiles : []),
               telegramBotTokenConfigured:
@@ -1602,10 +1968,6 @@ export const StorageService = {
               preservedSettings.warehouses = currentLocal.warehouses;
             }
             safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(preservedSettings));
-            const logged = this.getLoggedInUser();
-            const canPushGlobalSettings = Boolean(
-              logged && (logged.role === 'admin' || logged.permissions?.canAccessAdmin)
-            );
             if (!isRecentSave && canPushGlobalSettings) {
               this.pushToServer({ settings: preservedSettings });
             }
@@ -1970,7 +2332,7 @@ export const StorageService = {
       a.download = filename;
       document.body.appendChild(a);
       a.click();
-      window.URL.revokeObjectURL(url);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1500);
       document.body.removeChild(a);
       return { success: true, message: 'فایل پشتیبان کامل SQL دیتابیس با موفقیت دانلود شد.' };
     } catch (e: any) {
@@ -2042,7 +2404,7 @@ export const StorageService = {
     // تضمین خودکار کد و بارکد کالاها و تنوع‌ها توسط سیستم
     const { products: ensuredProducts, changed } = ensureProductCodesAndBarcodes(list);
     if (changed || !data) {
-      localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
+      safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
     }
     return ensuredProducts;
   },
@@ -2054,7 +2416,7 @@ export const StorageService = {
 
     // پیش از ذخیره‌سازی، اطمینان از تکمیل بودن کد و بارکد تمام اقلام توسط سیستم
     const { products: ensuredProducts } = ensureProductCodesAndBarcodes(clean);
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
+    safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
     this.queuePushToServer({ products: ensuredProducts });
   },
 
@@ -2063,7 +2425,7 @@ export const StorageService = {
     this.recordTombstone('products', cleanId);
 
     const remaining = this.getProducts().filter((p) => p.id !== cleanId);
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(remaining));
+    safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(remaining));
     this.queuePushToServer({ products: remaining });
     this.notifyChange();
   },
@@ -2118,7 +2480,7 @@ export const StorageService = {
 
       if (!raw) {
         const merged = dedupeNormalized([...defaultCategories, ...productCategories], catDelSet);
-        localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(merged));
+        safeLocalStorageSet(STORAGE_KEYS.CATEGORIES, JSON.stringify(merged));
         return merged;
       }
 
@@ -2132,7 +2494,7 @@ export const StorageService = {
           merged.length !== parsed.length ||
           merged.some((item, idx) => item !== parsed[idx]);
         if (changed) {
-          localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(merged));
+          safeLocalStorageSet(STORAGE_KEYS.CATEGORIES, JSON.stringify(merged));
         }
         return merged;
       }
@@ -2155,7 +2517,7 @@ export const StorageService = {
       const after = before.filter((c) => !keySet.has(categoryKey(c)));
       if (after.length !== before.length) {
         current.categories = after;
-        localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(current));
+        safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(current));
       }
       this.queuePushToServer({ reviveCategories: names, tombstones: current });
     } catch (e) {
@@ -2189,7 +2551,7 @@ export const StorageService = {
     if (!seenLower.has(defaultKey)) {
       clean.unshift('عمومی');
     }
-    localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(clean));
+    safeLocalStorageSet(STORAGE_KEYS.CATEGORIES, JSON.stringify(clean));
     this.queuePushToServer({
       categories: clean,
       ...(normalizedRevived.length > 0 ? { reviveCategories: normalizedRevived } : {}),
@@ -2951,7 +3313,7 @@ export const StorageService = {
 
     if (!data) {
       const clean = initialCustomers.filter((c) => !custDelSet.has(c.id));
-      localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(clean));
+      safeLocalStorageSet(STORAGE_KEYS.CUSTOMERS, JSON.stringify(clean));
       return clean;
     }
     try {
@@ -2966,7 +3328,7 @@ export const StorageService = {
     const tombstones = this.getDeletedTombstones();
     const custDelSet = new Set(tombstones.customers || []);
     const clean = customers.filter((c) => !custDelSet.has(c.id));
-    localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(clean));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMERS, JSON.stringify(clean));
     this.queuePushToServer({ customers: clean });
   },
 
@@ -2975,7 +3337,7 @@ export const StorageService = {
     this.recordTombstone('customers', cleanId);
 
     const remaining = this.getCustomers().filter((c) => c.id !== cleanId);
-    localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(remaining));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMERS, JSON.stringify(remaining));
     this.queuePushToServer({ customers: remaining });
     this.notifyChange();
   },
@@ -3001,7 +3363,7 @@ export const StorageService = {
     const tombstones = this.getDeletedTombstones();
     const txnDelSet = new Set(tombstones.customerTransactions || []);
     const clean = transactions.filter((t) => !txnDelSet.has(t.id));
-    localStorage.setItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify(clean));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify(clean));
     this.queuePushToServer({ customerTransactions: clean });
     this.notifyChange();
   },
@@ -3023,7 +3385,7 @@ export const StorageService = {
     const cleanId = String(id).trim();
     this.recordTombstone('customerTransactions', cleanId);
     const remaining = this.getCustomerTransactions().filter((t) => t.id !== cleanId);
-    localStorage.setItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify(remaining));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify(remaining));
     this.queuePushToServer({ customerTransactions: remaining });
     this.notifyChange();
   },
@@ -3560,11 +3922,6 @@ export const StorageService = {
 
   deleteInvoice(invoiceId: string) {
     this.markInvoiceDeleted(invoiceId);
-    this.deleteExitSlipLog(invoiceId);
-    const invoices = this.getInvoices();
-    const filtered = invoices.filter((inv) => inv.id !== invoiceId);
-    this.saveInvoices(filtered);
-    this.notifyChange();
   },
 
   // -------------------------------------------------------------
@@ -4157,7 +4514,7 @@ export const StorageService = {
 
     if (!data) {
       const clean = initialPurchaseInvoices.filter((p) => !purchDelSet.has(p.id));
-      localStorage.setItem(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(clean));
+      safeLocalStorageSet(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(clean));
       return clean;
     }
     try {
@@ -4172,7 +4529,7 @@ export const StorageService = {
     const tombstones = this.getDeletedTombstones();
     const purchDelSet = new Set(tombstones.purchaseInvoices || []);
     const clean = purchaseInvoices.filter((p) => !purchDelSet.has(p.id));
-    localStorage.setItem(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(clean));
+    safeLocalStorageSet(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(clean));
     this.queuePushToServer({ purchaseInvoices: clean });
   },
 
@@ -4203,7 +4560,7 @@ export const StorageService = {
 
     if (!data) {
       const clean = initialInboundReceipts.filter((r) => !inbDelSet.has(r.id));
-      localStorage.setItem(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(clean));
+      safeLocalStorageSet(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(clean));
       return clean;
     }
     try {
@@ -4218,7 +4575,7 @@ export const StorageService = {
     const tombstones = this.getDeletedTombstones();
     const inbDelSet = new Set(tombstones.inboundReceipts || []);
     const clean = inboundReceipts.filter((r) => !inbDelSet.has(r.id));
-    localStorage.setItem(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(clean));
+    safeLocalStorageSet(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(clean));
     this.queuePushToServer({ inboundReceipts: clean });
   },
 
@@ -4419,7 +4776,7 @@ export const StorageService = {
   getMovements(): StockMovement[] {
     const data = localStorage.getItem(STORAGE_KEYS.MOVEMENTS);
     if (!data) {
-      localStorage.setItem(STORAGE_KEYS.MOVEMENTS, JSON.stringify(initialMovements));
+      safeLocalStorageSet(STORAGE_KEYS.MOVEMENTS, JSON.stringify(initialMovements));
       return initialMovements;
     }
     try {
@@ -4430,14 +4787,14 @@ export const StorageService = {
   },
 
   saveMovements(movements: StockMovement[]) {
-    localStorage.setItem(STORAGE_KEYS.MOVEMENTS, JSON.stringify(movements));
+    safeLocalStorageSet(STORAGE_KEYS.MOVEMENTS, JSON.stringify(movements));
     this.queuePushToServer({ movements });
   },
 
   getSettings(): StoreSettings {
     const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
     if (!data) {
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(initialSettings));
+      safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(initialSettings));
       return initialSettings;
     }
     try {
@@ -4507,7 +4864,7 @@ export const StorageService = {
     if (Array.isArray(settings.warehouses)) {
       merged.warehouses = settings.warehouses;
     }
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
+    safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(merged));
     this.notifyChange();
     this.pushToServer({ settings: merged });
   },
@@ -4550,10 +4907,10 @@ export const StorageService = {
     try {
       const current = this.getInvoicePrintPreferences();
       const updated: InvoicePrintPreferences = { ...current, ...prefs };
-      localStorage.setItem(STORAGE_KEYS.INVOICE_PRINT_PREFERENCES, JSON.stringify(updated));
-      if (prefs.template) localStorage.setItem('sepehr_last_view_template', prefs.template);
-      if (prefs.pageSize) localStorage.setItem('invoice_paper_size', prefs.pageSize);
-      if (prefs.orientation) localStorage.setItem('invoice_orientation', prefs.orientation);
+      safeLocalStorageSet(STORAGE_KEYS.INVOICE_PRINT_PREFERENCES, JSON.stringify(updated));
+      if (prefs.template) safeLocalStorageSet('sepehr_last_view_template', prefs.template);
+      if (prefs.pageSize) safeLocalStorageSet('invoice_paper_size', prefs.pageSize);
+      if (prefs.orientation) safeLocalStorageSet('invoice_orientation', prefs.orientation);
     } catch (e) {
       console.warn('Failed to save invoice print preferences:', e);
     }
@@ -4602,11 +4959,11 @@ export const StorageService = {
     try {
       const current = this.getExitSlipPrintPreferences();
       const updated: ExitSlipPrintPreferences = { ...current, ...prefs };
-      localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_PRINT_PREFERENCES, JSON.stringify(updated));
-      if (prefs.template) localStorage.setItem('exit_slip_template', prefs.template);
-      if (prefs.pageSize) localStorage.setItem('exit_slip_paper_size', prefs.pageSize);
-      if (prefs.orientation) localStorage.setItem('exit_slip_orientation', prefs.orientation);
-      if (prefs.printLayout) localStorage.setItem('exit_slip_print_layout', JSON.stringify(prefs.printLayout));
+      safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_PRINT_PREFERENCES, JSON.stringify(updated));
+      if (prefs.template) safeLocalStorageSet('exit_slip_template', prefs.template);
+      if (prefs.pageSize) safeLocalStorageSet('exit_slip_paper_size', prefs.pageSize);
+      if (prefs.orientation) safeLocalStorageSet('exit_slip_orientation', prefs.orientation);
+      if (prefs.printLayout) safeLocalStorageSet('exit_slip_print_layout', JSON.stringify(prefs.printLayout));
     } catch (e) {
       console.warn('Failed to save exit slip print preferences:', e);
     }
@@ -4644,7 +5001,7 @@ export const StorageService = {
     try {
       const current = this.getExportModalPreferences();
       const updated: ExportModalPreferences = { ...current, ...prefs };
-      localStorage.setItem(STORAGE_KEYS.EXPORT_MODAL_PREFERENCES, JSON.stringify(updated));
+      safeLocalStorageSet(STORAGE_KEYS.EXPORT_MODAL_PREFERENCES, JSON.stringify(updated));
     } catch (e) {
       console.warn('Failed to save export modal preferences:', e);
     }
@@ -4850,7 +5207,7 @@ export const StorageService = {
       if (prevActiveId !== found.id) {
         this._sessionEpoch += 1;
       }
-      localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, found.id);
+      safeLocalStorageSet(STORAGE_KEYS.CURRENT_USER_ID, found.id);
       return found;
     }
     // Never silently fall back to a stale previous user ID
@@ -4887,7 +5244,7 @@ export const StorageService = {
           : [...existingUsers, sanitizedUser];
       safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(nextUsers));
     }
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, sanitizedUser.id);
+    safeLocalStorageSet(STORAGE_KEYS.CURRENT_USER_ID, sanitizedUser.id);
     return sanitizedUser;
   },
 
@@ -4953,7 +5310,7 @@ export const StorageService = {
     if (currentActiveId === cleanId) {
       const nextUser = filtered.find((u) => u.isActive) || filtered[0];
       if (nextUser) {
-        localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, nextUser.id);
+        safeLocalStorageSet(STORAGE_KEYS.CURRENT_USER_ID, nextUser.id);
       }
     }
     this.notifyChange();
@@ -5491,7 +5848,7 @@ export const StorageService = {
 
       if (!raw) {
         const clean = initialSavedVehicles.filter((v) => !vehDelSet.has(v.id));
-        localStorage.setItem(STORAGE_KEYS.SAVED_VEHICLES, JSON.stringify(clean));
+        safeLocalStorageSet(STORAGE_KEYS.SAVED_VEHICLES, JSON.stringify(clean));
         return clean;
       }
       const parsed = JSON.parse(raw);
@@ -5505,7 +5862,7 @@ export const StorageService = {
   saveSavedVehicles(vehicles: SavedVehicle[]): void {
     try {
       const safe = Array.isArray(vehicles) ? vehicles : [];
-      localStorage.setItem(STORAGE_KEYS.SAVED_VEHICLES, JSON.stringify(safe));
+      safeLocalStorageSet(STORAGE_KEYS.SAVED_VEHICLES, JSON.stringify(safe));
       this.notifyChange();
       this.pushToServer({ savedVehicles: safe });
     } catch (e) {
@@ -5773,10 +6130,10 @@ export const StorageService = {
       if (inv?.id) invSet.add(inv.id);
     });
     tombstones.invoices = Array.from(invSet).slice(-2000);
-    localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
-    localStorage.setItem(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(tombstones.invoices));
-    localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
+    safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
+    safeLocalStorageSet(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(tombstones.invoices));
+    safeLocalStorageSet(STORAGE_KEYS.INVOICES, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
     this.pushToServer({
       invoices: [],
       exitSlipLogs: {},
@@ -5818,17 +6175,17 @@ export const StorageService = {
       users: [],
       categories: [],
     };
-    localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
-    localStorage.setItem(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(tombstones.invoices));
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.MOVEMENTS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
+    safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
+    safeLocalStorageSet(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(tombstones.invoices));
+    safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMERS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.INVOICES, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.MOVEMENTS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
     this.pushToServer({
       products: [],
       customers: [],
@@ -5859,7 +6216,7 @@ export const StorageService = {
     if (caller && (caller.role === 'accountant' || (caller.role !== 'admin' && !caller.permissions?.canAccessAdmin))) {
       return this.getSettings();
     }
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(initialSettings));
+    safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(initialSettings));
     this.pushToServer({ settings: initialSettings });
     this.logActivity({
       category: 'settings',
@@ -6077,7 +6434,7 @@ export const StorageService = {
 
     if (!data) {
       const clean = initialDirectTransfers.filter((t) => !transDelSet.has(t.id));
-      localStorage.setItem(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(clean));
+      safeLocalStorageSet(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(clean));
       return clean;
     }
     try {
@@ -6090,7 +6447,7 @@ export const StorageService = {
   },
 
   saveDirectTransfers(transfers: DirectTransfer[]) {
-    localStorage.setItem(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(transfers));
+    safeLocalStorageSet(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(transfers));
     this.pushToServer({ directTransfers: transfers });
     this.notifyChange();
   },
@@ -6614,59 +6971,59 @@ export const StorageService = {
         stripRestoredIds('users', actualData.users);
       }
 
-      localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(currentTombstones));
-      localStorage.setItem(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(currentTombstones.invoices));
+      safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(currentTombstones));
+      safeLocalStorageSet(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(currentTombstones.invoices));
 
       if (shouldImport('products') && Array.isArray(actualData.products)) {
         const { products: ensured } = ensureProductCodesAndBarcodes(actualData.products);
-        localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensured));
+        safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensured));
         if (Array.isArray(actualData.categories)) {
-          localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(actualData.categories));
+          safeLocalStorageSet(STORAGE_KEYS.CATEGORIES, JSON.stringify(actualData.categories));
         }
       }
       if (shouldImport('customers')) {
         if (Array.isArray(actualData.customers)) {
-          localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(actualData.customers));
+          safeLocalStorageSet(STORAGE_KEYS.CUSTOMERS, JSON.stringify(actualData.customers));
         }
         if (Array.isArray(actualData.customerTransactions)) {
-          localStorage.setItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify(actualData.customerTransactions));
+          safeLocalStorageSet(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify(actualData.customerTransactions));
         }
       }
       if (shouldImport('invoices')) {
         if (Array.isArray(actualData.invoices)) {
-          localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(actualData.invoices));
+          safeLocalStorageSet(STORAGE_KEYS.INVOICES, JSON.stringify(actualData.invoices));
         }
         if (actualData.exitSlipLogs && typeof actualData.exitSlipLogs === 'object') {
-          localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(actualData.exitSlipLogs));
+          safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(actualData.exitSlipLogs));
         }
       }
       if (shouldImport('purchaseInvoices')) {
         if (Array.isArray(actualData.purchaseInvoices)) {
-          localStorage.setItem(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(actualData.purchaseInvoices));
+          safeLocalStorageSet(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(actualData.purchaseInvoices));
         }
         if (Array.isArray(actualData.inboundReceipts)) {
-          localStorage.setItem(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(actualData.inboundReceipts));
+          safeLocalStorageSet(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(actualData.inboundReceipts));
         }
       }
       if (shouldImport('movements')) {
         if (Array.isArray(actualData.movements)) {
-          localStorage.setItem(STORAGE_KEYS.MOVEMENTS, JSON.stringify(actualData.movements));
+          safeLocalStorageSet(STORAGE_KEYS.MOVEMENTS, JSON.stringify(actualData.movements));
         }
         if (Array.isArray(actualData.directTransfers)) {
-          localStorage.setItem(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(actualData.directTransfers));
+          safeLocalStorageSet(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(actualData.directTransfers));
         }
         if (Array.isArray(actualData.savedVehicles)) {
-          localStorage.setItem(STORAGE_KEYS.SAVED_VEHICLES, JSON.stringify(actualData.savedVehicles));
+          safeLocalStorageSet(STORAGE_KEYS.SAVED_VEHICLES, JSON.stringify(actualData.savedVehicles));
         }
       }
       if (shouldImport('settings') && actualData.settings && typeof actualData.settings === 'object') {
         this.saveSettings(actualData.settings);
       }
       if (shouldImport('users') && Array.isArray(actualData.users) && actualData.users.length > 0) {
-        localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(actualData.users));
+        safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(actualData.users));
       }
       if (!isSelective && Array.isArray(actualData.activityLogs)) {
-        localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(actualData.activityLogs));
+        safeLocalStorageSet(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(actualData.activityLogs));
       }
 
       this.notifyChange();
@@ -6703,13 +7060,13 @@ export const StorageService = {
         cleanedOrphanSlips++;
       }
     }
-    localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(cleanedLogs));
+    safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify(cleanedLogs));
 
     // 2. Ensure product codes & barcodes
     const products = this.getProducts();
     const { products: ensuredProducts, changed } = ensureProductCodesAndBarcodes(products);
     if (changed) {
-      localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
+      safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(ensuredProducts));
     }
 
     // 3. Purify tombstones (remove duplicates & any IDs that are currently active, cap at 500 per entity)
@@ -6737,15 +7094,15 @@ export const StorageService = {
       cleanedTombstones += Math.max(0, orig.length - filtered.length);
       tombstones[k] = filtered;
     });
-    localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
-    localStorage.setItem(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(tombstones.invoices));
+    safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(tombstones));
+    safeLocalStorageSet(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify(tombstones.invoices));
 
     // 4. Trim activity logs to max 500 recent items
     const logs = this.getActivityLogs();
     let trimmedLogs = 0;
     if (logs.length > 500) {
       trimmedLogs = logs.length - 500;
-      localStorage.setItem(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(logs.slice(0, 500)));
+      safeLocalStorageSet(STORAGE_KEYS.ACTIVITY_LOGS, JSON.stringify(logs.slice(0, 500)));
     }
 
     await this.pushToServer();
@@ -6781,22 +7138,22 @@ export const StorageService = {
       users: [],
       categories: [],
     };
-    localStorage.setItem(STORAGE_KEYS.TOMBSTONES, JSON.stringify(emptyTombstones));
-    localStorage.setItem(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.PRODUCTS, JSON.stringify(initialProducts));
-    localStorage.setItem(STORAGE_KEYS.CUSTOMERS, JSON.stringify(initialCustomers));
-    localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(initialInvoices));
-    localStorage.setItem(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(initialPurchaseInvoices));
-    localStorage.setItem(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(initialInboundReceipts));
-    localStorage.setItem(STORAGE_KEYS.MOVEMENTS, JSON.stringify(initialMovements));
-    localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(initialSettings));
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(initialUsers));
-    localStorage.setItem(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(initialDirectTransfers));
-    localStorage.setItem(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
-    localStorage.setItem(STORAGE_KEYS.USER_MESSAGES, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.MESSAGE_RECIPIENTS, JSON.stringify([]));
-    localStorage.setItem(STORAGE_KEYS.CURRENT_USER_ID, initialUsers[0].id);
+    safeLocalStorageSet(STORAGE_KEYS.TOMBSTONES, JSON.stringify(emptyTombstones));
+    safeLocalStorageSet(STORAGE_KEYS.DELETED_INVOICES, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.PRODUCTS, JSON.stringify(initialProducts));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMERS, JSON.stringify(initialCustomers));
+    safeLocalStorageSet(STORAGE_KEYS.INVOICES, JSON.stringify(initialInvoices));
+    safeLocalStorageSet(STORAGE_KEYS.PURCHASE_INVOICES, JSON.stringify(initialPurchaseInvoices));
+    safeLocalStorageSet(STORAGE_KEYS.INBOUND_RECEIPTS, JSON.stringify(initialInboundReceipts));
+    safeLocalStorageSet(STORAGE_KEYS.MOVEMENTS, JSON.stringify(initialMovements));
+    safeLocalStorageSet(STORAGE_KEYS.SETTINGS, JSON.stringify(initialSettings));
+    safeLocalStorageSet(STORAGE_KEYS.USERS, JSON.stringify(initialUsers));
+    safeLocalStorageSet(STORAGE_KEYS.DIRECT_TRANSFERS, JSON.stringify(initialDirectTransfers));
+    safeLocalStorageSet(STORAGE_KEYS.CUSTOMER_TRANSACTIONS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.EXIT_SLIP_LOGS, JSON.stringify({}));
+    safeLocalStorageSet(STORAGE_KEYS.USER_MESSAGES, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.MESSAGE_RECIPIENTS, JSON.stringify([]));
+    safeLocalStorageSet(STORAGE_KEYS.CURRENT_USER_ID, initialUsers[0].id);
     this.pushToServer();
     this.notifyChange();
   }

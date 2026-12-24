@@ -1,18 +1,23 @@
-# Stage 1: Install production-only dependencies (cached unless package.json changes)
+# Stage 0: Bun binary for deterministic frozen-lockfile installs using bun.lock
+FROM oven/bun:1-alpine AS bun-bin
+
+# Stage 1: Install production-only dependencies (cached unless package.json or bun.lock changes)
 FROM node:22-alpine AS prod-deps
 
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-COPY package.json ./
-RUN --mount=type=cache,target=/root/.npm,sharing=locked \
-    npm install --omit=dev --no-audit --no-fund --legacy-peer-deps
+COPY package.json bun.lock* ./
+RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
+    if [ -f bun.lock ]; then bun install --frozen-lockfile --production; else bun install --production; fi
 
 # Stage 2: Build client and bundle backend server
 FROM node:22-alpine AS builder
 
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
-COPY package.json ./
-RUN --mount=type=cache,target=/root/.npm,sharing=locked \
-    npm install --no-audit --no-fund --legacy-peer-deps
+COPY package.json bun.lock* ./
+RUN --mount=type=cache,target=/root/.bun/install/cache,sharing=locked \
+    if [ -f bun.lock ]; then bun install --frozen-lockfile; else bun install; fi
 
 COPY . .
 RUN npm run build

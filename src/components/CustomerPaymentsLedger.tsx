@@ -673,7 +673,7 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const canViewBuyPrices = !currentUser || canUserViewBuyPrices(currentUser);

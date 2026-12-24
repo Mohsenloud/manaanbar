@@ -113,14 +113,80 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallbackDenylist: [/^\/api\//],
-          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          globIgnores: [
+            '**/excel-vendor-*.js',
+            '**/pdf-vendor-*.js',
+            '**/excelHelper-*.js',
+            '**/AdminPanel-*.js',
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: /\/assets\/(?:excel-vendor|pdf-vendor|excelHelper|AdminPanel)-.*\.js$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'heavy-feature-chunks',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 30 * 24 * 60 * 60,
+                },
+              },
+            },
+            {
+              urlPattern: /\/assets\/.*\.(?:woff|woff2)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'font-assets',
+                expiration: {
+                  maxEntries: 50,
+                  maxAgeSeconds: 90 * 24 * 60 * 60,
+                },
+              },
+            },
+          ],
         },
         devOptions: {
           enabled: false,
         },
       }),
     ],
+    build: {
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/node_modules/react/') || id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('/node_modules/exceljs/')) {
+              return 'excel-vendor';
+            }
+            if (
+              id.includes('/node_modules/jspdf/') ||
+              id.includes('/node_modules/html2canvas-pro/') ||
+              id.includes('/node_modules/bidi-shaper/') ||
+              id.includes('/node_modules/canvg/') ||
+              id.includes('/node_modules/dompurify/') ||
+              id.includes('/node_modules/pako/') ||
+              id.includes('/node_modules/fflate/')
+            ) {
+              return 'pdf-vendor';
+            }
+            if (
+              id.includes('/node_modules/lucide-react/') ||
+              id.includes('/node_modules/motion/') ||
+              id.includes('/node_modules/framer-motion/') ||
+              id.includes('/node_modules/qrcode/')
+            ) {
+              return 'ui-vendor';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

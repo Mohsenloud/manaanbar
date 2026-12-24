@@ -2199,6 +2199,68 @@ export const autoSendInboundReceiptToTelegram = (
 ) => autoSendInboundReceiptReportToTelegram(receipt, true, passedSettings, callbacks);
 
 /**
+ * Deletes the pending-verification message(s) in Telegram for a Telegram-originated inbound receipt
+ * (photo, voice, or text) and sends the confirmed inbound notification message.
+ */
+export async function completeInboundReceiptTelegramNotification(
+  receipt: InboundReceipt,
+  settings?: StoreSettings
+): Promise<{
+  success: boolean;
+  skipped?: boolean;
+  deletedCount: number;
+  sentChatIds: string[];
+  errors?: string[];
+  error?: string;
+}> {
+  try {
+    const confirmationText = formatInboundReceiptConfirmTextReport(receipt, settings);
+    const res = await apiFetch('/api/telegram/complete-inbound-notification', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        receiptId: receipt.id,
+        receiptSnapshot: {
+          id: receipt.id,
+          receiptNumber: receipt.receiptNumber,
+          purchaseInvoiceNumber: receipt.purchaseInvoiceNumber,
+          supplierName: receipt.supplierName,
+          date: receipt.date,
+          verifiedDate: receipt.verifiedDate,
+          verifiedBy: receipt.verifiedBy,
+          status: receipt.status,
+          items: receipt.items,
+          totalExpectedQuantity: receipt.totalExpectedQuantity,
+          totalReceivedQuantity: receipt.totalReceivedQuantity,
+          totalDiscrepancy: receipt.totalDiscrepancy,
+          warehouseNotes: receipt.warehouseNotes,
+          source: receipt.source,
+          voiceSender: receipt.voiceSender,
+          telegramPendingMessages: receipt.telegramPendingMessages,
+        },
+        confirmationText,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(data?.success),
+      skipped: Boolean(data?.skipped),
+      deletedCount: Number(data?.deletedCount || 0),
+      sentChatIds: Array.isArray(data?.sentChatIds) ? data.sentChatIds.map(String) : [],
+      errors: Array.isArray(data?.errors) ? data.errors : undefined,
+      error: data?.error,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      deletedCount: 0,
+      sentChatIds: [],
+      error: err?.message || 'خطا در بروزرسانی پیام تلگرام',
+    };
+  }
+}
+
+/**
  * Test AI Provider Connection & API Key
  */
 export async function testAiConnection(params: {

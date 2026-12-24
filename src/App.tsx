@@ -52,6 +52,7 @@ import {
   autoSendInvoiceReportToTelegram, 
   autoSendInvoicePdfToTelegram,
   autoSendInboundReceiptReportToTelegram, 
+  completeInboundReceiptTelegramNotification,
   autoSendExitSlipReportToTelegram,
   autoSendPurchaseInvoiceReportToTelegram,
   autoSendCustomerPaymentReportToTelegram,
@@ -2916,12 +2917,50 @@ export default function App() {
         : `حواله ورود ${receipt.receiptNumber} تایید شد${createdNotice} و موجودی انبار افزایش یافت.`
     );
 
-    // ارسال خودکار گزارش تایید رسید ورود انبار به تلگرام
+    // حذف پیام «در انتظار بررسی» در تلگرام و ارسال پیام تایید ورود کالا
     const liveSettings = StorageService.getSettings() || settings;
     const shouldSendInboundConfirm =
       liveSettings.telegramAutoSendInboundReceiptConfirm ??
       Boolean(liveSettings.telegramAutoSendInboundReceipt);
-    if (liveSettings.telegramBotEnabled && shouldSendInboundConfirm) {
+    const isTelegramInbound =
+      updatedReceipt.source === 'telegram_photo' ||
+      updatedReceipt.source === 'telegram_voice' ||
+      (Array.isArray(updatedReceipt.telegramPendingMessages) &&
+        updatedReceipt.telegramPendingMessages.length > 0);
+    const defaultTgChatId = String(liveSettings.telegramChatId || '').trim();
+    const sendMode = liveSettings.telegramSendMode || 'text_only';
+    const isTextOnlyMode = sendMode === 'text_only' || (sendMode as string) === 'text';
+
+    if (isTelegramInbound) {
+      completeInboundReceiptTelegramNotification(updatedReceipt, liveSettings).then((tgRes) => {
+        if (tgRes.success && !tgRes.skipped) {
+          const clearedReceipt: InboundReceipt = {
+            ...updatedReceipt,
+            telegramPendingMessages: [],
+            telegramPendingMessagesCleared: true,
+          };
+          StorageService.saveInboundReceipt(clearedReceipt);
+          loadData(true);
+          if (tgRes.deletedCount > 0) {
+            showToast('✈️ پیام «در انتظار بررسی» از تلگرام حذف شد و تاییدیه ورود کالا ارسال گردید.');
+          } else if (tgRes.sentChatIds.length > 0) {
+            showToast('✈️ پیام تایید ورود کالا با موفقیت به تلگرام ارسال شد.');
+          }
+        } else if (tgRes.error && !tgRes.skipped) {
+          showToast('⚠️ خطا در بروزرسانی پیام تلگرام: ' + tgRes.error);
+        }
+
+        // اگر ارسال خودکار گزارش تایید ورود فعال است و هنوز به کانال پیش‌فرض (یا در حالت PDF) ارسال نشده باشد
+        const alreadySentDefault = Boolean(defaultTgChatId && tgRes.sentChatIds.includes(defaultTgChatId));
+        if (liveSettings.telegramBotEnabled && shouldSendInboundConfirm && (!alreadySentDefault || !isTextOnlyMode)) {
+          autoSendInboundReceiptReportToTelegram(updatedReceipt, true, liveSettings, {
+            onStart: () => showToast('در حال ارسال خودکار گزارش تایید ورود به تلگرام...'),
+            onSuccess: (msg) => showToast(msg || '✈️ گزارش تایید ورود کالا با موفقیت به تلگرام ارسال شد.'),
+            onError: (err) => showToast('⚠️ خطا در ارسال گزارش تایید ورود به تلگرام: ' + err),
+          });
+        }
+      });
+    } else if (liveSettings.telegramBotEnabled && shouldSendInboundConfirm) {
       autoSendInboundReceiptReportToTelegram(updatedReceipt, true, liveSettings, {
         onStart: () => showToast('در حال ارسال خودکار گزارش تایید ورود به تلگرام...'),
         onSuccess: (msg) => showToast(msg || '✈️ گزارش تایید ورود کالا با موفقیت به تلگرام ارسال شد.'),

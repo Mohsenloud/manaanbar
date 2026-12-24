@@ -883,6 +883,12 @@ export interface InboundReceipt {
     firstName?: string;
     chatId?: number | string;
   };
+  telegramPendingMessages?: Array<{
+    chatId: string;
+    messageId: number;
+    isForwardedChannel?: boolean;
+  }>;
+  telegramPendingMessagesCleared?: boolean;
   createdAt: string;
   createdAtMs?: number;
   updatedAt?: string;

@@ -11292,7 +11292,7 @@ async function updateOrSendTelegramReply(
   replyToMessageId: number | undefined,
   statusMessageId: number | undefined,
   htmlText: string
-) {
+): Promise<{ ok: boolean; messageId?: number }> {
   if (statusMessageId) {
     const edited = await callTelegramApi('editMessageText', {
       token: botToken,
@@ -11303,9 +11303,14 @@ async function updateOrSendTelegramReply(
         parse_mode: 'HTML',
       },
     });
-    if (edited.ok) return;
+    if (edited.ok) {
+      return {
+        ok: true,
+        messageId: Number(edited?.data?.result?.message_id || statusMessageId) || statusMessageId,
+      };
+    }
   }
-  await callTelegramApi('sendMessage', {
+  const sent = await callTelegramApi('sendMessage', {
     token: botToken,
     body: {
       chat_id: chatId,
@@ -11314,7 +11319,277 @@ async function updateOrSendTelegramReply(
       parse_mode: 'HTML',
     },
   });
+  return {
+    ok: Boolean(sent?.ok),
+    messageId: Number(sent?.data?.result?.message_id || 0) || undefined,
+  };
 }
+
+async function recordPendingTelegramMessagesOnReceipt(
+  receiptId: string,
+  pendingMessages: Array<{ chatId: string; messageId: number; isForwardedChannel?: boolean }>
+) {
+  if (!receiptId || pendingMessages.length === 0) return;
+  try {
+    await enqueueDbWrite(async () => {
+      const { data: currentDb } = await getLatestConvergedDatabase(true);
+      const list = Array.isArray(currentDb.inboundReceipts) ? currentDb.inboundReceipts : [];
+      const idx = list.findIndex((r: any) => r && r.id === receiptId);
+      if (idx < 0) return;
+      const existing = list[idx];
+      if (existing.telegramPendingMessagesCleared || existing.status !== 'pending_verification') return;
+      list[idx] = {
+        ...existing,
+        telegramPendingMessages: pendingMessages,
+      };
+      currentDb.inboundReceipts = list;
+      currentDb.updatedAt = new Date().toISOString();
+      writeDatabase(currentDb, true, true);
+      if (getPostgresStatus().connected) {
+        await saveStateToPostgres(currentDb);
+      }
+    });
+  } catch (err: any) {
+    console.warn('[Telegram Webhook] Failed to record pending Telegram message IDs:', err?.message || err);
+  }
+}
+
+function buildInboundReceiptConfirmTelegramHtml(receipt: any, settings: any): string {
+  const storeName = String(settings?.storeName || 'سامانه بازرگانی و انبارداری');
+  const hasDiscrepancy = receipt?.status === 'has_discrepancy' || Number(receipt?.totalDiscrepancy || 0) !== 0;
+  const items = Array.isArray(receipt?.items) ? receipt.items : [];
+  const itemsLines: string[] = [];
+  if (items.length > 0) {
+    itemsLines.push(`📦 <b>اقلام تاییدشده (${toPersianDigitsServer(items.length)} ردیف):</b>`);
+    items.slice(0, 12).forEach((item: any, idx: number) => {
+      const unit = item?.unit ? ` ${escapeTelegramHtml(String(item.unit))}` : '';
+      const disc = Number(item?.discrepancy || 0);
+      const diffNote = disc !== 0 ? ` (${disc > 0 ? '+' : ''}${toPersianDigitsServer(disc)} مغایرت)` : '';
+      itemsLines.push(
+        `  ▫️ ${toPersianDigitsServer(idx + 1)}. <b>${escapeTelegramHtml(String(item?.productName || '-'))}</b>: ${toPersianDigitsServer(Number(item?.receivedQuantity || 0))}${unit}${diffNote}`
+      );
+    });
+    if (items.length > 12) {
+      itemsLines.push(`  ▫️ <i>... و ${toPersianDigitsServer(items.length - 12)} قلم دیگر</i>`);
+    }
+  }
+
+  return [
+    `✅ <b>تایید ورود کالا به انبار</b>`,
+    `▫️ شماره حواله: <code>#${escapeTelegramHtml(toPersianDigitsServer(receipt?.receiptNumber || '-'))}</code>`,
+    receipt?.supplierName ? `▫️ تامین‌کننده: <b>${escapeTelegramHtml(String(receipt.supplierName))}</b>` : '',
+    receipt?.purchaseInvoiceNumber
+      ? `▫️ مرجع: <code>${escapeTelegramHtml(toPersianDigitsServer(receipt.purchaseInvoiceNumber))}</code>`
+      : '',
+    `▫️ وضعیت: ${hasDiscrepancy ? `⚠️ تایید با مغایرت (${toPersianDigitsServer(Math.abs(Number(receipt?.totalDiscrepancy || 0)))} واحد)` : '✅ تایید کامل و ثبت در کاردکس انبار'}`,
+    `▫️ تعداد تحویل‌شده: <b>${toPersianDigitsServer(Number(receipt?.totalReceivedQuantity || 0))} از ${toPersianDigitsServer(Number(receipt?.totalExpectedQuantity || 0))} واحد</b>`,
+    ...itemsLines,
+    receipt?.verifiedBy ? `▫️ انباردار تاییدکننده: <b>${escapeTelegramHtml(String(receipt.verifiedBy))}</b>` : '',
+    receipt?.verifiedDate ? `▫️ زمان تایید: ${escapeTelegramHtml(toPersianDigitsServer(receipt.verifiedDate))}` : '',
+    receipt?.warehouseNotes ? `▫️ یادداشت انباردار: <i>«${escapeTelegramHtml(String(receipt.warehouseNotes))}»</i>` : '',
+    storeName ? `🏪 <i>${escapeTelegramHtml(storeName)}</i>` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+// 12.4.2b Delete pending Telegram message(s) and send confirmation when an inbound receipt is approved
+app.post('/api/telegram/complete-inbound-notification', async (req, res) => {
+  try {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const isAllowed =
+      Boolean(authUser) &&
+      (isAdminUser(authUser) ||
+        authUser?.role === 'warehouse' ||
+        Boolean(authUser?.permissions?.canManageInventory));
+    if (!isAllowed) {
+      return res.status(403).json({
+        success: false,
+        error: 'شما مجوز ارسال تاییدیه ورود کالا به تلگرام را ندارید.',
+      });
+    }
+
+    const receiptId = String(req.body?.receiptId || '').trim();
+    const clientConfirmHtml = String(req.body?.confirmationText || '').trim();
+    if (!receiptId) {
+      return res.status(400).json({ success: false, error: 'شناسه حواله ورود مشخص نشده است.' });
+    }
+
+    const { data: dbData } = await getLatestConvergedDatabase();
+    const serverSettings = dbData?.settings || {};
+    const botToken = sanitizeTelegramBotToken(
+      serverSettings?.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN
+    );
+    const apiUrl = serverSettings?.telegramApiUrl;
+    const proxyUrl = serverSettings?.telegramProxyUrl;
+
+    if (!botToken) {
+      return res.json({
+        success: false,
+        skipped: true,
+        deletedCount: 0,
+        sentChatIds: [],
+        error: 'توکن ربات تلگرام تنظیم نشده است.',
+      });
+    }
+
+    const list = Array.isArray(dbData?.inboundReceipts) ? dbData.inboundReceipts : [];
+    const serverReceipt = list.find((r: any) => r && r.id === receiptId);
+    const receiptForMessage = req.body?.receiptSnapshot && typeof req.body.receiptSnapshot === 'object'
+      ? { ...(serverReceipt || {}), ...req.body.receiptSnapshot }
+      : serverReceipt;
+
+    if (!receiptForMessage) {
+      return res.status(404).json({ success: false, error: 'حواله ورود یافت نشد.' });
+    }
+
+    const isTelegramOrigin =
+      receiptForMessage.source === 'telegram_photo' || receiptForMessage.source === 'telegram_voice';
+    const pendingListRaw = Array.isArray(serverReceipt?.telegramPendingMessages)
+      ? serverReceipt.telegramPendingMessages
+      : Array.isArray(receiptForMessage?.telegramPendingMessages)
+      ? receiptForMessage.telegramPendingMessages
+      : [];
+
+    if (!isTelegramOrigin && pendingListRaw.length === 0) {
+      return res.json({
+        success: true,
+        skipped: true,
+        deletedCount: 0,
+        sentChatIds: [],
+      });
+    }
+
+    // Collect messages to delete (avoid duplicate deleteMessage calls)
+    const deletedKeys = new Set<string>();
+    const targetChatIds = new Set<string>();
+    let deletedCount = 0;
+    const errors: string[] = [];
+
+    for (const entry of pendingListRaw) {
+      const cId = String(entry?.chatId || '').trim();
+      const mId = Number(entry?.messageId || 0);
+      if (!cId) continue;
+      targetChatIds.add(cId);
+      if (mId > 0) {
+        const key = `${cId}:${mId}`;
+        if (deletedKeys.has(key)) continue;
+        deletedKeys.add(key);
+        try {
+          const delRes = await callTelegramApi('deleteMessage', {
+            token: botToken,
+            apiUrl,
+            proxyUrl,
+            body: { chat_id: cId, message_id: mId },
+          });
+          if (delRes.ok) {
+            deletedCount += 1;
+          } else {
+            console.warn('[Telegram] deleteMessage non-ok:', key, delRes?.data?.description);
+          }
+        } catch (delErr: any) {
+          console.warn('[Telegram] deleteMessage error:', key, delErr?.message || delErr);
+        }
+      }
+    }
+
+    // Also include original sender chatId if not already targeted
+    const senderChatId = String(
+      serverReceipt?.voiceSender?.chatId || receiptForMessage?.voiceSender?.chatId || ''
+    ).trim();
+    if (isTelegramOrigin && senderChatId) {
+      targetChatIds.add(senderChatId);
+    }
+
+    // If telegram auto-send confirm is enabled and default channel exists, ensure it's included too
+    const defaultChannelChatId = String(
+      serverSettings?.telegramChatId || process.env.TELEGRAM_CHAT_ID || ''
+    ).trim();
+    const shouldIncludeDefaultChannel = Boolean(
+      serverSettings?.telegramBotEnabled &&
+        (serverSettings?.telegramAutoSendInboundReceiptConfirm ?? Boolean(serverSettings?.telegramAutoSendInboundReceipt)) &&
+        defaultChannelChatId
+    );
+    if (shouldIncludeDefaultChannel && defaultChannelChatId) {
+      targetChatIds.add(defaultChannelChatId);
+    }
+
+    const htmlMessage = (
+      clientConfirmHtml || buildInboundReceiptConfirmTelegramHtml(receiptForMessage, serverSettings)
+    ).slice(0, 4096);
+
+    const sentChatIds: string[] = [];
+    for (const cId of targetChatIds) {
+      try {
+        let sendRes = await callTelegramApi('sendMessage', {
+          token: botToken,
+          apiUrl,
+          proxyUrl,
+          body: {
+            chat_id: cId,
+            text: htmlMessage,
+            parse_mode: 'HTML',
+          },
+        });
+        if (!sendRes.ok && sendRes?.data?.description?.includes("can't parse entities")) {
+          sendRes = await callTelegramApi('sendMessage', {
+            token: botToken,
+            apiUrl,
+            proxyUrl,
+            body: {
+              chat_id: cId,
+              text: htmlMessage.replace(/<[^>]+>/g, ''),
+            },
+          });
+        }
+        if (sendRes.ok) {
+          sentChatIds.push(cId);
+        } else {
+          errors.push(`${cId}: ${sendRes?.data?.description || 'خطا در ارسال پیام'}`);
+        }
+      } catch (sendErr: any) {
+        errors.push(`${cId}: ${sendErr?.message || 'خطای شبکه'}`);
+      }
+    }
+
+    // Clear pending message IDs atomically so subsequent edits don't try to re-delete
+    if (serverReceipt) {
+      await enqueueDbWrite(async () => {
+        const { data: currentDb } = await getLatestConvergedDatabase(true);
+        const curList = Array.isArray(currentDb.inboundReceipts) ? currentDb.inboundReceipts : [];
+        const idx = curList.findIndex((r: any) => r && r.id === receiptId);
+        if (idx >= 0) {
+          curList[idx] = {
+            ...curList[idx],
+            telegramPendingMessages: [],
+            telegramPendingMessagesCleared: true,
+          };
+          currentDb.inboundReceipts = curList;
+          currentDb.updatedAt = new Date().toISOString();
+          writeDatabase(currentDb, true, true);
+          if (getPostgresStatus().connected) {
+            await saveStateToPostgres(currentDb);
+          }
+        }
+      });
+    }
+
+    return res.json({
+      success: sentChatIds.length > 0 || deletedCount > 0,
+      deletedCount,
+      sentChatIds,
+      errors,
+    });
+  } catch (err: any) {
+    console.error('[Telegram] complete-inbound-notification error:', err);
+    return res.status(500).json({
+      success: false,
+      deletedCount: 0,
+      sentChatIds: [],
+      error: err?.message || 'خطا در بروزرسانی پیام تلگرام',
+    });
+  }
+});
 
 // 12.4.3 Telegram Webhook Handler (Voice, Audio & /in Text Inbound with Deduplication, Auth & Atomic DB Sync)
 app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
@@ -11683,6 +11958,9 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
           firstName: senderLabel,
           chatId,
         },
+        ...(!autoConfirmAllowed && statusMsgId
+          ? { telegramPendingMessages: [{ chatId: String(chatId), messageId: Number(statusMsgId) }] }
+          : {}),
         createdByName: senderLabel,
         notes: `ثبت هوشمند از تصویر فاکتور خرید تلگرام (${senderLabel}).${photoResult.invoiceNumber ? ` شماره فاکتور: ${photoResult.invoiceNumber}.` : ''}${photoResult.totalAmount > 0 ? ` جمع فاکتور: ${photoResult.totalAmount.toLocaleString('fa-IR')}.` : ''}${captionHint ? ` توضیح فرستنده: «${captionHint}»` : ''}`,
         warehouseNotes: autoConfirmAllowed
@@ -11802,7 +12080,11 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         .filter((line) => line !== '')
         .join('\n');
 
-      await updateOrSendTelegramReply(botToken, chatId, message.message_id, statusMsgId, replyText);
+      const replyResult = await updateOrSendTelegramReply(botToken, chatId, message.message_id, statusMsgId, replyText);
+      const pendingPhotoMsgs: Array<{ chatId: string; messageId: number; isForwardedChannel?: boolean }> = [];
+      if (!autoConfirmAllowed && replyResult.messageId) {
+        pendingPhotoMsgs.push({ chatId: String(chatId), messageId: replyResult.messageId });
+      }
 
       const defaultChannelChatId = String(settings?.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
       const shouldForwardWebhookInbound = autoConfirmAllowed
@@ -11814,7 +12096,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         defaultChannelChatId &&
         defaultChannelChatId !== String(chatId).trim()
       ) {
-        callTelegramApi('sendMessage', {
+        const fwdRes = await callTelegramApi('sendMessage', {
           token: botToken,
           apiUrl: settings?.telegramApiUrl,
           proxyUrl: settings?.telegramProxyUrl,
@@ -11823,7 +12105,28 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
             text: replyText,
             parse_mode: 'HTML',
           },
-        }).catch((e) => console.warn('[Telegram Webhook] Forward photo inbound notification error:', e));
+        }).catch((e) => {
+          console.warn('[Telegram Webhook] Forward photo inbound notification error:', e);
+          return null;
+        });
+        const fwdMsgId = Number(fwdRes?.data?.result?.message_id || 0);
+        if (!autoConfirmAllowed && fwdRes?.ok && fwdMsgId > 0) {
+          pendingPhotoMsgs.push({
+            chatId: String(defaultChannelChatId),
+            messageId: fwdMsgId,
+            isForwardedChannel: true,
+          });
+        }
+      }
+      if (!autoConfirmAllowed && pendingPhotoMsgs.length > 0) {
+        const seededMatches =
+          pendingPhotoMsgs.length === 1 &&
+          statusMsgId &&
+          pendingPhotoMsgs[0].chatId === String(chatId) &&
+          pendingPhotoMsgs[0].messageId === Number(statusMsgId);
+        if (!seededMatches) {
+          await recordPendingTelegramMessagesOnReceipt(newReceipt.id, pendingPhotoMsgs);
+        }
       }
       return;
     }
@@ -11938,6 +12241,9 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
         firstName: senderLabel,
         chatId,
       },
+      ...(!autoConfirmAllowed && statusMsgId
+        ? { telegramPendingMessages: [{ chatId: String(chatId), messageId: Number(statusMsgId) }] }
+        : {}),
       createdByName: senderLabel,
       notes: `ثبت هوشمند از ${isTextInbound ? 'پیام متنی' : 'ویس'} تلگرام (${senderLabel}). متن: «${aiResult.transcript}»`,
       warehouseNotes: autoConfirmAllowed
@@ -12064,7 +12370,11 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       .filter((line) => line !== '')
       .join('\n');
 
-    await updateOrSendTelegramReply(botToken, chatId, message.message_id, statusMsgId, replyText);
+    const replyResult = await updateOrSendTelegramReply(botToken, chatId, message.message_id, statusMsgId, replyText);
+    const pendingVoiceMsgs: Array<{ chatId: string; messageId: number; isForwardedChannel?: boolean }> = [];
+    if (!autoConfirmAllowed && replyResult.messageId) {
+      pendingVoiceMsgs.push({ chatId: String(chatId), messageId: replyResult.messageId });
+    }
 
     // Forward summary to store default Telegram channel/chat when sender chat differs and inbound auto-send is enabled
     const defaultChannelChatId = String(settings?.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
@@ -12077,7 +12387,7 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
       defaultChannelChatId &&
       defaultChannelChatId !== String(chatId).trim()
     ) {
-      callTelegramApi('sendMessage', {
+      const fwdRes = await callTelegramApi('sendMessage', {
         token: botToken,
         apiUrl: settings?.telegramApiUrl,
         proxyUrl: settings?.telegramProxyUrl,
@@ -12086,7 +12396,28 @@ app.post('/api/telegram/webhook', telegramWebhookLimiter, async (req, res) => {
           text: replyText,
           parse_mode: 'HTML',
         },
-      }).catch((e) => console.warn('[Telegram Webhook] Forward inbound notification error:', e));
+      }).catch((e) => {
+        console.warn('[Telegram Webhook] Forward inbound notification error:', e);
+        return null;
+      });
+      const fwdMsgId = Number(fwdRes?.data?.result?.message_id || 0);
+      if (!autoConfirmAllowed && fwdRes?.ok && fwdMsgId > 0) {
+        pendingVoiceMsgs.push({
+          chatId: String(defaultChannelChatId),
+          messageId: fwdMsgId,
+          isForwardedChannel: true,
+        });
+      }
+    }
+    if (!autoConfirmAllowed && pendingVoiceMsgs.length > 0) {
+      const seededMatches =
+        pendingVoiceMsgs.length === 1 &&
+        statusMsgId &&
+        pendingVoiceMsgs[0].chatId === String(chatId) &&
+        pendingVoiceMsgs[0].messageId === Number(statusMsgId);
+      if (!seededMatches) {
+        await recordPendingTelegramMessagesOnReceipt(newReceipt.id, pendingVoiceMsgs);
+      }
     }
   } catch (webhookErr: any) {
     console.error('[Telegram Webhook Processing] Error:', webhookErr);

@@ -777,6 +777,7 @@ export interface PurchaseInvoiceItem {
   productName: string;
   productCode: string;
   unit: string;
+  category?: string; // دسته‌بندی کالا یا خدمت/هزینه
   quantity: number; // تعداد خریداری شده طبق فاکتور
   buyPrice: number; // قیمت خرید واحد (فی) یا هزینه خدمت
   sellPrice?: number; // قیمت فروش واحد

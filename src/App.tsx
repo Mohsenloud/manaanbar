@@ -1473,8 +1473,8 @@ export default function App() {
             currentUser={currentUser || undefined}
             sourceInboundReceipt={purchaseDraftFromReceipt}
             onClose={() => setPurchaseDraftFromReceipt(null)}
-            onSavePurchase={(savedInv, savedRec, newProds) => {
-              handleSavePurchaseInvoice(savedInv, savedRec, newProds);
+            onSavePurchase={(savedInv, savedRec, newProds, updatedProds) => {
+              handleSavePurchaseInvoice(savedInv, savedRec, newProds, updatedProds);
               setPurchaseDraftFromReceipt(null);
             }}
           />

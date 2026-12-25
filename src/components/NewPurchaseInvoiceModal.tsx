@@ -45,7 +45,9 @@ import {
   Calendar,
   UserCheck,
   Send,
-  Wrench
+  Wrench,
+  Tag,
+  RotateCcw
 } from 'lucide-react';
 import { isServiceItem } from '../utils/serviceHelper';
 import {
@@ -67,7 +69,8 @@ interface NewPurchaseInvoiceModalProps {
   onSavePurchase: (
     purchaseInvoice: PurchaseInvoice,
     inboundReceipt: InboundReceipt | null,
-    newProductsCreated: Product[]
+    newProductsCreated: Product[],
+    updatedProducts?: Product[]
   ) => void;
 }
 
@@ -259,6 +262,39 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
   const [createdNewProducts, setCreatedNewProducts] = useState<Product[]>([]);
   const allAvailableProducts = useMemo(() => [...products, ...createdNewProducts], [products, createdNewProducts]);
 
+  // Inline category options & custom category creator
+  const DEFAULT_SERVICE_CATEGORIES = ['خدمات فنی', 'تعمیر و نگهداری', 'حمل و نقل', 'اجاره و قبوض', 'مشاوره', 'عمومی'];
+  const [customAddedCategories, setCustomAddedCategories] = useState<string[]>([]);
+  const [customCategoryRowKey, setCustomCategoryRowKey] = useState<string | null>(null);
+  const [customCategoryInput, setCustomCategoryInput] = useState('');
+  // Row IDs where the user explicitly opted NOT to push edited name/category back to inventory
+  const [skipInventorySyncIds, setSkipInventorySyncIds] = useState<Record<string, boolean>>({});
+
+  const availableProductCategories = useMemo(() => {
+    const set = new Set<string>();
+    try {
+      StorageService.getCategories().forEach((c) => {
+        if (c && c.trim()) set.add(c.trim());
+      });
+    } catch {
+      // ignore
+    }
+    allAvailableProducts.forEach((p) => {
+      if (p.category && p.category.trim()) set.add(p.category.trim());
+    });
+    customAddedCategories.forEach((c) => {
+      if (c && c.trim()) set.add(c.trim());
+    });
+    if (set.size === 0) set.add('عمومی');
+    return Array.from(set);
+  }, [allAvailableProducts, customAddedCategories]);
+
+  const availableServiceCategories = useMemo(() => {
+    const set = new Set<string>(DEFAULT_SERVICE_CATEGORIES);
+    availableProductCategories.forEach((c) => set.add(c));
+    return Array.from(set);
+  }, [availableProductCategories]);
+
   // Live product search state (toolbar quick-add + per-row combobox)
   const [quickItemSearch, setQuickItemSearch] = useState('');
   const [isQuickItemDropdownOpen, setIsQuickItemDropdownOpen] = useState(false);
@@ -305,11 +341,16 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
   // Items in purchase invoice
   const [items, setItems] = useState<PurchaseInvoiceItem[]>(() => {
     if (editingInvoice && editingInvoice.items && editingInvoice.items.length > 0) {
-      return editingInvoice.items.map((it) => ({
-        ...it,
-        isService: isServiceItem(it, products),
-        itemType: isServiceItem(it, products) ? 'service' : 'product',
-      }));
+      return editingInvoice.items.map((it) => {
+        const srv = isServiceItem(it, products);
+        const matchedProd = !srv ? products.find((p) => p.id === it.productId) : undefined;
+        return {
+          ...it,
+          category: it.category || matchedProd?.category || (srv ? '' : 'عمومی'),
+          isService: srv,
+          itemType: srv ? 'service' : 'product',
+        };
+      });
     }
     if (sourceInboundReceipt && sourceInboundReceipt.items && sourceInboundReceipt.items.length > 0) {
       return sourceInboundReceipt.items.map((ri, idx) => {
@@ -338,6 +379,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           productName: matchedProd?.name || ri.productName || '',
           productCode: matchedProd?.code || ri.productCode || '',
           unit: matchedProd?.unit || ri.unit || 'عدد',
+          category: ri.category || matchedProd?.category || 'عمومی',
           variantId: ri.variantId,
           variantName: ri.variantName,
           quantity: qty,
@@ -375,6 +417,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         productName: firstProd?.name || '',
         productCode: firstProd?.code || '',
         unit: firstProd?.unit || 'عدد',
+        category: firstProd?.category || 'عمومی',
         quantity: 1,
         buyPrice: firstProd?.purchasePrice || firstProd?.buyPrice || 0,
         discount: 0,
@@ -596,6 +639,11 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         setIsServiceUnitCreatorOpen(false);
         return;
       }
+      if (customCategoryRowKey !== null) {
+        setCustomCategoryRowKey(null);
+        setCustomCategoryInput('');
+        return;
+      }
       if (isQuickItemDropdownOpen) {
         setIsQuickItemDropdownOpen(false);
         return;
@@ -616,6 +664,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     isChequeDateModalOpen,
     isQuickProductModalOpen,
     isServiceUnitCreatorOpen,
+    customCategoryRowKey,
     isQuickItemDropdownOpen,
     isSupplierDropdownOpen,
     activeRowDropdownIndex,
@@ -689,6 +738,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                 productName: firstProd?.name || '',
                 productCode: firstProd?.code || '',
                 unit: firstProd?.unit || 'عدد',
+                category: firstProd?.category || 'عمومی',
                 buyPrice,
                 total: Math.max(0, (it.quantity || 1) * buyPrice - (it.discount || 0)),
                 isService: false,
@@ -712,6 +762,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       productName: firstProd?.name || '',
       productCode: firstProd?.code || '',
       unit: firstProd?.unit || 'عدد',
+      category: firstProd?.category || 'عمومی',
       quantity: 1,
       buyPrice: firstProd?.purchasePrice || firstProd?.buyPrice || 0,
       discount: 0,
@@ -775,6 +826,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         productName: current.isService ? current.productName : '',
         productCode: `SRV-${100 + srvIdx}`,
         unit: 'سرویس',
+        category: current.isService ? current.category : '',
         buyPrice: current.isService ? current.buyPrice : 0,
         total: current.isService ? current.total : 0,
         isService: true,
@@ -790,6 +842,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
         productName: firstProd?.name || '',
         productCode: firstProd?.code || '',
         unit: firstProd?.unit || 'عدد',
+        category: firstProd?.category || 'عمومی',
         buyPrice,
         total: Math.max(0, (current.quantity || 1) * buyPrice - (current.discount || 0)),
         isService: false,
@@ -852,6 +905,60 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     setItems(next);
   };
 
+  const handleRowProductNameChange = (index: number, newName: string) => {
+    const target = items[index];
+    if (!target) return;
+    handleItemChange(index, 'productName', newName);
+    if (!target.isService && target.productId && createdNewProducts.some((p) => p.id === target.productId)) {
+      setCreatedNewProducts((prev) =>
+        prev.map((p) => (p.id === target.productId ? { ...p, name: newName } : p))
+      );
+    }
+    setValidationError(null);
+  };
+
+  const handleRowCategoryChange = (index: number, newCategory: string) => {
+    const target = items[index];
+    if (!target) return;
+    handleItemChange(index, 'category', newCategory);
+    if (!target.isService && target.productId && createdNewProducts.some((p) => p.id === target.productId)) {
+      setCreatedNewProducts((prev) =>
+        prev.map((p) => (p.id === target.productId ? { ...p, category: newCategory || 'عمومی' } : p))
+      );
+    }
+  };
+
+  const handleConfirmCustomCategory = (index: number) => {
+    const trimmed = customCategoryInput.trim();
+    if (!trimmed) {
+      setCustomCategoryRowKey(null);
+      setCustomCategoryInput('');
+      return;
+    }
+    setCustomAddedCategories((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    handleRowCategoryChange(index, trimmed);
+    setCustomCategoryRowKey(null);
+    setCustomCategoryInput('');
+  };
+
+  const handleRevertRowProductMeta = (index: number, prod: Product) => {
+    const next = [...items];
+    next[index] = {
+      ...next[index],
+      productName: prod.name,
+      category: prod.category || 'عمومی',
+    };
+    setItems(next);
+    setValidationError(null);
+  };
+
+  const handleToggleRowInventorySync = (rowId: string, shouldSync: boolean) => {
+    setSkipInventorySyncIds((prev) => ({
+      ...prev,
+      [rowId]: !shouldSync,
+    }));
+  };
+
   const handleProductSelect = (index: number, productId: string) => {
     const prod = allAvailableProducts.find((p) => p.id === productId);
     if (!prod) return;
@@ -863,6 +970,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     item.productName = prod.name;
     item.productCode = defaultVariant?.code || prod.code;
     item.unit = prod.unit;
+    item.category = prod.category || 'عمومی';
     item.variantId = defaultVariant?.id;
     item.variantName = defaultVariant?.name;
     item.buyPrice = defaultVariant
@@ -935,6 +1043,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
             productName: prod.name,
             productCode: defaultVariant?.code || prod.code,
             unit: prod.unit || 'عدد',
+            category: prod.category || 'عمومی',
             variantId: defaultVariant?.id,
             variantName: defaultVariant?.name,
             quantity: 1,
@@ -955,6 +1064,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           productName: prod.name,
           productCode: defaultVariant?.code || prod.code,
           unit: prod.unit || 'عدد',
+          category: prod.category || 'عمومی',
           variantId: defaultVariant?.id,
           variantName: defaultVariant?.name,
           quantity: 1,
@@ -1003,6 +1113,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           productName: newProd.name,
           productCode: newProd.code,
           unit: newProd.unit,
+          category: newProd.category,
           buyPrice: newProd.buyPrice,
           total: updated[lastIdx].quantity * newProd.buyPrice,
           isService: false,
@@ -1015,6 +1126,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           productName: newProd.name,
           productCode: newProd.code,
           unit: newProd.unit,
+          category: newProd.category,
           quantity: 1,
           buyPrice: newProd.buyPrice,
           discount: 0,
@@ -1079,6 +1191,10 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           showValidationError(`لطفاً کالای ردیف ${toPersianDigits(idx + 1)} را انتخاب کنید (یا نوع ردیف را به «خدمات» تغییر دهید).`);
           return;
         }
+        if (!it.productName || !it.productName.trim()) {
+          showValidationError(`لطفاً نام کالای ردیف ${toPersianDigits(idx + 1)} را وارد نمایید.`);
+          return;
+        }
         if (it.quantity <= 0) {
           showValidationError(`تعداد کالای ردیف ${toPersianDigits(idx + 1)} باید بیشتر از صفر باشد.`);
           return;
@@ -1113,12 +1229,16 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
           productName: it.productName.trim(),
           productCode: it.productCode && it.productCode.startsWith('SRV') ? it.productCode : `SRV-${101 + idx}`,
           unit: it.unit?.trim() || 'سرویس',
+          category: it.category?.trim() || undefined,
           isService: true,
           itemType: 'service',
         };
       }
+      const matchedProd = allAvailableProducts.find((p) => p.id === it.productId);
       return {
         ...it,
+        productName: it.productName.trim(),
+        category: it.category?.trim() || matchedProd?.category || 'عمومی',
         isService: false,
         itemType: 'product',
       };
@@ -1180,7 +1300,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
               productId: item.productId,
               productName: item.productName,
               productCode: item.productCode,
-              category: existingItem?.category,
+              category: item.category || existingItem?.category,
               unit: item.unit,
               variantId: item.variantId,
               variantName: item.variantName,
@@ -1242,6 +1362,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
               productId: item.productId,
               productName: item.productName,
               productCode: item.productCode,
+              category: item.category,
               unit: item.unit,
               variantId: item.variantId,
               variantName: item.variantName,
@@ -1360,8 +1481,38 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       console.error('Failed to sync supplier to customers list', e);
     }
 
+    const updatedProductsMap = new Map<string, Product>();
+    normalizedItems.forEach((it) => {
+      if (it.isService || !it.productId || skipInventorySyncIds[it.id]) return;
+      const existingProd = products.find((p) => p.id === it.productId);
+      if (!existingProd) return;
+      const nextName = it.productName.trim() || existingProd.name;
+      const nextCat = (it.category || existingProd.category || 'عمومی').trim();
+      if (nextName !== existingProd.name.trim() || nextCat !== (existingProd.category || 'عمومی').trim()) {
+        updatedProductsMap.set(existingProd.id, {
+          ...existingProd,
+          name: nextName,
+          category: nextCat,
+        });
+      }
+    });
+    const finalNewProducts = createdNewProducts.map((np) => {
+      const matchedRow = normalizedItems.find((it) => !it.isService && it.productId === np.id);
+      if (!matchedRow) return np;
+      return {
+        ...np,
+        name: matchedRow.productName.trim() || np.name,
+        category: (matchedRow.category || np.category || 'عمومی').trim(),
+      };
+    });
+
     try {
-      onSavePurchase(purchaseInvoice, inboundReceipt ?? null, createdNewProducts);
+      onSavePurchase(
+        purchaseInvoice,
+        inboundReceipt ?? null,
+        finalNewProducts,
+        Array.from(updatedProductsMap.values())
+      );
     } finally {
       isSubmittingRef.current = false;
     }
@@ -2162,21 +2313,85 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         </td>
                         <td className="p-1.5 relative">
                           {rowIsService ? (
-                            <div className="flex items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-violet-100 dark:bg-violet-950/70 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-800/70 text-[10px] font-bold shrink-0">
-                                <Wrench className="w-3 h-3 text-violet-600 dark:text-violet-400" />
-                                <span>خدمت</span>
-                              </span>
-                              <input
-                                type="text"
-                                value={item.productName}
-                                onChange={(e) => {
-                                  handleItemChange(index, 'productName', e.target.value);
-                                  setValidationError(null);
-                                }}
-                                placeholder="شرح خدمت یا هزینه (مثلاً: تعمیر دستگاه، حمل و نقل، خدمات فنی...)"
-                                className="w-full px-2.5 py-1.5 rounded-lg border border-violet-300 dark:border-violet-700/80 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 bg-white dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 text-xs outline-none"
-                              />
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-violet-100 dark:bg-violet-950/70 text-violet-800 dark:text-violet-300 border border-violet-200 dark:border-violet-800/70 text-[10px] font-bold shrink-0">
+                                  <Wrench className="w-3 h-3 text-violet-600 dark:text-violet-400" />
+                                  <span>خدمت</span>
+                                </span>
+                                <input
+                                  type="text"
+                                  value={item.productName}
+                                  onChange={(e) => {
+                                    handleItemChange(index, 'productName', e.target.value);
+                                    setValidationError(null);
+                                  }}
+                                  placeholder="شرح خدمت یا هزینه (مثلاً: تعمیر دستگاه، حمل و نقل، خدمات فنی...)"
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-violet-300 dark:border-violet-700/80 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20 bg-white dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 text-xs outline-none"
+                                />
+                              </div>
+                              <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-violet-50/70 dark:bg-violet-950/40 border border-violet-200/70 dark:border-violet-800/60">
+                                <Tag className="w-3 h-3 text-violet-500 dark:text-violet-400 shrink-0" />
+                                <span className="text-[10px] font-bold text-violet-800 dark:text-violet-300 shrink-0">دسته:</span>
+                                {customCategoryRowKey === `srv-d-${item.id}` ? (
+                                  <div className="flex items-center gap-1 flex-1 min-w-0">
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      value={customCategoryInput}
+                                      onChange={(e) => setCustomCategoryInput(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleConfirmCustomCategory(index);
+                                        }
+                                      }}
+                                      placeholder="نام دسته جدید..."
+                                      className="flex-1 min-w-0 h-6 px-2 rounded-md border border-violet-400 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleConfirmCustomCategory(index)}
+                                      className="h-6 px-1.5 rounded-md bg-violet-600 text-white hover:bg-violet-700 cursor-pointer shrink-0"
+                                      title="ثبت دسته"
+                                    >
+                                      <Check className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCustomCategoryRowKey(null);
+                                        setCustomCategoryInput('');
+                                      }}
+                                      className="h-6 px-1.5 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 cursor-pointer shrink-0"
+                                      title="انصراف"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <select
+                                    value={item.category || ''}
+                                    onChange={(e) => {
+                                      if (e.target.value === '__custom__') {
+                                        setCustomCategoryRowKey(`srv-d-${item.id}`);
+                                        setCustomCategoryInput('');
+                                      } else {
+                                        handleRowCategoryChange(index, e.target.value);
+                                      }
+                                    }}
+                                    className="flex-1 min-w-0 h-6 px-1.5 rounded-md border border-violet-200 dark:border-violet-800/70 bg-white dark:bg-slate-900 text-violet-900 dark:text-violet-200 font-bold text-[10.5px] focus:outline-none focus:border-violet-500 cursor-pointer"
+                                  >
+                                    <option value="">-- بدون دسته (اختیاری) --</option>
+                                    {Array.from(new Set([...availableServiceCategories, ...(item.category ? [item.category] : [])])).map((cat) => (
+                                      <option key={cat} value={cat}>{cat}</option>
+                                    ))}
+                                    <option value="__custom__" className="font-black text-violet-700 dark:text-violet-300">
+                                      + تعریف دسته جدید...
+                                    </option>
+                                  </select>
+                                )}
+                              </div>
                             </div>
                           ) : (
                             <div className="relative" data-row-dropdown="true">
@@ -2196,7 +2411,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                                   <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                                   {selectedProd ? (
                                     <span className="truncate">
-                                      {selectedProd.name}{' '}
+                                      {item.productName || selectedProd.name}{' '}
                                       <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 font-normal">
                                         (کد: {toPersianDigits(selectedProd.code)} | موجودی: {toPersianDigits(getProductEffectiveStock(selectedProd))})
                                       </span>
@@ -2222,6 +2437,114 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                                   ))}
                                 </select>
                               )}
+
+                              {selectedProd && (() => {
+                                const origCat = (selectedProd.category || 'عمومی').trim();
+                                const curCat = (item.category ?? origCat).trim();
+                                const isMetaDirty =
+                                  item.productName.trim() !== selectedProd.name.trim() ||
+                                  curCat !== origCat;
+                                const isNewTempProd = createdNewProducts.some((p) => p.id === selectedProd.id);
+                                const syncEnabled = !skipInventorySyncIds[item.id];
+                                return (
+                                  <div className="mt-1.5 p-1.5 rounded-lg bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 space-y-1.5">
+                                    <div className="grid grid-cols-12 gap-1.5">
+                                      <div className="col-span-7 flex items-center gap-1 min-w-0">
+                                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">نام:</span>
+                                        <input
+                                          type="text"
+                                          value={item.productName}
+                                          onChange={(e) => handleRowProductNameChange(index, e.target.value)}
+                                          placeholder="نام کالا..."
+                                          className="flex-1 min-w-0 h-6 px-2 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                                        />
+                                      </div>
+                                      <div className="col-span-5 flex items-center gap-1 min-w-0">
+                                        <Tag className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                        {customCategoryRowKey === `prd-d-${item.id}` ? (
+                                          <div className="flex items-center gap-0.5 flex-1 min-w-0">
+                                            <input
+                                              type="text"
+                                              autoFocus
+                                              value={customCategoryInput}
+                                              onChange={(e) => setCustomCategoryInput(e.target.value)}
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  e.preventDefault();
+                                                  handleConfirmCustomCategory(index);
+                                                }
+                                              }}
+                                              placeholder="دسته جدید..."
+                                              className="flex-1 min-w-0 h-6 px-1.5 rounded-md border border-emerald-500 bg-white dark:bg-slate-900 text-[10.5px] font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => handleConfirmCustomCategory(index)}
+                                              className="h-6 px-1 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer shrink-0"
+                                              title="ثبت دسته"
+                                            >
+                                              <Check className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setCustomCategoryRowKey(null);
+                                                setCustomCategoryInput('');
+                                              }}
+                                              className="h-6 px-1 rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 cursor-pointer shrink-0"
+                                              title="انصراف"
+                                            >
+                                              <X className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                        ) : (
+                                          <select
+                                            value={item.category || origCat}
+                                            onChange={(e) => {
+                                              if (e.target.value === '__custom__') {
+                                                setCustomCategoryRowKey(`prd-d-${item.id}`);
+                                                setCustomCategoryInput('');
+                                              } else {
+                                                handleRowCategoryChange(index, e.target.value);
+                                              }
+                                            }}
+                                            className="flex-1 min-w-0 h-6 px-1 rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-[10.5px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                                          >
+                                            {Array.from(new Set([...availableProductCategories, item.category || origCat])).map((cat) => (
+                                              <option key={cat} value={cat}>{cat}</option>
+                                            ))}
+                                            <option value="__custom__" className="font-black text-emerald-700 dark:text-emerald-300">
+                                              + دسته جدید...
+                                            </option>
+                                          </select>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {isMetaDirty && !isNewTempProd && (
+                                      <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px]">
+                                        <label className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-300 font-bold cursor-pointer select-none">
+                                          <input
+                                            type="checkbox"
+                                            checked={syncEnabled}
+                                            onChange={(e) => handleToggleRowInventorySync(item.id, e.target.checked)}
+                                            className="w-3 h-3 rounded accent-emerald-600 cursor-pointer"
+                                          />
+                                          <span>بروزرسانی نام/دسته در انبار</span>
+                                        </label>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRevertRowProductMeta(index, selectedProd)}
+                                          className="inline-flex items-center gap-0.5 text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 font-bold cursor-pointer"
+                                          title="بازگردانی به نام و دسته اصلی کالا"
+                                        >
+                                          <RotateCcw className="w-2.5 h-2.5" />
+                                          <span>بازگردانی</span>
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                               {isRowOpen && (
                                 <div className="absolute top-full right-0 left-0 mt-1 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700/80 z-50 p-1.5 min-w-[300px] animate-in fade-in duration-100">
@@ -2418,47 +2741,111 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
 
                     {/* Product Selector or Service Description */}
                     {rowIsService ? (
-                      <div className="grid grid-cols-12 gap-2">
-                        <div className="col-span-8">
-                          <label className="text-[10px] font-bold text-violet-800 dark:text-violet-300 block mb-1">
-                            شرح خدمات / عنوان هزینه:
-                          </label>
-                          <input
-                            type="text"
-                            value={item.productName}
-                            onChange={(e) => {
-                              handleItemChange(index, 'productName', e.target.value);
-                              setValidationError(null);
-                            }}
-                            placeholder="مثلاً: تعمیر دستگاه، حمل بار..."
-                            className="w-full h-9 px-2.5 rounded-xl border border-violet-300 dark:border-violet-700/80 bg-white dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-violet-500"
-                          />
-                        </div>
-                        <div className="col-span-4">
-                          <label className="text-[10px] font-bold text-violet-800 dark:text-violet-300 block mb-1">
-                            واحد خدمت:
-                          </label>
-                          <select
-                            value={item.unit || 'سرویس'}
-                            onChange={(e) => {
-                              if (e.target.value === '__custom__') {
-                                setTargetRowForNewUnit(index);
-                                setIsServiceUnitCreatorOpen(true);
-                              } else {
-                                handleItemChange(index, 'unit', e.target.value);
-                              }
-                            }}
-                            className="w-full h-9 px-1.5 rounded-xl border border-violet-200 dark:border-violet-800/70 bg-white dark:bg-slate-900 text-violet-900 dark:text-violet-200 font-bold text-[11px]"
-                          >
-                            {Array.from(new Set([...serviceUnits, item.unit || 'سرویس'])).map((u) => (
-                              <option key={u} value={u}>
-                                {u}
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-12 gap-2">
+                          <div className="col-span-8">
+                            <label className="text-[10px] font-bold text-violet-800 dark:text-violet-300 block mb-1">
+                              شرح خدمات / عنوان هزینه:
+                            </label>
+                            <input
+                              type="text"
+                              value={item.productName}
+                              onChange={(e) => {
+                                handleItemChange(index, 'productName', e.target.value);
+                                setValidationError(null);
+                              }}
+                              placeholder="مثلاً: تعمیر دستگاه، حمل بار..."
+                              className="w-full h-9 px-2.5 rounded-xl border border-violet-300 dark:border-violet-700/80 bg-white dark:bg-slate-900 font-bold text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-violet-500"
+                            />
+                          </div>
+                          <div className="col-span-4">
+                            <label className="text-[10px] font-bold text-violet-800 dark:text-violet-300 block mb-1">
+                              واحد خدمت:
+                            </label>
+                            <select
+                              value={item.unit || 'سرویس'}
+                              onChange={(e) => {
+                                if (e.target.value === '__custom__') {
+                                  setTargetRowForNewUnit(index);
+                                  setIsServiceUnitCreatorOpen(true);
+                                } else {
+                                  handleItemChange(index, 'unit', e.target.value);
+                                }
+                              }}
+                              className="w-full h-9 px-1.5 rounded-xl border border-violet-200 dark:border-violet-800/70 bg-white dark:bg-slate-900 text-violet-900 dark:text-violet-200 font-bold text-[11px]"
+                            >
+                              {Array.from(new Set([...serviceUnits, item.unit || 'سرویس'])).map((u) => (
+                                <option key={u} value={u}>
+                                  {u}
+                                </option>
+                              ))}
+                              <option value="__custom__" className="font-black text-violet-700 dark:text-violet-300">
+                                + واحد جدید...
                               </option>
-                            ))}
-                            <option value="__custom__" className="font-black text-violet-700 dark:text-violet-300">
-                              + واحد جدید...
-                            </option>
-                          </select>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-violet-100/50 dark:bg-violet-950/40 border border-violet-200/70 dark:border-violet-800/60">
+                          <Tag className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400 shrink-0" />
+                          <span className="text-[10px] font-bold text-violet-800 dark:text-violet-300 shrink-0">دسته:</span>
+                          {customCategoryRowKey === `srv-m-${item.id}` ? (
+                            <div className="flex items-center gap-1 flex-1 min-w-0">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={customCategoryInput}
+                                onChange={(e) => setCustomCategoryInput(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleConfirmCustomCategory(index);
+                                  }
+                                }}
+                                placeholder="نام دسته جدید..."
+                                className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-violet-400 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmCustomCategory(index)}
+                                className="h-7 px-2 rounded-lg bg-violet-600 text-white shrink-0"
+                                title="ثبت دسته"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCustomCategoryRowKey(null);
+                                  setCustomCategoryInput('');
+                                }}
+                                className="h-7 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 shrink-0"
+                                title="انصراف"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <select
+                              value={item.category || ''}
+                              onChange={(e) => {
+                                if (e.target.value === '__custom__') {
+                                  setCustomCategoryRowKey(`srv-m-${item.id}`);
+                                  setCustomCategoryInput('');
+                                } else {
+                                  handleRowCategoryChange(index, e.target.value);
+                                }
+                              }}
+                              className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-violet-200 dark:border-violet-800/70 bg-white dark:bg-slate-900 text-violet-900 dark:text-violet-200 font-bold text-[11px]"
+                            >
+                              <option value="">-- بدون دسته (اختیاری) --</option>
+                              {Array.from(new Set([...availableServiceCategories, ...(item.category ? [item.category] : [])])).map((cat) => (
+                                <option key={cat} value={cat}>{cat}</option>
+                              ))}
+                              <option value="__custom__" className="font-black text-violet-700 dark:text-violet-300">
+                                + تعریف دسته جدید...
+                              </option>
+                            </select>
+                          )}
                         </div>
                       </div>
                     ) : (
@@ -2480,7 +2867,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         >
                           <span className="truncate">
                             {selectedProd
-                              ? `${selectedProd.name} (کد ${toPersianDigits(selectedProd.code)} | موجودی: ${toPersianDigits(getProductEffectiveStock(selectedProd))})`
+                              ? `${item.productName || selectedProd.name} (کد ${toPersianDigits(selectedProd.code)} | موجودی: ${toPersianDigits(getProductEffectiveStock(selectedProd))})`
                               : '-- جستجو و انتخاب کالا --'}
                           </span>
                           <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
@@ -2500,6 +2887,116 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                             ))}
                           </select>
                         )}
+
+                        {selectedProd && (() => {
+                          const origCat = (selectedProd.category || 'عمومی').trim();
+                          const curCat = (item.category ?? origCat).trim();
+                          const isMetaDirty =
+                            item.productName.trim() !== selectedProd.name.trim() ||
+                            curCat !== origCat;
+                          const isNewTempProd = createdNewProducts.some((p) => p.id === selectedProd.id);
+                          const syncEnabled = !skipInventorySyncIds[item.id];
+                          return (
+                            <div className="mt-2 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-700/80 space-y-2">
+                              <div>
+                                <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block mb-1">
+                                  ویرایش نام کالا:
+                                </label>
+                                <input
+                                  type="text"
+                                  value={item.productName}
+                                  onChange={(e) => handleRowProductNameChange(index, e.target.value)}
+                                  placeholder="نام کالا..."
+                                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1 mb-1">
+                                  <Tag className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                                  <span>تغییر دسته‌بندی کالا:</span>
+                                </label>
+                                {customCategoryRowKey === `prd-m-${item.id}` ? (
+                                  <div className="flex items-center gap-1">
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      value={customCategoryInput}
+                                      onChange={(e) => setCustomCategoryInput(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleConfirmCustomCategory(index);
+                                        }
+                                      }}
+                                      placeholder="نام دسته جدید..."
+                                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-emerald-500 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleConfirmCustomCategory(index)}
+                                      className="h-8 px-2.5 rounded-lg bg-emerald-600 text-white shrink-0"
+                                      title="ثبت دسته"
+                                    >
+                                      <Check className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCustomCategoryRowKey(null);
+                                        setCustomCategoryInput('');
+                                      }}
+                                      className="h-8 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-500 shrink-0"
+                                      title="انصراف"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <select
+                                    value={item.category || origCat}
+                                    onChange={(e) => {
+                                      if (e.target.value === '__custom__') {
+                                        setCustomCategoryRowKey(`prd-m-${item.id}`);
+                                        setCustomCategoryInput('');
+                                      } else {
+                                        handleRowCategoryChange(index, e.target.value);
+                                      }
+                                    }}
+                                    className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                                  >
+                                    {Array.from(new Set([...availableProductCategories, item.category || origCat])).map((cat) => (
+                                      <option key={cat} value={cat}>{cat}</option>
+                                    ))}
+                                    <option value="__custom__" className="font-black text-emerald-700 dark:text-emerald-300">
+                                      + تعریف دسته جدید...
+                                    </option>
+                                  </select>
+                                )}
+                              </div>
+                              {isMetaDirty && !isNewTempProd && (
+                                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-[10.5px]">
+                                  <label className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-bold cursor-pointer select-none">
+                                    <input
+                                      type="checkbox"
+                                      checked={syncEnabled}
+                                      onChange={(e) => handleToggleRowInventorySync(item.id, e.target.checked)}
+                                      className="w-3.5 h-3.5 rounded accent-emerald-600"
+                                    />
+                                    <span>بروزرسانی در انبار</span>
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRevertRowProductMeta(index, selectedProd)}
+                                    className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 dark:text-slate-400 font-bold"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>بازگردانی</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {isRowOpen && (
                           <div className="absolute top-full right-0 left-0 mt-1 bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700/80 z-50 p-2">

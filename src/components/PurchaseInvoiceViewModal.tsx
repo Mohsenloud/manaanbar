@@ -573,9 +573,16 @@ export const PurchaseInvoiceViewModal: React.FC<PurchaseInvoiceViewModalProps> =
                             <span className="w-5 h-5 rounded-md bg-slate-800 text-white font-mono text-[10px] font-bold flex items-center justify-center shrink-0">
                               {toPersianDigits(idx + 1)}
                             </span>
-                            <span className="font-black text-slate-900 dark:text-slate-100 leading-snug">
-                              {item.productName}
-                            </span>
+                            <div className="min-w-0">
+                              <span className="font-black text-slate-900 dark:text-slate-100 leading-snug block">
+                                {item.productName}
+                              </span>
+                              {item.category && (
+                                <span className="inline-block mt-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-200/70 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300">
+                                  دسته: {item.category}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           {itemIsService ? (
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 shrink-0">
@@ -877,6 +884,11 @@ export const PurchaseInvoiceViewModal: React.FC<PurchaseInvoiceViewModalProps> =
                             {itemIsService && (
                               <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200 print:border-slate-400">
                                 خدمات
+                              </span>
+                            )}
+                            {item.category && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200 print:border-slate-400">
+                                {item.category}
                               </span>
                             )}
                           </div>

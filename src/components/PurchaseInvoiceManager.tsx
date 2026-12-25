@@ -57,7 +57,8 @@ interface PurchaseInvoiceManagerProps {
   onSavePurchaseInvoice: (
     invoice: PurchaseInvoice,
     receipt: InboundReceipt | null,
-    newProducts: Product[]
+    newProducts: Product[],
+    updatedProducts?: Product[]
   ) => void;
   onDeletePurchaseInvoice: (invoiceId: string) => void;
   onNavigateToWarehouseReceipt?: (receiptId: string) => void;
@@ -1784,8 +1785,8 @@ export const PurchaseInvoiceManager: React.FC<PurchaseInvoiceManagerProps> = ({
             setIsNewPurchaseModalOpen(false);
             setEditingPurchaseInvoice(null);
           }}
-          onSavePurchase={(savedInv, savedRec, newProds) => {
-            onSavePurchaseInvoice(savedInv, savedRec, newProds);
+          onSavePurchase={(savedInv, savedRec, newProds, updatedProds) => {
+            onSavePurchaseInvoice(savedInv, savedRec, newProds, updatedProds);
             setIsNewPurchaseModalOpen(false);
             setEditingPurchaseInvoice(null);
           }}

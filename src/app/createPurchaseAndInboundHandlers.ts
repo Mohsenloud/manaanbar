@@ -78,7 +78,8 @@ export function createPurchaseAndInboundHandlers(ctx: any) {
   const handleSavePurchaseInvoice = (
     newPurchaseInvoice: PurchaseInvoice,
     newInboundReceipt: InboundReceipt | null,
-    newProductsCreated: Product[]
+    newProductsCreated: Product[],
+    updatedProducts: Product[] = []
   ) => {
     const existingPurchase = purchaseInvoices.find((p: any) => p.id === newPurchaseInvoice.id);
     const isEdit = Boolean(existingPurchase);
@@ -101,7 +102,8 @@ export function createPurchaseAndInboundHandlers(ctx: any) {
         existingPurchase &&
         existingPurchase.finalTotal === newPurchaseInvoice.finalTotal &&
         existingPurchase.items.length === newPurchaseInvoice.items.length &&
-        newProductsCreated.length === 0;
+        newProductsCreated.length === 0 &&
+        updatedProducts.length === 0;
 
       if (!canCreatePurchase && !(isOnlySettlementUpdate && canSettle)) {
         showToast('دسترسی غیرمجاز: سمت کاربری شما مجوز ثبت یا ویرایش فاکتور خرید کالا و خدمات را ندارد.');
@@ -122,6 +124,24 @@ export function createPurchaseAndInboundHandlers(ctx: any) {
       newProductsCreated.forEach((p) => {
         StorageService.prepareProductUpsert(draftState, p, 'ثبت اولیه قیمت خرید کالا');
         productsModified = true;
+      });
+    }
+
+    if (updatedProducts && updatedProducts.length > 0) {
+      updatedProducts.forEach((up) => {
+        const existingProd = draftState.products.find((p) => p.id === up.id);
+        if (!existingProd) return;
+        const nextName = String(up.name || '').trim() || existingProd.name;
+        const nextCategory = normalizeCategoryName(up.category) || existingProd.category || 'عمومی';
+        if (nextName !== existingProd.name || categoryKey(nextCategory) !== categoryKey(existingProd.category || 'عمومی')) {
+          StorageService.prepareProductUpsert(draftState, {
+            ...existingProd,
+            name: nextName,
+            category: nextCategory,
+            updatedAt: getCurrentJalaliDate(),
+          });
+          productsModified = true;
+        }
       });
     }
 

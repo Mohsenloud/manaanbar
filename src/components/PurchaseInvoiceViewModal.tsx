@@ -209,6 +209,7 @@ export const PurchaseInvoiceViewModal: React.FC<PurchaseInvoiceViewModalProps> =
             `جمع کل ناخالص: ${toPersianDigits(formatPrice(invoice.subtotal, ''))} ${currencyLabel}`,
             invoice.totalDiscount > 0 ? `تخفیف: ${toPersianDigits(formatPrice(invoice.totalDiscount, ''))} ${currencyLabel}` : '',
             invoice.shippingCost ? `کرایه حمل: ${toPersianDigits(formatPrice(invoice.shippingCost, ''))} ${currencyLabel}` : '',
+            invoice.taxAmount > 0 ? `ارزش افزوده (${toPersianDigits(invoice.taxRate)}٪): ${toPersianDigits(formatPrice(invoice.taxAmount, ''))} ${currencyLabel}` : '',
             `*مبلغ نهایی فاکتور: ${toPersianDigits(formatPrice(invoice.finalTotal, ''))} ${currencyLabel}*`,
           ]
         : []),
@@ -631,6 +632,12 @@ export const PurchaseInvoiceViewModal: React.FC<PurchaseInvoiceViewModalProps> =
                         <span className="font-mono font-bold">+{toPersianDigits(formatPrice(invoice.shippingCost, ''))} {currencyLabel}</span>
                       </div>
                     ) : null}
+                    {invoice.taxAmount > 0 && (
+                      <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                        <span>مالیات بر ارزش افزوده ({toPersianDigits(invoice.taxRate)}٪):</span>
+                        <span className="font-mono font-bold">+{toPersianDigits(formatPrice(invoice.taxAmount, ''))} {currencyLabel}</span>
+                      </div>
+                    )}
 
                     <div className="flex justify-between items-center p-2.5 rounded-xl bg-emerald-600 text-white font-black">
                       <span>مبلغ نهایی فاکتور:</span>

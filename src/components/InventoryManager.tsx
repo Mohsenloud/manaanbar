@@ -25,7 +25,12 @@ import { autoSendExitSlipReportToTelegram } from '../utils/telegramService';
 import { hasPhysicalGoods } from '../utils/serviceHelper';
 import { getExitSlipItemProgress } from '../utils/exitSlipHelper';
 import { confirmAction } from '../utils/confirmDialog';
-import { compareExitSlipItemsDesc, compareStockMovementsDesc } from '../utils/voucherSort';
+import {
+  compareExitSlipItemsDesc,
+  compareStockMovementsDesc,
+  compareProductsByNewestDesc,
+  compareProductsByUpdatedDesc,
+} from '../utils/voucherSort';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NumericInput } from './NumericInput';
 import { 
@@ -204,6 +209,16 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
   });
 
+  const [productSort, setProductSort] = useState<'default' | 'newest' | 'oldest' | 'updated'>(() => {
+    try {
+      const saved = localStorage.getItem('sepehr_inventory_product_sort');
+      if (saved === 'newest' || saved === 'oldest' || saved === 'updated') return saved;
+      return 'default';
+    } catch {
+      return 'default';
+    }
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem('sepehr_inventory_category', selectedCategory);
@@ -216,6 +231,12 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     } catch {}
   }, [stockStatusFilter]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('sepehr_inventory_product_sort', productSort);
+    } catch {}
+  }, [productSort]);
+
   // Smart Pagination states
   const [itemsPage, setItemsPage] = useState(1);
   const [itemsPageSize, setItemsPageSize] = useState(50);
@@ -226,7 +247,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   useEffect(() => {
     setItemsPage(1);
-  }, [searchQuery, selectedCategory, stockStatusFilter]);
+  }, [searchQuery, selectedCategory, stockStatusFilter, productSort]);
 
   // Direct Transfers (خروج و ورود بدون فاکتور - امانی/تعمیرات)
   const [directTransfers, setDirectTransfers] = useState<DirectTransfer[]>(() => StorageService.getDirectTransfers());
@@ -419,31 +440,44 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     return success;
   };
 
-  // Filtered products
-  const filteredProducts = products.filter((p) => {
+  // Filtered & sorted products
+  const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.code.toLowerCase().includes(q) ||
-      (p.variants && p.variants.some((v) => v.name.toLowerCase().includes(q) || (v.code && v.code.toLowerCase().includes(q)))) ||
-      (p.description && p.description.toLowerCase().includes(q));
+    const list = products.filter((p) => {
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        (p.variants && p.variants.some((v) => v.name.toLowerCase().includes(q) || (v.code && v.code.toLowerCase().includes(q)))) ||
+        (p.description && p.description.toLowerCase().includes(q));
 
-    const matchesCategory =
-      selectedCategory === 'all' ||
-      categoryKey(p.category || 'عمومی') === categoryKey(selectedCategory);
+      const matchesCategory =
+        selectedCategory === 'all' ||
+        categoryKey(p.category || 'عمومی') === categoryKey(selectedCategory);
 
-    let matchesStock = true;
-    if (stockStatusFilter === 'out_of_stock') {
-      matchesStock = p.stock === 0;
-    } else if (stockStatusFilter === 'low_stock') {
-      matchesStock = p.stock > 0 && p.stock <= p.minStockAlert;
-    } else if (stockStatusFilter === 'in_stock') {
-      matchesStock = p.stock > p.minStockAlert;
+      let matchesStock = true;
+      if (stockStatusFilter === 'out_of_stock') {
+        matchesStock = p.stock === 0;
+      } else if (stockStatusFilter === 'low_stock') {
+        matchesStock = p.stock > 0 && p.stock <= p.minStockAlert;
+      } else if (stockStatusFilter === 'in_stock') {
+        matchesStock = p.stock > p.minStockAlert;
+      }
+
+      return matchesSearch && matchesCategory && matchesStock;
+    });
+
+    if (productSort === 'newest') {
+      return [...list].sort(compareProductsByNewestDesc);
     }
-
-    return matchesSearch && matchesCategory && matchesStock;
-  });
+    if (productSort === 'oldest') {
+      return [...list].sort((a, b) => compareProductsByNewestDesc(b, a));
+    }
+    if (productSort === 'updated') {
+      return [...list].sort(compareProductsByUpdatedDesc);
+    }
+    return list;
+  }, [products, searchQuery, selectedCategory, stockStatusFilter, productSort]);
 
   // Open New Product Modal - با تعیین خودکار کد بر اساس دسته‌بندی و بارکد توسط سیستم
   const handleOpenNewProduct = () => {
@@ -629,6 +663,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       sellPrice: Math.max(0, Number(editingProduct.sellPrice) || 0),
       stock: totalStock,
       minStockAlert: Math.max(0, Number(editingProduct.minStockAlert) || 0),
+      createdAt: editingProduct.createdAt || (!editingProduct.id ? new Date().toISOString() : undefined),
       updatedAt: getCurrentJalaliDate(),
       hasVariants: hasVars,
       variants: cleanVariants,
@@ -1072,6 +1107,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     outOfStockCount,
     partialDeliverySlipsCount,
     pendingDeliverySlipsCount,
+    productSort,
     productTableView,
     productToDelete,
     products,
@@ -1106,6 +1142,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setItemsPageSize,
     setMovementsPage,
     setMovementsPageSize,
+    setProductSort,
     setProductToDelete,
     setSearchQuery,
     setSelectedCategory,

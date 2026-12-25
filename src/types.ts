@@ -34,6 +34,7 @@ export interface Product {
   stock: number; // موجودی فعلی در انبار (مجموع تنوع‌ها در صورت داشتن تنوع)
   minStockAlert: number; // حداقل موجودی برای هشدار
   description?: string;
+  createdAt?: string;
   updatedAt: string;
   barcode?: string;
   // پشتیبانی از تنوع کالا (رنگ، سایز، مدل و...)

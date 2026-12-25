@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Invoice, ExitSlipData, AppUser, StoreSettings, SavedVehicle } from '../types';
 import { getCurrentJalaliDate, getCurrentJalaliTime, toEnglishDigits, toPersianDigits } from '../utils/jalali';
 import { StorageService } from '../utils/storage';
@@ -162,6 +162,31 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   const [fleetSearchQuery, setFleetSearchQuery] = useState<string>('');
   const [vehicleFeedback, setVehicleFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [autoSaveToFleet, setAutoSaveToFleet] = useState<boolean>(true);
+  const formScrollRef = useRef<HTMLFormElement | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
+
+  const showVehicleFeedback = useCallback((type: 'success' | 'error', message: string, durationMs = 3500) => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+    setVehicleFeedback({ type, message });
+    if (durationMs > 0) {
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setVehicleFeedback(null);
+        feedbackTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const unsub = StorageService.subscribe(() => {
@@ -212,16 +237,52 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
         setVehicleFeedback(null);
         setScanFeedback(null);
         setTempPreviewUrl(null);
-        setShowSavedFleet(false);
-        setShowMoreOptions(false);
+      setShowSavedFleet(false);
+      setShowMoreOptions(false);
+      isSubmittingRef.current = false;
       }
     } else if (!isOpen) {
       loadedInvoiceIdRef.current = null;
       setTempPreviewUrl(null);
       setScanFeedback(null);
       setIsScanningPlate(false);
+      isSubmittingRef.current = false;
     }
   }, [isOpen, invoice?.id]);
+
+  // Close on Escape key when fleet sub-modal is not open and OCR scan is idle
+  useEffect(() => {
+    if (!isOpen || isFleetModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isScanningPlate) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, isFleetModalOpen, isScanningPlate, onClose]);
+
+  const filteredSavedVehicles = useMemo(() => {
+    if (!fleetSearchQuery.trim()) return savedVehicles;
+    const q = fleetSearchQuery.toLowerCase();
+    return savedVehicles.filter(
+      (v) =>
+        (v.vehicleInfo || '').toLowerCase().includes(q) ||
+        (v.vehicleType || '').toLowerCase().includes(q) ||
+        (v.driverName || '').toLowerCase().includes(q) ||
+        (v.driverPhone || '').includes(q) ||
+        (v.plateNumber || '').includes(q)
+    );
+  }, [savedVehicles, fleetSearchQuery]);
+
+  // Up to 6 most-recently used drivers for fast one-tap selection
+  const quickDriverChips = useMemo(
+    () =>
+      savedVehicles
+        .filter((v) => Boolean((v.driverName && v.driverName.trim()) || (v.vehicleInfo && v.vehicleInfo.trim())))
+        .slice(0, 6),
+    [savedVehicles]
+  );
 
   if (!isOpen || !invoice || !progress) return null;
 
@@ -372,11 +433,7 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
 
     setSavedVehicles(StorageService.getExitSlipVehicles());
     if (showFeedback) {
-      setVehicleFeedback({
-        type: 'success',
-        message: `مشخصات «${saved.driverName || saved.vehicleType}» ذخیره شد.`,
-      });
-      setTimeout(() => setVehicleFeedback(null), 4000);
+      showVehicleFeedback('success', `مشخصات «${saved.driverName || saved.vehicleType}» ذخیره شد.`, 4000);
     }
     return saved;
   };
@@ -393,11 +450,7 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     if (veh.driverPhone) setReceiverPhone(veh.driverPhone);
     setShowSavedFleet(false);
     setErrorMsg(null);
-    setVehicleFeedback({
-      type: 'success',
-      message: `مشخصات «${veh.driverName || veh.vehicleType}» جای‌گذاری شد.`,
-    });
-    setTimeout(() => setVehicleFeedback(null), 3000);
+    showVehicleFeedback('success', `مشخصات «${veh.driverName || veh.vehicleType}» جای‌گذاری شد.`, 3000);
   };
 
   const handleDeleteSavedVehicle = async (id: string, vehInfo?: string, e?: React.MouseEvent) => {
@@ -410,30 +463,9 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     if (confirmed) {
       StorageService.deleteSavedVehicle(id, vehInfo);
       setSavedVehicles(StorageService.getExitSlipVehicles());
-      setVehicleFeedback({
-        type: 'success',
-        message: 'خودرو حذف شد.',
-      });
-      setTimeout(() => setVehicleFeedback(null), 3000);
+      showVehicleFeedback('success', 'خودرو حذف شد.', 3000);
     }
   };
-
-  const filteredSavedVehicles = savedVehicles.filter((v) => {
-    if (!fleetSearchQuery.trim()) return true;
-    const q = fleetSearchQuery.toLowerCase();
-    return (
-      (v.vehicleInfo || '').toLowerCase().includes(q) ||
-      (v.vehicleType || '').toLowerCase().includes(q) ||
-      (v.driverName || '').toLowerCase().includes(q) ||
-      (v.driverPhone || '').includes(q) ||
-      (v.plateNumber || '').includes(q)
-    );
-  });
-
-  // Up to 6 most-recently used drivers for fast one-tap selection
-  const quickDriverChips = savedVehicles
-    .filter((v) => Boolean((v.driverName && v.driverName.trim()) || (v.vehicleInfo && v.vehicleInfo.trim())))
-    .slice(0, 6);
 
   const buildPayload = (): ExitSlipDeliverySavePayload => {
     const deliveryMode: ExitSlipDeliverySavePayload['deliveryMode'] = !isDelivered
@@ -467,13 +499,19 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
     };
   };
 
+  const showValidationError = (msg: string) => {
+    setErrorMsg(msg);
+    formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const validateAndPersistFleet = (): boolean => {
+    if (isScanningPlate || isSubmittingRef.current) return false;
     if (isDelivered && !receiverName.trim()) {
-      setErrorMsg('لطفاً نام راننده یا تحویل‌گیرنده را بنویسید.');
+      showValidationError('لطفاً نام راننده یا تحویل‌گیرنده را بنویسید.');
       return false;
     }
     if (isDelivered && hasRemaining && deliveryScope === 'partial' && totalSelectedPartial <= 0) {
-      setErrorMsg('لطفاً تعداد حداقل یک کالا را برای تحویل در این نوبت وارد کنید.');
+      showValidationError('لطفاً تعداد حداقل یک کالا را برای تحویل در این نوبت وارد کنید.');
       return false;
     }
     if (autoSaveToFleet && (receiverName.trim() || vehicleInfo.trim())) {
@@ -485,6 +523,7 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateAndPersistFleet()) return;
+    isSubmittingRef.current = true;
     // Temporary photo preview is explicitly discarded and never passed to onSave
     setTempPreviewUrl(null);
     onSave(buildPayload());
@@ -494,15 +533,44 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
   const handleSavePrintClick = () => {
     if (!onSaveAndPrint) return;
     if (!validateAndPersistFleet()) return;
+    isSubmittingRef.current = true;
     setTempPreviewUrl(null);
     onSaveAndPrint(buildPayload());
   };
 
+  const handleSelectAllPartial = () => {
+    const next: Record<string, number> = {};
+    remainingRows.forEach((r) => {
+      next[r.itemKey] = r.remainingQty;
+    });
+    setPartialQtys(next);
+    if (errorMsg) setErrorMsg(null);
+  };
+
+  const handleClearAllPartial = () => {
+    const next: Record<string, number> = {};
+    remainingRows.forEach((r) => {
+      next[r.itemKey] = 0;
+    });
+    setPartialQtys(next);
+  };
+
+  const isPartialMissingQty = isDelivered && hasRemaining && deliveryScope === 'partial' && totalSelectedPartial <= 0;
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/70 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="exit-slip-delivery-title"
+      onClick={() => {
+        if (!isScanningPlate) onClose();
+      }}
+    >
       <div
         id="exit-slip-delivery-modal"
-        className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80 animate-scaleUp flex flex-col max-h-[94vh]"
+        className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80 animate-scaleUp flex flex-col max-h-[92vh]"
+        onClick={(e) => e.stopPropagation()}
       >
         {/* Minimal Header */}
         <div className="bg-slate-900 dark:bg-slate-800 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between shrink-0 border-b border-slate-800">
@@ -511,7 +579,7 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
               <Truck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="font-bold text-base leading-tight">
+              <h3 id="exit-slip-delivery-title" className="font-bold text-base leading-tight">
                 {isAddingNextBatch
                   ? `ثبت تحویل مرحله ${toPersianDigits(progress.batches.length + 1)}`
                   : isEditingCompleted
@@ -544,8 +612,13 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
           </button>
         </div>
 
-        {/* Body */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 overflow-y-auto space-y-4">
+        {/* Scrollable Body */}
+        <form
+          id="exit-slip-delivery-form"
+          ref={formScrollRef}
+          onSubmit={handleSubmit}
+          className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4"
+        >
           {/* Error Banner */}
           {errorMsg && (
             <div className="p-3 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-200 rounded-xl flex items-center gap-2 text-sm font-medium">
@@ -599,11 +672,26 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
 
               {deliveryScope === 'partial' && (
                 <div className="bg-white dark:bg-slate-900 rounded-xl border border-blue-200 dark:border-blue-800/70 p-2.5 space-y-2">
-                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 px-1">
-                    <span>تعداد تحویلی در این نوبت را مشخص کنید:</span>
-                    <span className="text-blue-700 dark:text-blue-300 font-mono">
-                      انتخاب‌شده: {toPersianDigits(totalSelectedPartial)} از {toPersianDigits(progress.totalRemaining)}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300 px-1">
+                    <span>انتخاب‌شده: <strong className="text-blue-700 dark:text-blue-300 font-mono">{toPersianDigits(totalSelectedPartial)}</strong> از {toPersianDigits(progress.totalRemaining)}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllPartial}
+                        className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/70 hover:bg-blue-100 cursor-pointer"
+                      >
+                        انتخاب همه
+                      </button>
+                      {totalSelectedPartial > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearAllPartial}
+                          className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                        >
+                          پاک کردن
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
@@ -1058,19 +1146,9 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      id="register-vehicle-btn"
-                      onClick={handleRegisterVehicle}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
-                    >
-                      <BookmarkPlus className="w-3.5 h-3.5" />
-                      <span>ثبت در ناوگان</span>
-                    </button>
-
-                    <button
-                      type="button"
                       id="toggle-saved-fleet-btn"
                       onClick={() => setShowSavedFleet((prev) => !prev)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
                         showSavedFleet
                           ? 'bg-blue-600 text-white border-blue-600'
                           : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
@@ -1084,31 +1162,12 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
                       type="button"
                       id="exit-slip-manage-fleet-btn"
                       onClick={() => setIsFleetModalOpen(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-rose-700 border border-slate-300 dark:border-slate-600 hover:border-rose-300 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-rose-700 border border-slate-300 dark:border-slate-600 hover:border-rose-300 cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3 text-rose-500" />
                       <span>مدیریت ناوگان</span>
                     </button>
                   </div>
-
-                  {vehicleFeedback && (
-                    <div
-                      className={`p-2 rounded-lg text-[11px] font-medium flex items-center justify-between ${
-                        vehicleFeedback.type === 'success'
-                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
-                          : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
-                      }`}
-                    >
-                      <span>{vehicleFeedback.message}</span>
-                      <button
-                        type="button"
-                        onClick={() => setVehicleFeedback(null)}
-                        className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
 
                   {showSavedFleet && (
                     <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
@@ -1175,58 +1234,71 @@ export const ExitSlipDeliveryModal: React.FC<ExitSlipDeliveryModalProps> = ({
             )}
           </div>
 
-          {/* 5. Big Touch-Friendly Submit Actions */}
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 space-y-2">
-            <button
-              type="submit"
-              id="save-delivery-details-btn"
-              className={`w-full py-3.5 px-5 rounded-xl active:scale-[0.99] text-white font-bold text-base transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 ${
-                isDelivered && hasRemaining && deliveryScope === 'partial'
+        </form>
+
+        {/* 5. Sticky Footer Actions (always visible on mobile & desktop) */}
+        <div className="shrink-0 p-3.5 sm:px-5 sm:py-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700/80 space-y-2 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
+          <button
+            type="submit"
+            form="exit-slip-delivery-form"
+            id="save-delivery-details-btn"
+            disabled={isScanningPlate}
+            className={`w-full py-3 px-5 rounded-xl active:scale-[0.99] text-white font-bold text-sm sm:text-base transition-all shadow-md cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed ${
+              isPartialMissingQty
+                ? 'bg-blue-500/80 hover:bg-blue-600'
+                : isDelivered && hasRemaining && deliveryScope === 'partial'
                   ? 'bg-blue-600 hover:bg-blue-700'
                   : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              {isDelivered ? (
-                <PackageCheck className="w-5 h-5 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-5 h-5 shrink-0" />
-              )}
-              <span>
-                {!isDelivered
+            }`}
+          >
+            {isScanningPlate ? (
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+            ) : isDelivered ? (
+              <PackageCheck className="w-5 h-5 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5 shrink-0" />
+            )}
+            <span>
+              {isScanningPlate
+                ? 'در حال خواندن پلاک...'
+                : !isDelivered
                   ? 'ذخیره مشخصات (در انتظار)'
                   : isEditingCompleted
                     ? 'ذخیره تغییرات راننده و خودرو'
                     : deliveryScope === 'partial'
-                      ? `ثبت تحویل مرحله‌ای (${toPersianDigits(totalSelectedPartial)} عدد)`
+                      ? totalSelectedPartial > 0
+                        ? `ثبت تحویل مرحله‌ای (${toPersianDigits(totalSelectedPartial)} عدد)`
+                        : 'حداقل یک کالا را انتخاب کنید'
                       : isAddingNextBatch
                         ? `تایید تحویل مابقی بار (${toPersianDigits(progress.totalRemaining)} عدد)`
                         : 'ثبت تحویل بار'}
-              </span>
-            </button>
+            </span>
+          </button>
 
-            <div className="flex items-center gap-2">
-              {onSaveAndPrint && (
-                <button
-                  type="button"
-                  id="save-and-print-delivery-btn"
-                  onClick={handleSavePrintClick}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/70 font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>ذخیره و چاپ حواله</span>
-                </button>
-              )}
-
+          <div className="flex items-center gap-2">
+            {onSaveAndPrint && (
               <button
                 type="button"
-                onClick={onClose}
-                className={`${onSaveAndPrint ? 'px-5' : 'w-full'} py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs transition-all cursor-pointer`}
+                id="save-and-print-delivery-btn"
+                disabled={isScanningPlate}
+                onClick={handleSavePrintClick}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/70 font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                انصراف
+                <Printer className="w-4 h-4 shrink-0" />
+                <span className="whitespace-nowrap">ذخیره و چاپ حواله</span>
               </button>
-            </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isScanningPlate}
+              className={`${onSaveAndPrint ? 'px-5' : 'w-full'} py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs transition-all cursor-pointer disabled:opacity-50`}
+            >
+              انصراف
+            </button>
           </div>
-        </form>
+        </div>
       </div>
 
       <VehicleFleetModal

@@ -57,7 +57,8 @@ import {
   FolderTree,
   Tag,
   BarChart3,
-  ChevronDown
+  ChevronDown,
+  ArrowUpDown
 } from 'lucide-react';
 import {
   generateNextProductCode,
@@ -82,6 +83,7 @@ export function renderInventoryItemsTab(ctx: any) {
     mobileFilterDropdownRef,
     out,
     outOfStockCount,
+    productSort,
     productTableView,
     products,
     searchQuery,
@@ -91,6 +93,7 @@ export function renderInventoryItemsTab(ctx: any) {
     setIsMobileFilterDropdownOpen,
     setItemsPage,
     setItemsPageSize,
+    setProductSort,
     setSearchQuery,
     setSelectedCategory,
     setStockStatusFilter,
@@ -146,6 +149,33 @@ export function renderInventoryItemsTab(ctx: any) {
                       {c} ({toPersianDigits(products.filter((p: any) => p.category === c).length)})
                     </option>
                   ))}
+                </select>
+              </div>
+
+              {/* Sort Dropdown (Newest / Oldest / Updated / Default) */}
+              <div
+                className={`flex items-center gap-1 text-xs rounded-xl px-2 py-1.5 shadow-2xs border transition-colors ${
+                  productSort !== 'default'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700/80 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <ArrowUpDown
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    productSort !== 'default' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                  }`}
+                />
+                <select
+                  id="inventory-sort-select"
+                  value={productSort}
+                  onChange={(e) => setProductSort(e.target.value)}
+                  className="bg-transparent font-medium outline-none cursor-pointer text-xs truncate"
+                  title="مرتب‌سازی لیست کالاها"
+                >
+                  <option value="default">مرتب‌سازی: پیش‌فرض</option>
+                  <option value="newest">تازه‌ترین ثبت‌شده</option>
+                  <option value="updated">آخرین بروزرسانی</option>
+                  <option value="oldest">قدیمی‌ترین ثبت‌شده</option>
                 </select>
               </div>
 
@@ -229,7 +259,7 @@ export function renderInventoryItemsTab(ctx: any) {
                 id="mobile-inventory-filter-dropdown-btn"
                 onClick={() => setIsMobileFilterDropdownOpen(!isMobileFilterDropdownOpen)}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all border cursor-pointer ${
-                  stockStatusFilter !== 'all' || selectedCategory !== 'all'
+                  stockStatusFilter !== 'all' || selectedCategory !== 'all' || productSort !== 'default'
                     ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700/80 text-indigo-800 dark:text-indigo-300 shadow-2xs'
                     : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 shadow-2xs hover:bg-slate-50 dark:hover:bg-slate-800/70'
                 }`}
@@ -241,11 +271,19 @@ export function renderInventoryItemsTab(ctx: any) {
                       stockStatusFilter === 'all' ? 'همه' :
                       stockStatusFilter === 'in_stock' ? 'موجود' :
                       stockStatusFilter === 'low_stock' ? 'رو به اتمام' : 'ناموجود'
-                    } • {selectedCategory === 'all' ? 'همه کالاها' : selectedCategory} • {productTableView === 'single_row' ? 'تک‌ردیفه' : 'دو ردیفه'}
+                    } • {selectedCategory === 'all' ? 'همه کالاها' : selectedCategory}{
+                      productSort === 'newest'
+                        ? ' • تازه‌ترین'
+                        : productSort === 'updated'
+                        ? ' • آخرین بروزرسانی'
+                        : productSort === 'oldest'
+                        ? ' • قدیمی‌ترین'
+                        : ''
+                    } • {productTableView === 'single_row' ? 'تک‌ردیفه' : 'دو ردیفه'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  {(stockStatusFilter !== 'all' || selectedCategory !== 'all') && (
+                  {(stockStatusFilter !== 'all' || selectedCategory !== 'all' || productSort !== 'default') && (
                     <span className="w-2 h-2 rounded-full bg-indigo-600 ring-2 ring-indigo-200"></span>
                   )}
                   <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 ${isMobileFilterDropdownOpen ? 'rotate-180 text-indigo-600 dark:text-indigo-400' : ''}`} />
@@ -314,6 +352,35 @@ export function renderInventoryItemsTab(ctx: any) {
                       >
                         ناموجود
                       </button>
+                    </div>
+                  </div>
+
+                  {/* Section 1.5: Sort Order */}
+                  <div>
+                    <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5 flex items-center gap-1">
+                      <ArrowUpDown className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      <span>مرتب‌سازی لیست:</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                      {[
+                        { key: 'default', label: 'پیش‌فرض' },
+                        { key: 'newest', label: 'تازه‌ترین ثبت‌شده' },
+                        { key: 'updated', label: 'آخرین بروزرسانی' },
+                        { key: 'oldest', label: 'قدیمی‌ترین' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setProductSort(opt.key)}
+                          className={`py-1.5 px-2 text-center text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                            productSort === opt.key
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
@@ -421,6 +488,7 @@ export function renderInventoryItemsTab(ctx: any) {
                       onClick={() => {
                         setStockStatusFilter('all');
                         setSelectedCategory('all');
+                        setProductSort('default');
                       }}
                       className="text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-rose-600 transition-colors cursor-pointer py-1 px-1.5"
                     >

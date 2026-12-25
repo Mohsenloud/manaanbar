@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { 
   Product, 
   Customer,
@@ -148,6 +148,15 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
 
   // Validation error message (replacing blocking browser alert)
   const [validationError, setValidationError] = useState<string | null>(null);
+  const formScrollRef = useRef<HTMLDivElement>(null);
+  const isSubmittingRef = useRef(false);
+
+  const showValidationError = useCallback((message: string) => {
+    setValidationError(message);
+    if (formScrollRef.current) {
+      formScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
 
   // Supplier dropdown search & details UI states
   const [isSupplierDropdownOpen, setIsSupplierDropdownOpen] = useState(false);
@@ -256,7 +265,6 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
   const [activeRowDropdownIndex, setActiveRowDropdownIndex] = useState<number | null>(null);
   const [rowSearchQuery, setRowSearchQuery] = useState('');
   const quickItemSearchRef = useRef<HTMLDivElement>(null);
-  const rowDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleOutsideProductClick = (e: MouseEvent) => {
@@ -386,7 +394,15 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
   const isCurrentlyPureService = items.length > 0 && physicalItemsCount === 0;
 
   // Financials
-  const [taxRate] = useState<number>(() => editingInvoice?.taxRate || 0);
+  const DEFAULT_PURCHASE_TAX_RATE = 10;
+  const [taxEnabled, setTaxEnabled] = useState<boolean>(() =>
+    Boolean((editingInvoice?.taxRate || 0) > 0 || (editingInvoice?.taxAmount || 0) > 0)
+  );
+  const [taxRate, setTaxRate] = useState<number>(() =>
+    editingInvoice?.taxRate && editingInvoice.taxRate > 0
+      ? editingInvoice.taxRate
+      : DEFAULT_PURCHASE_TAX_RATE
+  );
   const [shippingCost, setShippingCost] = useState<number>(() => editingInvoice?.shippingCost || 0);
   const [overallDiscount, setOverallDiscount] = useState<number>(() => {
     if (!editingInvoice) return 0;
@@ -525,17 +541,86 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     }
   };
 
-  // Calculations: subtotal is gross sum (quantity * buyPrice), and totalDiscount includes row discounts + overallDiscount
-  const subtotal = items.reduce(
-    (sum, item) => sum + Math.max(0, (Number(item.quantity) || 0) * (Number(item.buyPrice) || 0)),
-    0
-  );
-  const netItemsTotal = items.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
-  const itemsDiscountSum = items.reduce((sum, item) => sum + (Number(item.discount) || 0), 0);
-  const totalDiscount = overallDiscount + itemsDiscountSum;
-  const taxableAmount = Math.max(0, netItemsTotal - overallDiscount);
-  const taxAmount = Math.round((taxableAmount * taxRate) / 100);
-  const finalTotal = Math.max(0, taxableAmount + taxAmount + (shippingCost || 0));
+  // Memoized in-invoice quantities keyed by productId (sums across variants)
+  const inInvoiceQtyByProductId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const it of items) {
+      if (!it.isService && it.productId) {
+        map.set(it.productId, (map.get(it.productId) || 0) + (Number(it.quantity) || 0));
+      }
+    }
+    return map;
+  }, [items]);
+
+  // Memoized calculations: subtotal is gross sum (quantity * buyPrice), and totalDiscount includes row discounts + overallDiscount
+  const {
+    subtotal,
+    totalDiscount,
+    effectiveTaxRate,
+    taxAmount,
+    finalTotal,
+  } = useMemo(() => {
+    const sub = items.reduce(
+      (sum, item) => sum + Math.max(0, (Number(item.quantity) || 0) * (Number(item.buyPrice) || 0)),
+      0
+    );
+    const net = items.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+    const itemsDisc = items.reduce((sum, item) => sum + (Number(item.discount) || 0), 0);
+    const disc = overallDiscount + itemsDisc;
+    const rate = taxEnabled ? Math.min(100, Math.max(0, Number(taxRate) || 0)) : 0;
+    const taxable = Math.max(0, net - overallDiscount);
+    const tax = taxEnabled ? Math.round((taxable * rate) / 100) : 0;
+    const total = Math.max(0, taxable + tax + (shippingCost || 0));
+    return {
+      subtotal: sub,
+      totalDiscount: disc,
+      effectiveTaxRate: rate,
+      taxAmount: tax,
+      finalTotal: total,
+    };
+  }, [items, overallDiscount, taxEnabled, taxRate, shippingCost]);
+
+  // Escape key closes topmost open sub-modal or dropdown before closing the main modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (isChequeDateModalOpen) {
+        setIsChequeDateModalOpen(false);
+        return;
+      }
+      if (isQuickProductModalOpen) {
+        setIsQuickProductModalOpen(false);
+        return;
+      }
+      if (isServiceUnitCreatorOpen) {
+        setIsServiceUnitCreatorOpen(false);
+        return;
+      }
+      if (isQuickItemDropdownOpen) {
+        setIsQuickItemDropdownOpen(false);
+        return;
+      }
+      if (isSupplierDropdownOpen) {
+        setIsSupplierDropdownOpen(false);
+        return;
+      }
+      if (activeRowDropdownIndex !== null) {
+        setActiveRowDropdownIndex(null);
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isChequeDateModalOpen,
+    isQuickProductModalOpen,
+    isServiceUnitCreatorOpen,
+    isQuickItemDropdownOpen,
+    isSupplierDropdownOpen,
+    activeRowDropdownIndex,
+    onClose,
+  ]);
 
   const handlePaymentStatusChange = (status: PaymentStatus) => {
     setPaymentStatus(status);
@@ -949,11 +1034,12 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     setValidationError(null);
 
     const finalSupplierName = supplierName.trim() || supplierSearchInput.trim();
     if (!finalSupplierName) {
-      setValidationError(
+      showValidationError(
         isCurrentlyPureService
           ? 'لطفاً نام مجری خدمات / طرف حساب (دریافت‌کننده وجه) را وارد و یا از لیست انتخاب نمایید.'
           : 'لطفاً نام تامین‌کننده، فروشنده یا مجری خدمات را وارد و یا از لیست انتخاب نمایید.'
@@ -962,12 +1048,12 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
     }
 
     if (!invoiceNumber.trim()) {
-      setValidationError('لطفاً شماره فاکتور خرید را وارد نمایید.');
+      showValidationError('لطفاً شماره فاکتور خرید را وارد نمایید.');
       return;
     }
 
     if (items.length === 0) {
-      setValidationError('لطفاً حداقل یک ردیف کالا یا خدمات در فاکتور ثبت نمایید.');
+      showValidationError('لطفاً حداقل یک ردیف کالا یا خدمات در فاکتور ثبت نمایید.');
       return;
     }
 
@@ -977,28 +1063,28 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       const rowIsService = Boolean(it.isService || it.itemType === 'service' || isServiceItem(it, allAvailableProducts));
       if (rowIsService) {
         if (!it.productName || !it.productName.trim()) {
-          setValidationError(`لطفاً شرح خدمات / عنوان هزینه را در ردیف ${toPersianDigits(idx + 1)} وارد نمایید.`);
+          showValidationError(`لطفاً شرح خدمات / عنوان هزینه را در ردیف ${toPersianDigits(idx + 1)} وارد نمایید.`);
           return;
         }
         if (it.quantity <= 0) {
-          setValidationError(`تعداد/مقدار خدمت در ردیف ${toPersianDigits(idx + 1)} باید بیشتر از صفر باشد.`);
+          showValidationError(`تعداد/مقدار خدمت در ردیف ${toPersianDigits(idx + 1)} باید بیشتر از صفر باشد.`);
           return;
         }
         if ((it.buyPrice || 0) <= 0) {
-          setValidationError(`لطفاً مبلغ / هزینه خدمت «${it.productName.trim()}» را در ردیف ${toPersianDigits(idx + 1)} وارد نمایید.`);
+          showValidationError(`لطفاً مبلغ / هزینه خدمت «${it.productName.trim()}» را در ردیف ${toPersianDigits(idx + 1)} وارد نمایید.`);
           return;
         }
       } else {
         if (!it.productId) {
-          setValidationError(`لطفاً کالای ردیف ${toPersianDigits(idx + 1)} را انتخاب کنید (یا نوع ردیف را به «خدمات» تغییر دهید).`);
+          showValidationError(`لطفاً کالای ردیف ${toPersianDigits(idx + 1)} را انتخاب کنید (یا نوع ردیف را به «خدمات» تغییر دهید).`);
           return;
         }
         if (it.quantity <= 0) {
-          setValidationError(`تعداد کالای ردیف ${toPersianDigits(idx + 1)} باید بیشتر از صفر باشد.`);
+          showValidationError(`تعداد کالای ردیف ${toPersianDigits(idx + 1)} باید بیشتر از صفر باشد.`);
           return;
         }
         if ((it.buyPrice || 0) < 0) {
-          setValidationError(`فی خرید کالای ردیف ${toPersianDigits(idx + 1)} نمی‌تواند منفی باشد.`);
+          showValidationError(`فی خرید کالای ردیف ${toPersianDigits(idx + 1)} نمی‌تواند منفی باشد.`);
           return;
         }
       }
@@ -1006,14 +1092,16 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
 
     if (paymentStatus === 'partial') {
       if (paidAmount <= 0) {
-        setValidationError('در حالت «بیعانه / بخشی»، مبلغ پرداختی باید بیشتر از صفر باشد (در صورت عدم پرداخت، وضعیت را روی «نسیه» قرار دهید).');
+        showValidationError('در حالت «بیعانه / بخشی»، مبلغ پرداختی باید بیشتر از صفر باشد (در صورت عدم پرداخت، وضعیت را روی «نسیه» قرار دهید).');
         return;
       }
       if (paidAmount > finalTotal) {
-        setValidationError(`مبلغ پرداختی (${toPersianDigits(formatPrice(paidAmount, ''))} ${currencyLabel}) نمی‌تواند بیشتر از مبلغ نهایی فاکتور (${toPersianDigits(formatPrice(finalTotal, ''))} ${currencyLabel}) باشد.`);
+        showValidationError(`مبلغ پرداختی (${toPersianDigits(formatPrice(paidAmount, ''))} ${currencyLabel}) نمی‌تواند بیشتر از مبلغ نهایی فاکتور (${toPersianDigits(formatPrice(finalTotal, ''))} ${currencyLabel}) باشد.`);
         return;
       }
     }
+
+    isSubmittingRef.current = true;
 
     const normalizedItems: PurchaseInvoiceItem[] = items.map((it, idx) => {
       const rowIsService = Boolean(it.isService || it.itemType === 'service' || isServiceItem(it, allAvailableProducts));
@@ -1214,7 +1302,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       items: normalizedItems,
       subtotal,
       totalDiscount,
-      taxRate,
+      taxRate: effectiveTaxRate,
       taxAmount,
       shippingCost: shippingCost || undefined,
       finalTotal,
@@ -1272,11 +1360,25 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
       console.error('Failed to sync supplier to customers list', e);
     }
 
-    onSavePurchase(purchaseInvoice, inboundReceipt ?? null, createdNewProducts);
+    try {
+      onSavePurchase(purchaseInvoice, inboundReceipt ?? null, createdNewProducts);
+    } finally {
+      isSubmittingRef.current = false;
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="purchase-invoice-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-none sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[100dvh] sm:h-auto max-h-[100dvh] sm:max-h-[95vh] border-0 sm:border border-slate-200 dark:border-slate-700/80 animate-in fade-in zoom-in-95 duration-150">
         
         {/* Compact Header Bar (2 clean rows on mobile, 1 row on desktop) */}
@@ -1294,7 +1396,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <h2 className="text-xs sm:text-base font-black text-white truncate">
+                  <h2 id="purchase-invoice-modal-title" className="text-xs sm:text-base font-black text-white truncate">
                     {isEditing
                       ? isCurrentlyPureService
                         ? `ویرایش فاکتور خدمات ${toPersianDigits(invoiceNumber)}`
@@ -1376,7 +1478,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
 
         {/* Modal Form */}
         <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+          <div ref={formScrollRef} className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
           {isConvertingFromReceipt && sourceInboundReceipt && (
             <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200 text-xs flex items-center gap-2">
               <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1483,6 +1585,27 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         setSupplierSearchInput(e.target.value);
                         setIsSupplierDropdownOpen(true);
                         setValidationError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const trimmed = supplierSearchInput.trim();
+                          if (filteredSuppliers.length === 1 && trimmed) {
+                            handleSelectSupplier(filteredSuppliers[0]);
+                          } else if (trimmed) {
+                            const exactMatch = filteredSuppliers.find(
+                              (s) => s.name.trim().toLowerCase() === trimmed.toLowerCase()
+                            );
+                            if (exactMatch) {
+                              handleSelectSupplier(exactMatch);
+                            } else {
+                              setSupplierName(trimmed);
+                              setIsSupplierDropdownOpen(false);
+                              setSupplierSearchInput('');
+                              setValidationError(null);
+                            }
+                          }
+                        }
                       }}
                       placeholder={
                         isCurrentlyPureService
@@ -1724,7 +1847,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         title="در صورتی که همراه با این خدمت، قطعه یا کالایی هم خریداری شده است کلیک کنید"
                       >
                         <ShoppingBag className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>+ افزودن کالا / قطعه به این فاکتور</span>
+                        <span>افزودن کالا / قطعه به این فاکتور</span>
                       </button>
                     </>
                   ) : (
@@ -1744,16 +1867,16 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-violet-600 text-white hover:bg-violet-700 font-bold transition-all cursor-pointer active:scale-95 shadow-2xs"
                       >
                         <Wrench className="w-3.5 h-3.5" />
-                        <span>+ افزودن خرید خدمات / هزینه</span>
+                        <span>افزودن خرید خدمات / هزینه</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleAddItem}
-                        className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 font-bold transition-all cursor-pointer active:scale-95"
+                        className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 dark:hover:bg-slate-700 font-bold transition-all cursor-pointer active:scale-95"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>+ افزودن ردیف کالا</span>
+                        <span>افزودن ردیف کالا</span>
                       </button>
                     </>
                   )}
@@ -1848,7 +1971,20 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                         setQuickItemSearch(e.target.value);
                         setIsQuickItemDropdownOpen(true);
                       }}
-                      placeholder="جستجوی زنده کالا (نام، کد یا دسته‌بندی) برای افزودن سریع به فاکتور..."
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (filteredQuickProducts.length > 0) {
+                            handleQuickAddProductFromSearch(filteredQuickProducts[0]);
+                          } else if (quickItemSearch.trim()) {
+                            setNewProductName(quickItemSearch.trim());
+                            setIsQuickItemDropdownOpen(false);
+                            setQuickItemSearch('');
+                            setIsQuickProductModalOpen(true);
+                          }
+                        }
+                      }}
+                      placeholder="جستجوی زنده کالا (نام، کد یا دسته‌بندی) برای افزودن سریع (Enter)..."
                       className="w-full h-9 pr-9 pl-8 rounded-xl border border-emerald-300 dark:border-emerald-700/80 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 shadow-2xs"
                     />
                     {quickItemSearch && (
@@ -1910,24 +2046,24 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                       ) : (
                         <div className="space-y-1">
                           {filteredQuickProducts.map((p) => {
-                            const inInvoiceItem = items.find((it) => !it.isService && it.productId === p.id);
+                            const inInvoiceQty = inInvoiceQtyByProductId.get(p.id) || 0;
                             return (
                               <button
                                 key={p.id}
                                 type="button"
                                 onClick={() => handleQuickAddProductFromSearch(p)}
-                                className="w-full px-2.5 py-2 rounded-lg hover:bg-emerald-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 text-right transition-colors cursor-pointer group border border-slate-100 dark:border-slate-800 sm:border-transparent hover:border-emerald-200/70"
+                                className="w-full px-2.5 py-2 rounded-lg hover:bg-emerald-50/80 dark:hover:bg-emerald-950/50 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 text-right transition-colors cursor-pointer group border border-slate-100 dark:border-slate-800 sm:border-transparent hover:border-emerald-200/70 dark:hover:border-emerald-800/70"
                               >
                                 <div className="flex items-center gap-1.5 min-w-0 w-full sm:w-auto">
                                   <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/80 shrink-0">
                                     کد {toPersianDigits(p.code)}
                                   </span>
-                                  <span className="font-bold text-slate-900 dark:text-slate-100 truncate group-hover:text-emerald-900">
+                                  <span className="font-bold text-slate-900 dark:text-slate-100 truncate group-hover:text-emerald-900 dark:group-hover:text-emerald-200">
                                     {p.name}
                                   </span>
-                                  {inInvoiceItem && (
+                                  {inInvoiceQty > 0 && (
                                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 shrink-0">
-                                      در فاکتور ({toPersianDigits(inInvoiceItem.quantity)} {p.unit})
+                                      در فاکتور ({toPersianDigits(inInvoiceQty)} {p.unit})
                                     </span>
                                   )}
                                 </div>
@@ -1937,7 +2073,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                                     موجودی: <strong className="font-mono text-slate-800 dark:text-slate-100">{toPersianDigits(getProductEffectiveStock(p))}</strong> {p.unit}
                                   </span>
                                   {canViewBuyPrices && (
-                                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-200/60">
+                                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 rounded border border-emerald-200/60 dark:border-emerald-800/70">
                                       خرید: {toPersianDigits(formatPrice(p.purchasePrice || p.buyPrice || 0, ''))} {currencyLabel}
                                     </span>
                                   )}
@@ -2592,23 +2728,48 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                 </div>
               )}
 
-              {/* Conditional Partial Amount + Remaining Balance */}
+              {/* Conditional Partial Amount + Quick Presets + Remaining Balance */}
               {paymentStatus === 'partial' && (
                 <div className="p-2.5 bg-amber-50 dark:bg-amber-950/50 rounded-xl border border-amber-200 dark:border-amber-800/70 text-xs space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="font-bold text-amber-900 dark:text-amber-200">مبلغ پرداختی فعلی ({currencyLabel}):</span>
-                    <NumericInput
-                      min={0}
-                      max={finalTotal}
-                      value={paidAmount}
-                      onChange={(num) => {
-                        setPaidAmount(num);
-                        setValidationError(null);
-                      }}
-                      textAlign="center"
-                      className="w-40 p-1.5 font-mono font-black rounded-lg border border-amber-300 dark:border-amber-700/80 bg-white dark:bg-slate-900 text-xs text-amber-950 dark:text-amber-200"
-                    />
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {finalTotal > 0 && (
+                        <div className="flex items-center gap-1">
+                          {[25, 50, 75].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => {
+                                setPaidAmount(Math.round((finalTotal * pct) / 100));
+                                setValidationError(null);
+                              }}
+                              className="px-1.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 font-bold text-[10px] cursor-pointer transition-colors"
+                              title={`تنظیم پرداختی روی ${toPersianDigits(pct)}٪ مبلغ کل`}
+                            >
+                              {toPersianDigits(pct)}٪
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <NumericInput
+                        min={0}
+                        max={finalTotal}
+                        value={paidAmount}
+                        onChange={(num) => {
+                          setPaidAmount(num);
+                          setValidationError(null);
+                        }}
+                        textAlign="center"
+                        className="w-40 p-1.5 font-mono font-black rounded-lg border border-amber-300 dark:border-amber-700/80 bg-white dark:bg-slate-900 text-xs text-amber-950 dark:text-amber-200"
+                      />
+                    </div>
                   </div>
+                  {finalTotal > 0 && paidAmount > finalTotal && (
+                    <div className="text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 rounded-lg px-2 py-1">
+                      مبلغ پرداختی بیشتر از مبلغ نهایی فاکتور است؛ لطفاً اصلاح کنید.
+                    </div>
+                  )}
                   <div className="flex items-center justify-between pt-1.5 border-t border-amber-200/70 dark:border-amber-800/60 text-[11px]">
                     <span className="text-amber-800 dark:text-amber-300 font-medium">مانده بدهی به طرف حساب:</span>
                     <span className="font-mono font-black text-rose-700 dark:text-rose-300">
@@ -2736,6 +2897,103 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                   <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                     {toPersianDigits(formatPrice(subtotal, ''))} {currencyLabel}
                   </span>
+                </div>
+
+                {/* Optional 10% VAT Toggle */}
+                <div
+                  className={`rounded-lg border px-2.5 py-2 transition-colors ${
+                    taxEnabled
+                      ? isCurrentlyPureService
+                        ? 'bg-violet-50/70 dark:bg-violet-950/30 border-violet-300 dark:border-violet-700/80'
+                        : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-700/80'
+                      : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700/80'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 block">
+                        ارزش افزوده ({toPersianDigits(taxEnabled ? effectiveTaxRate : taxRate)}٪)
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {taxEnabled
+                          ? `افزوده شد به مبلغ نهایی (+ ${toPersianDigits(formatPrice(taxAmount, ''))} ${currencyLabel})`
+                          : 'اختیاری — برای افزودن به قیمت تمام‌شده فعال کنید'}
+                      </span>
+                    </div>
+                    <label
+                      className="relative inline-flex items-center cursor-pointer shrink-0"
+                      title="افزودن یا حذف مالیات بر ارزش افزوده"
+                    >
+                      <input
+                        type="checkbox"
+                        id="toggle-purchase-vat"
+                        checked={taxEnabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setTaxEnabled(checked);
+                          if (checked && (Number(taxRate) || 0) <= 0) {
+                            setTaxRate(DEFAULT_PURCHASE_TAX_RATE);
+                          }
+                        }}
+                        className="sr-only peer"
+                      />
+                      <div
+                        className={`w-9 h-5 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-4 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all ${
+                          isCurrentlyPureService ? 'peer-checked:bg-violet-600' : 'peer-checked:bg-emerald-600'
+                        }`}
+                      ></div>
+                    </label>
+                  </div>
+
+                  {taxEnabled && (
+                    <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 text-[11px]">
+                      <div className="flex items-center gap-1.5">
+                        <label htmlFor="purchase-vat-rate" className="text-slate-600 dark:text-slate-300 font-medium">
+                          درصد:
+                        </label>
+                        <input
+                          id="purchase-vat-rate"
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={effectiveTaxRate}
+                          onChange={(e) => {
+                            const parsed = parseFloat(e.target.value);
+                            setTaxRate(Math.min(100, Math.max(0, Number.isNaN(parsed) ? 0 : parsed)));
+                          }}
+                          className={`w-14 bg-white dark:bg-slate-900 border rounded-md px-1.5 py-0.5 text-center font-mono font-bold text-xs text-slate-900 dark:text-slate-100 outline-none ${
+                            isCurrentlyPureService
+                              ? 'border-violet-300 dark:border-violet-700/80 focus:border-violet-500'
+                              : 'border-emerald-300 dark:border-emerald-700/80 focus:border-emerald-500'
+                          }`}
+                        />
+                        <span className="text-slate-500 dark:text-slate-400 font-bold">٪</span>
+                        {effectiveTaxRate !== DEFAULT_PURCHASE_TAX_RATE && (
+                          <button
+                            type="button"
+                            onClick={() => setTaxRate(DEFAULT_PURCHASE_TAX_RATE)}
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border cursor-pointer ${
+                              isCurrentlyPureService
+                                ? 'text-violet-700 dark:text-violet-300 bg-violet-100/70 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800/70'
+                                : 'text-emerald-700 dark:text-emerald-300 bg-emerald-100/70 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70'
+                            }`}
+                          >
+                            ۱۰٪
+                          </button>
+                        )}
+                      </div>
+                      <span
+                        className={`font-mono font-black ${
+                          isCurrentlyPureService
+                            ? 'text-violet-700 dark:text-violet-300'
+                            : 'text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        +{toPersianDigits(formatPrice(taxAmount, ''))} {currencyLabel}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {!showExtraFinancials && (overallDiscount > 0 || shippingCost > 0) && (
@@ -2871,41 +3129,66 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
               )}
             </div>
 
-            <button
-              type="submit"
-              id="submit-purchase-invoice-btn"
-              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 sm:px-5 py-2.5 sm:py-2 rounded-xl active:scale-98 text-white font-black text-xs sm:text-sm shadow-sm transition-all cursor-pointer ${
-                isCurrentlyPureService
-                  ? 'bg-violet-600 hover:bg-violet-700'
-                  : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              <Check className="w-4 h-4 stroke-[2.5] shrink-0" />
-              <span className="truncate">
-                {isEditing
-                  ? isCurrentlyPureService
-                    ? 'ذخیره تغییرات فاکتور خدمات'
-                    : 'ذخیره تغییرات فاکتور خرید'
-                  : isConvertingFromReceipt
-                  ? 'ثبت فاکتور خرید و اتصال به حواله'
-                  : isCurrentlyPureService
-                  ? 'ثبت نهایی خرید خدمات و هزینه'
-                  : serviceItemsCount > 0
-                  ? 'ثبت فاکتور (کالا و خدمات)'
-                  : 'ثبت فاکتور خرید و صدور حواله'}
-              </span>
+            <div className="flex items-center gap-2.5 flex-1 sm:flex-initial justify-end">
               {finalTotal > 0 && (
-                <span className="sm:hidden font-mono text-[11px] bg-black/20 px-2 py-0.5 rounded-lg mr-1 shrink-0">
-                  {toPersianDigits(formatPrice(finalTotal, ''))} {currencyLabel}
-                </span>
+                <div className="hidden sm:flex flex-col items-end leading-tight pl-1">
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    جمع نهایی{taxEnabled ? ` (با ${toPersianDigits(effectiveTaxRate)}٪ افزوده)` : ''}
+                  </span>
+                  <span
+                    className={`font-mono font-black text-sm ${
+                      isCurrentlyPureService
+                        ? 'text-violet-700 dark:text-violet-300'
+                        : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {toPersianDigits(formatPrice(finalTotal, ''))} {currencyLabel}
+                  </span>
+                </div>
               )}
-            </button>
+              <button
+                type="submit"
+                id="submit-purchase-invoice-btn"
+                className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 sm:px-5 py-2.5 sm:py-2 rounded-xl active:scale-98 text-white font-black text-xs sm:text-sm shadow-sm transition-all cursor-pointer ${
+                  isCurrentlyPureService
+                    ? 'bg-violet-600 hover:bg-violet-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                <Check className="w-4 h-4 stroke-[2.5] shrink-0" />
+                <span className="truncate">
+                  {isEditing
+                    ? isCurrentlyPureService
+                      ? 'ذخیره تغییرات فاکتور خدمات'
+                      : 'ذخیره تغییرات فاکتور خرید'
+                    : isConvertingFromReceipt
+                    ? 'ثبت فاکتور خرید و اتصال به حواله'
+                    : isCurrentlyPureService
+                    ? 'ثبت نهایی خرید خدمات و هزینه'
+                    : serviceItemsCount > 0
+                    ? 'ثبت فاکتور (کالا و خدمات)'
+                    : 'ثبت فاکتور خرید و صدور حواله'}
+                </span>
+                {finalTotal > 0 && (
+                  <span className="sm:hidden font-mono text-[11px] bg-black/20 px-2 py-0.5 rounded-lg mr-1 shrink-0">
+                    {toPersianDigits(formatPrice(finalTotal, ''))} {currencyLabel}
+                  </span>
+                )}
+              </button>
+            </div>
           </div>
         </form>
 
         {/* Quick Product Creation Modal */}
         {isQuickProductModalOpen && (
-          <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                setIsQuickProductModalOpen(false);
+              }
+            }}
+          >
             <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl shadow-xl p-4 border border-slate-200 dark:border-slate-700/80 animate-in zoom-in-95 duration-150">
               <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-700/80 mb-3">
                 <h3 className="font-black text-sm text-slate-900 dark:text-slate-100">
@@ -2914,7 +3197,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                 <button
                   type="button"
                   onClick={() => setIsQuickProductModalOpen(false)}
-                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg"
+                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2928,10 +3211,11 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                   <input
                     type="text"
                     required
+                    autoFocus
                     value={newProductName}
                     onChange={(e) => setNewProductName(e.target.value)}
                     placeholder="مثلاً: فیلتر روغن بهران"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                   />
                 </div>
 
@@ -2943,7 +3227,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                       value={newProductCategory}
                       onChange={(e) => setNewProductCategory(e.target.value)}
                       placeholder="عمومی"
-                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -2953,7 +3237,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                       value={newProductUnit}
                       onChange={(e) => setNewProductUnit(e.target.value)}
                       placeholder="عدد / کارتن"
-                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600"
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -2965,7 +3249,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                       min={0}
                       value={newProductBuyPrice}
                       onChange={(num) => setNewProductBuyPrice(num)}
-                      className="w-full px-3 py-1.5 font-mono rounded-xl border border-slate-300 dark:border-slate-600"
+                      className="w-full px-3 py-1.5 font-mono rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -2974,7 +3258,7 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                       min={0}
                       value={newProductSellPrice}
                       onChange={(num) => setNewProductSellPrice(num)}
-                      className="w-full px-3 py-1.5 font-mono rounded-xl border border-slate-300 dark:border-slate-600"
+                      className="w-full px-3 py-1.5 font-mono rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                   </div>
                 </div>
@@ -2983,13 +3267,13 @@ export const NewPurchaseInvoiceModal: React.FC<NewPurchaseInvoiceModalProps> = (
                   <button
                     type="button"
                     onClick={() => setIsQuickProductModalOpen(false)}
-                    className="px-3 py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold"
+                    className="px-3 py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold cursor-pointer"
                   >
                     انصراف
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                    className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
                   >
                     ثبت کالا و افزودن
                   </button>

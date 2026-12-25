@@ -161,10 +161,10 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onToggleDelivery(invoice.id)}
-                    className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-emerald-600/20 transition-all cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm shadow-emerald-600/20 transition-all cursor-pointer whitespace-nowrap"
                   >
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>{isPartial ? 'تحویل کل مابقی' : 'تایید تحویل'}</span>
+                    <span>{isPartial ? 'تحویل کل مابقی' : 'تایید تحویل کامل'}</span>
                   </button>
                 )
               )}
@@ -173,9 +173,9 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
 
           {/* Driver & Vehicle (minimal flat block) */}
           <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
-                <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 text-sm">
+                <Truck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                 <span>{isPartial ? 'آخرین راننده و ثبت تحویل بعدی' : 'راننده و خودرو'}</span>
               </span>
 
@@ -183,15 +183,15 @@ export const ExitSlipDetailsModal: React.FC<ExitSlipDetailsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenDeliveryModal(invoice)}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-blue-600/20 transition-all cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all cursor-pointer whitespace-nowrap"
                 >
                   <Edit3 className="w-4 h-4 shrink-0" />
                   <span>
                     {isPartial
-                      ? 'ثبت تحویل بعدی / جزئی'
+                      ? 'ثبت تحویل مرحله‌ای'
                       : isDelivered || slipLog.vehicleInfo
-                        ? 'ویرایش'
-                        : 'ثبت راننده / تحویل جزئی'}
+                        ? 'ویرایش راننده'
+                        : 'ثبت تحویل و راننده'}
                   </span>
                 </button>
               )}

@@ -172,6 +172,9 @@ export function createInventoryCustomerHandlers(ctx: any) {
           },
         ];
       }
+      if (!product.createdAt) {
+        product.createdAt = new Date().toISOString();
+      }
       updatedProducts = [product, ...products];
       // If product has initial stock > 0, log an initial stock intake
       if (product.stock > 0) {

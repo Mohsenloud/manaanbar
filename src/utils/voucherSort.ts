@@ -183,3 +183,45 @@ export function compareStockMovementsDesc(
   const tsB = getRecordTimestampMs(undefined, b.id);
   return tsB - tsA;
 }
+
+/**
+ * مرتب‌سازی نزولی کالاها بر اساس تازه‌ترین رکوردهای ثبت‌شده (مهر زمانی ایجاد/شناسه، سپس تاریخ)
+ */
+export function compareProductsByNewestDesc(
+  a: { id?: string; createdAt?: string; updatedAt?: string },
+  b: { id?: string; createdAt?: string; updatedAt?: string }
+): number {
+  const tsA = getRecordTimestampMs(a.createdAt || a.updatedAt, a.id);
+  const tsB = getRecordTimestampMs(b.createdAt || b.updatedAt, b.id);
+  if (tsA !== tsB) {
+    return tsB - tsA;
+  }
+
+  return compareStringsDesc(
+    getNormalizedJalaliDateKey(a.createdAt) || getNormalizedJalaliDateKey(a.updatedAt),
+    getNormalizedJalaliDateKey(b.createdAt) || getNormalizedJalaliDateKey(b.updatedAt)
+  );
+}
+
+/**
+ * مرتب‌سازی نزولی کالاها بر اساس آخرین ویرایش / بروزرسانی
+ */
+export function compareProductsByUpdatedDesc(
+  a: { id?: string; createdAt?: string; updatedAt?: string },
+  b: { id?: string; createdAt?: string; updatedAt?: string }
+): number {
+  const dateDiff = compareStringsDesc(
+    getNormalizedJalaliDateKey(a.updatedAt) || getNormalizedJalaliDateKey(a.createdAt),
+    getNormalizedJalaliDateKey(b.updatedAt) || getNormalizedJalaliDateKey(b.createdAt)
+  );
+  if (dateDiff !== 0) return dateDiff;
+
+  const tsA = getRecordTimestampMs(a.createdAt || a.updatedAt, a.id);
+  const tsB = getRecordTimestampMs(b.createdAt || b.updatedAt, b.id);
+  if (tsA !== tsB) {
+    return tsB - tsA;
+  }
+
+  return 0;
+}
+

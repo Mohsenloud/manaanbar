@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeftRight,
   Plus,
@@ -22,7 +22,8 @@ import {
   Archive,
   Phone,
   MapPin,
-  FileText
+  FileText,
+  ArrowUpDown
 } from 'lucide-react';
 import {
   DirectTransfer,
@@ -84,6 +85,23 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
     'all' | 'active' | 'overdue' | 'partially_returned' | 'returned' | 'completed_no_return'
   >('all');
   const [typeFilter, setTypeFilter] = useState<'all' | DirectTransferType>('all');
+  const [sortBy, setSortBy] = useState<
+    'newest' | 'oldest' | 'transfer_desc' | 'transfer_asc' | 'receiver_asc' | 'due_asc' | 'qty_desc'
+  >(() => {
+    try {
+      const saved = localStorage.getItem('sepehr_inventory_transfer_sort');
+      const allowed = ['newest', 'oldest', 'transfer_desc', 'transfer_asc', 'receiver_asc', 'due_asc', 'qty_desc'];
+      return allowed.includes(saved || '') ? (saved as any) : 'newest';
+    } catch {
+      return 'newest';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sepehr_inventory_transfer_sort', sortBy);
+    } catch {}
+  }, [sortBy]);
 
   // Modals state
   const [isDispatchModalOpen, setIsDispatchModalOpen] = useState(false);
@@ -153,8 +171,33 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
 
         return matchesSearch && matchesStatus && matchesType;
       })
-      .sort(compareDirectTransfersDesc);
-  }, [transfers, searchQuery, statusFilter, typeFilter, todayNormalized]);
+      .sort((a, b) => {
+        if (sortBy === 'oldest') {
+          return compareDirectTransfersDesc(b, a);
+        }
+        if (sortBy === 'transfer_desc' || sortBy === 'transfer_asc') {
+          const cmp = String(a.transferNumber || '').localeCompare(String(b.transferNumber || ''), 'en', { numeric: true });
+          return sortBy === 'transfer_desc' ? -cmp : cmp;
+        }
+        if (sortBy === 'receiver_asc') {
+          return String(a.receiverName || '').localeCompare(String(b.receiverName || ''), 'fa', { numeric: true, sensitivity: 'base' });
+        }
+        if (sortBy === 'due_asc') {
+          const dueA = a.isReturnable && a.expectedReturnDate ? normalizeJalaliForCompare(a.expectedReturnDate) : '';
+          const dueB = b.isReturnable && b.expectedReturnDate ? normalizeJalaliForCompare(b.expectedReturnDate) : '';
+          if (dueA && dueB && dueA !== dueB) return dueA.localeCompare(dueB);
+          if (dueA && !dueB) return -1;
+          if (!dueA && dueB) return 1;
+          return compareDirectTransfersDesc(a, b);
+        }
+        if (sortBy === 'qty_desc') {
+          const qtyA = a.items.reduce((s, i) => s + (Number(i.quantity) || 0), 0);
+          const qtyB = b.items.reduce((s, i) => s + (Number(i.quantity) || 0), 0);
+          return qtyB - qtyA;
+        }
+        return compareDirectTransfersDesc(a, b);
+      });
+  }, [transfers, searchQuery, statusFilter, typeFilter, todayNormalized, sortBy]);
 
   // Calculate KPI stats
   const stats = useMemo(() => {
@@ -452,6 +495,35 @@ export const DirectTransfersList: React.FC<DirectTransfersListProps> = ({
                 <option value="internal_use">مصرف داخلی کارگاه</option>
                 <option value="sample">نمونه و دمو</option>
               </select>
+
+              <div
+                className={`flex items-center gap-1 text-xs rounded-xl px-2.5 py-2 border transition-colors shrink-0 ${
+                  sortBy !== 'newest'
+                    ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700/80 text-amber-800 dark:text-amber-200'
+                    : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <ArrowUpDown
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    sortBy !== 'newest' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'
+                  }`}
+                />
+                <select
+                  id="direct-transfers-sort-select"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  className="bg-transparent font-bold outline-none cursor-pointer text-xs truncate"
+                  title="مرتب‌سازی برگه‌های امانی و تعمیرات"
+                >
+                  <option value="newest">مرتب‌سازی: جدیدترین</option>
+                  <option value="oldest">قدیمی‌ترین</option>
+                  <option value="transfer_desc">شماره برگه (نزولی)</option>
+                  <option value="transfer_asc">شماره برگه (صعودی)</option>
+                  <option value="receiver_asc">تحویل‌گیرنده (الف تا ی)</option>
+                  <option value="due_asc">نزدیک‌ترین موعد بازگشت</option>
+                  <option value="qty_desc">بیشترین تعداد کالا</option>
+                </select>
+              </div>
             </div>
 
             {/* Primary Actions */}

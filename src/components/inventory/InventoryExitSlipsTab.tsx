@@ -57,7 +57,8 @@ import {
   FolderTree,
   Tag,
   BarChart3,
-  ChevronDown
+  ChevronDown,
+  ArrowUpDown
 } from 'lucide-react';
 import {
   generateNextProductCode,
@@ -73,6 +74,7 @@ export function renderInventoryExitSlipsTab(ctx: any) {
     exitSlipFilter,
     exitSlipLogs,
     exitSlipSearch,
+    exitSlipSort,
     filteredExitSlips,
     getResolvedSlipLog,
     handleOpenExitSlip,
@@ -87,6 +89,7 @@ export function renderInventoryExitSlipsTab(ctx: any) {
     setDetailSlipInvoice,
     setExitSlipFilter,
     setExitSlipSearch,
+    setExitSlipSort,
     setIsCustomerExportModalOpen,
     setSlipsPage,
     setSlipsPageSize,
@@ -174,8 +177,37 @@ export function renderInventoryExitSlipsTab(ctx: any) {
               </div>
             </div>
 
-            {/* Compact Export Buttons */}
+            {/* Compact Sort & Export Controls */}
             <div className="flex items-center gap-1.5 flex-wrap">
+              <div
+                className={`flex items-center gap-1 text-xs rounded-xl px-2 py-1.5 shadow-2xs border transition-colors ${
+                  exitSlipSort !== 'newest'
+                    ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-300 dark:border-blue-700/80 text-blue-800 dark:text-blue-200'
+                    : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <ArrowUpDown
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    exitSlipSort !== 'newest' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'
+                  }`}
+                />
+                <select
+                  id="exit-slip-sort-select"
+                  value={exitSlipSort}
+                  onChange={(e) => setExitSlipSort(e.target.value)}
+                  className="bg-transparent font-medium outline-none cursor-pointer text-xs truncate"
+                  title="مرتب‌سازی حواله‌های خروج"
+                >
+                  <option value="newest">مرتب‌سازی: جدیدترین</option>
+                  <option value="oldest">قدیمی‌ترین</option>
+                  <option value="slip_desc">شماره حواله (نزولی)</option>
+                  <option value="slip_asc">شماره حواله (صعودی)</option>
+                  <option value="customer_asc">نام مشتری (الف تا ی)</option>
+                  <option value="qty_desc">بیشترین تعداد کالا</option>
+                  <option value="prints_desc">بیشترین چاپ</option>
+                </select>
+              </div>
+
               <button
                 type="button"
                 id="direct-export-slips-excel-btn"

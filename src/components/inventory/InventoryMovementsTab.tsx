@@ -57,7 +57,8 @@ import {
   FolderTree,
   Tag,
   BarChart3,
-  ChevronDown
+  ChevronDown,
+  ArrowUpDown
 } from 'lucide-react';
 import {
   generateNextProductCode,
@@ -72,6 +73,8 @@ export function renderInventoryMovementsTab(ctx: any) {
     movements,
     movementsPage,
     movementsPageSize,
+    movementSort,
+    setMovementSort,
     setMovementsPage,
     setMovementsPageSize,
     sortedMovements,
@@ -81,10 +84,38 @@ export function renderInventoryMovementsTab(ctx: any) {
     <>
       {activeSubTab === 'movements' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-slate-200/80 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50 flex items-center justify-between">
+          <div className="p-3.5 sm:p-4 border-b border-slate-200/80 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div>
               <h3 className="font-bold text-slate-800 dark:text-slate-100 text-sm">کاردکس و لاگ گردش انبار</h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">تمامی ورود، خروج و کسر خودکار انبار توسط فاکتورها</p>
+            </div>
+            <div
+              className={`flex items-center gap-1 text-xs rounded-xl px-2.5 py-1.5 shadow-2xs border transition-colors self-start sm:self-auto ${
+                movementSort !== 'newest'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700/80 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <ArrowUpDown
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  movementSort !== 'newest' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                }`}
+              />
+              <select
+                id="movement-sort-select"
+                value={movementSort}
+                onChange={(e) => setMovementSort(e.target.value)}
+                className="bg-transparent font-medium outline-none cursor-pointer text-xs truncate"
+                title="مرتب‌سازی گردش انبار"
+              >
+                <option value="newest">مرتب‌سازی: جدیدترین</option>
+                <option value="oldest">قدیمی‌ترین</option>
+                <option value="product_asc">نام کالا (الف تا ی)</option>
+                <option value="qty_desc">بیشترین تغییر مقدار</option>
+                <option value="qty_asc">کمترین تغییر مقدار</option>
+                <option value="stock_desc">بیشترین مانده انبار</option>
+                <option value="type_asc">نوع تراکنش</option>
+              </select>
             </div>
           </div>
 

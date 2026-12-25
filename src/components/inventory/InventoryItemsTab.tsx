@@ -176,6 +176,11 @@ export function renderInventoryItemsTab(ctx: any) {
                   <option value="newest">تازه‌ترین ثبت‌شده</option>
                   <option value="updated">آخرین بروزرسانی</option>
                   <option value="oldest">قدیمی‌ترین ثبت‌شده</option>
+                  <option value="name_asc">نام کالا (الف تا ی)</option>
+                  <option value="name_desc">نام کالا (ی تا الف)</option>
+                  <option value="stock_desc">بیشترین موجودی</option>
+                  <option value="stock_asc">کمترین موجودی</option>
+                  <option value="code_asc">کد کالا (صعودی)</option>
                 </select>
               </div>
 
@@ -278,6 +283,16 @@ export function renderInventoryItemsTab(ctx: any) {
                         ? ' • آخرین بروزرسانی'
                         : productSort === 'oldest'
                         ? ' • قدیمی‌ترین'
+                        : productSort === 'name_asc'
+                        ? ' • نام (الف-ی)'
+                        : productSort === 'name_desc'
+                        ? ' • نام (ی-الف)'
+                        : productSort === 'stock_desc'
+                        ? ' • بیشترین موجودی'
+                        : productSort === 'stock_asc'
+                        ? ' • کمترین موجودی'
+                        : productSort === 'code_asc'
+                        ? ' • کد کالا'
                         : ''
                     } • {productTableView === 'single_row' ? 'تک‌ردیفه' : 'دو ردیفه'}
                   </span>
@@ -361,27 +376,21 @@ export function renderInventoryItemsTab(ctx: any) {
                       <ArrowUpDown className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                       <span>مرتب‌سازی لیست:</span>
                     </div>
-                    <div className="grid grid-cols-2 gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-                      {[
-                        { key: 'default', label: 'پیش‌فرض' },
-                        { key: 'newest', label: 'تازه‌ترین ثبت‌شده' },
-                        { key: 'updated', label: 'آخرین بروزرسانی' },
-                        { key: 'oldest', label: 'قدیمی‌ترین' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => setProductSort(opt.key)}
-                          className={`py-1.5 px-2 text-center text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                            productSort === opt.key
-                              ? 'bg-emerald-600 text-white shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <select
+                      value={productSort}
+                      onChange={(e) => setProductSort(e.target.value)}
+                      className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500 cursor-pointer"
+                    >
+                      <option value="default">ترتیب پیش‌فرض</option>
+                      <option value="newest">تازه‌ترین ثبت‌شده</option>
+                      <option value="updated">آخرین بروزرسانی</option>
+                      <option value="oldest">قدیمی‌ترین ثبت‌شده</option>
+                      <option value="name_asc">نام کالا (الف تا ی)</option>
+                      <option value="name_desc">نام کالا (ی تا الف)</option>
+                      <option value="stock_desc">بیشترین موجودی</option>
+                      <option value="stock_asc">کمترین موجودی</option>
+                      <option value="code_asc">کد کالا (صعودی)</option>
+                    </select>
                   </div>
 
                   {/* Section 2: Layout Table View Mode */}

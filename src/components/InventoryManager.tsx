@@ -209,13 +209,39 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
   });
 
-  const [productSort, setProductSort] = useState<'default' | 'newest' | 'oldest' | 'updated'>(() => {
+  const [productSort, setProductSort] = useState<
+    'default' | 'newest' | 'oldest' | 'updated' | 'name_asc' | 'name_desc' | 'stock_desc' | 'stock_asc' | 'code_asc'
+  >(() => {
     try {
       const saved = localStorage.getItem('sepehr_inventory_product_sort');
-      if (saved === 'newest' || saved === 'oldest' || saved === 'updated') return saved;
-      return 'default';
+      const allowed = ['default', 'newest', 'oldest', 'updated', 'name_asc', 'name_desc', 'stock_desc', 'stock_asc', 'code_asc'];
+      return allowed.includes(saved || '') ? (saved as any) : 'default';
     } catch {
       return 'default';
+    }
+  });
+
+  const [exitSlipSort, setExitSlipSort] = useState<
+    'newest' | 'oldest' | 'slip_desc' | 'slip_asc' | 'customer_asc' | 'qty_desc' | 'prints_desc'
+  >(() => {
+    try {
+      const saved = localStorage.getItem('sepehr_inventory_exitslip_sort');
+      const allowed = ['newest', 'oldest', 'slip_desc', 'slip_asc', 'customer_asc', 'qty_desc', 'prints_desc'];
+      return allowed.includes(saved || '') ? (saved as any) : 'newest';
+    } catch {
+      return 'newest';
+    }
+  });
+
+  const [movementSort, setMovementSort] = useState<
+    'newest' | 'oldest' | 'product_asc' | 'qty_desc' | 'qty_asc' | 'stock_desc' | 'type_asc'
+  >(() => {
+    try {
+      const saved = localStorage.getItem('sepehr_inventory_movement_sort');
+      const allowed = ['newest', 'oldest', 'product_asc', 'qty_desc', 'qty_asc', 'stock_desc', 'type_asc'];
+      return allowed.includes(saved || '') ? (saved as any) : 'newest';
+    } catch {
+      return 'newest';
     }
   });
 
@@ -237,6 +263,18 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     } catch {}
   }, [productSort]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('sepehr_inventory_exitslip_sort', exitSlipSort);
+    } catch {}
+  }, [exitSlipSort]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sepehr_inventory_movement_sort', movementSort);
+    } catch {}
+  }, [movementSort]);
+
   // Smart Pagination states
   const [itemsPage, setItemsPage] = useState(1);
   const [itemsPageSize, setItemsPageSize] = useState(50);
@@ -248,6 +286,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   useEffect(() => {
     setItemsPage(1);
   }, [searchQuery, selectedCategory, stockStatusFilter, productSort]);
+
+  useEffect(() => {
+    setMovementsPage(1);
+  }, [movementSort]);
 
   // Direct Transfers (خروج و ورود بدون فاکتور - امانی/تعمیرات)
   const [directTransfers, setDirectTransfers] = useState<DirectTransfer[]>(() => StorageService.getDirectTransfers());
@@ -264,7 +306,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   useEffect(() => {
     setSlipsPage(1);
-  }, [exitSlipSearch, exitSlipFilter]);
+  }, [exitSlipSearch, exitSlipFilter, exitSlipSort]);
   const [isCustomerExportModalOpen, setIsCustomerExportModalOpen] = useState(false);
   const [customerExportSelected, setCustomerExportSelected] = useState<Customer | null>(null);
   const [customersList, setCustomersList] = useState<Customer[]>(() => StorageService.getCustomers());
@@ -475,6 +517,21 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     }
     if (productSort === 'updated') {
       return [...list].sort(compareProductsByUpdatedDesc);
+    }
+    if (productSort === 'name_asc') {
+      return [...list].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fa', { numeric: true, sensitivity: 'base' }));
+    }
+    if (productSort === 'name_desc') {
+      return [...list].sort((a, b) => String(b.name || '').localeCompare(String(a.name || ''), 'fa', { numeric: true, sensitivity: 'base' }));
+    }
+    if (productSort === 'stock_desc') {
+      return [...list].sort((a, b) => (Number(b.stock) || 0) - (Number(a.stock) || 0));
+    }
+    if (productSort === 'stock_asc') {
+      return [...list].sort((a, b) => (Number(a.stock) || 0) - (Number(b.stock) || 0));
+    }
+    if (productSort === 'code_asc') {
+      return [...list].sort((a, b) => String(a.code || '').localeCompare(String(b.code || ''), 'en', { numeric: true, sensitivity: 'base' }));
     }
     return list;
   }, [products, searchQuery, selectedCategory, stockStatusFilter, productSort]);
@@ -770,10 +827,28 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       });
   }, [invoices, products, exitSlipLogs]);
 
-  const sortedMovements = useMemo(
-    () => [...movements].sort(compareStockMovementsDesc),
-    [movements]
-  );
+  const sortedMovements = useMemo(() => {
+    const list = [...movements];
+    if (movementSort === 'oldest') {
+      return list.sort((a, b) => compareStockMovementsDesc(b, a));
+    }
+    if (movementSort === 'product_asc') {
+      return list.sort((a, b) => String(a.productName || '').localeCompare(String(b.productName || ''), 'fa', { numeric: true, sensitivity: 'base' }));
+    }
+    if (movementSort === 'qty_desc') {
+      return list.sort((a, b) => Math.abs(Number(b.quantity) || 0) - Math.abs(Number(a.quantity) || 0));
+    }
+    if (movementSort === 'qty_asc') {
+      return list.sort((a, b) => Math.abs(Number(a.quantity) || 0) - Math.abs(Number(b.quantity) || 0));
+    }
+    if (movementSort === 'stock_desc') {
+      return list.sort((a, b) => (Number(b.remainingStock) || 0) - (Number(a.remainingStock) || 0));
+    }
+    if (movementSort === 'type_asc') {
+      return list.sort((a, b) => String(a.type || '').localeCompare(String(b.type || ''), 'fa'));
+    }
+    return list.sort(compareStockMovementsDesc);
+  }, [movements, movementSort]);
 
   const unprintedSlipsCount = regularInvoices.filter(
     (inv) => (getResolvedSlipLog(inv).printCount || 0) === 0
@@ -1014,28 +1089,63 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     notifyToast('حواله امانی / تعمیرات حذف شد.', 'info');
   };
 
-  const filteredExitSlips = regularInvoices.filter((inv) => {
-    const log: Partial<ExitSlipData> = getResolvedSlipLog(inv);
-    const progress = getExitSlipItemProgress(inv, log, products);
-    if (exitSlipFilter === 'pending_delivery' && progress.status === 'delivered') return false;
-    if (exitSlipFilter === 'partial_delivery' && progress.status !== 'partial') return false;
-    if (exitSlipFilter === 'delivered' && progress.status !== 'delivered') return false;
-    if (exitSlipFilter === 'unprinted' && (log.printCount || 0) > 0) return false;
-    if (exitSlipFilter === 'printed' && (log.printCount || 0) === 0) return false;
+  const filteredExitSlips = useMemo(() => {
+    const list = regularInvoices.filter((inv) => {
+      const log: Partial<ExitSlipData> = getResolvedSlipLog(inv);
+      const progress = getExitSlipItemProgress(inv, log, products);
+      if (exitSlipFilter === 'pending_delivery' && progress.status === 'delivered') return false;
+      if (exitSlipFilter === 'partial_delivery' && progress.status !== 'partial') return false;
+      if (exitSlipFilter === 'delivered' && progress.status !== 'delivered') return false;
+      if (exitSlipFilter === 'unprinted' && (log.printCount || 0) > 0) return false;
+      if (exitSlipFilter === 'printed' && (log.printCount || 0) === 0) return false;
 
-    if (exitSlipSearch.trim()) {
-      const q = exitSlipSearch.toLowerCase();
-      const matchesSlipNum = (log.slipNumber || '').toLowerCase().includes(q);
-      const matchesNum = inv.invoiceNumber.toLowerCase().includes(q) || matchesSlipNum;
-      const matchesCust = inv.customerName.toLowerCase().includes(q);
-      const matchesItem = inv.items.some((it) => it.productName.toLowerCase().includes(q));
-      const matchesReceiver = (log.receiverName || '').toLowerCase().includes(q);
-      const matchesPhone = (log.receiverPhone || '').includes(q);
-      const matchesVehicle = (log.vehicleInfo || '').toLowerCase().includes(q);
-      return matchesNum || matchesCust || matchesItem || matchesReceiver || matchesPhone || matchesVehicle;
+      if (exitSlipSearch.trim()) {
+        const q = exitSlipSearch.toLowerCase();
+        const matchesSlipNum = (log.slipNumber || '').toLowerCase().includes(q);
+        const matchesNum = inv.invoiceNumber.toLowerCase().includes(q) || matchesSlipNum;
+        const matchesCust = inv.customerName.toLowerCase().includes(q);
+        const matchesItem = inv.items.some((it) => it.productName.toLowerCase().includes(q));
+        const matchesReceiver = (log.receiverName || '').toLowerCase().includes(q);
+        const matchesPhone = (log.receiverPhone || '').includes(q);
+        const matchesVehicle = (log.vehicleInfo || '').toLowerCase().includes(q);
+        return matchesNum || matchesCust || matchesItem || matchesReceiver || matchesPhone || matchesVehicle;
+      }
+      return true;
+    });
+
+    if (exitSlipSort === 'oldest') {
+      return [...list].reverse();
     }
-    return true;
-  });
+    if (exitSlipSort === 'slip_desc' || exitSlipSort === 'slip_asc') {
+      return [...list].sort((a, b) => {
+        const numA = String((exitSlipLogs[a.id] || a.exitSlip)?.slipNumber || a.invoiceNumber || '');
+        const numB = String((exitSlipLogs[b.id] || b.exitSlip)?.slipNumber || b.invoiceNumber || '');
+        return exitSlipSort === 'slip_desc'
+          ? numB.localeCompare(numA, 'en', { numeric: true })
+          : numA.localeCompare(numB, 'en', { numeric: true });
+      });
+    }
+    if (exitSlipSort === 'customer_asc') {
+      return [...list].sort((a, b) =>
+        String(a.customerName || '').localeCompare(String(b.customerName || ''), 'fa', { numeric: true, sensitivity: 'base' })
+      );
+    }
+    if (exitSlipSort === 'qty_desc') {
+      return [...list].sort((a, b) => {
+        const qtyA = a.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+        const qtyB = b.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+        return qtyB - qtyA;
+      });
+    }
+    if (exitSlipSort === 'prints_desc') {
+      return [...list].sort((a, b) => {
+        const pA = (exitSlipLogs[a.id] || a.exitSlip)?.printCount || 0;
+        const pB = (exitSlipLogs[b.id] || b.exitSlip)?.printCount || 0;
+        return pB - pA;
+      });
+    }
+    return list;
+  }, [regularInvoices, exitSlipFilter, exitSlipSearch, exitSlipSort, exitSlipLogs, products]);
 
   const invCtx = {
     activeSubTab,
@@ -1060,6 +1170,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     exitSlipFilter,
     exitSlipLogs,
     exitSlipSearch,
+    exitSlipSort,
     filteredExitSlips,
     filteredProducts,
     getResolvedSlipLog,
@@ -1100,6 +1211,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     movements,
     movementsPage,
     movementsPageSize,
+    movementSort,
     onDeleteProduct,
     onImportProducts,
     onRefreshProducts,
@@ -1130,6 +1242,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setExactStockTarget,
     setExitSlipFilter,
     setExitSlipSearch,
+    setExitSlipSort,
     setHistoryModalInvoice,
     setIsCategoryModalOpen,
     setIsCustomerExportModalOpen,
@@ -1140,6 +1253,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     setIsVariantModalOpen,
     setItemsPage,
     setItemsPageSize,
+    setMovementSort,
     setMovementsPage,
     setMovementsPageSize,
     setProductSort,

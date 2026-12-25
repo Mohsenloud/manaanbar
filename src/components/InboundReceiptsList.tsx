@@ -17,7 +17,8 @@ import {
   Eye,
   X,
   ShoppingBag,
-  Trash2
+  Trash2,
+  ArrowUpDown
 } from 'lucide-react';
 
 interface InboundReceiptsListProps {
@@ -67,6 +68,23 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
     );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'confirmed' | 'has_discrepancy' | 'voice' | 'photo'>('all');
+  const [sortBy, setSortBy] = useState<
+    'newest' | 'oldest' | 'supplier_asc' | 'receipt_desc' | 'receipt_asc' | 'qty_desc' | 'discrepancy_desc'
+  >(() => {
+    try {
+      const saved = localStorage.getItem('sepehr_inventory_inbound_sort');
+      const allowed = ['newest', 'oldest', 'supplier_asc', 'receipt_desc', 'receipt_asc', 'qty_desc', 'discrepancy_desc'];
+      return allowed.includes(saved || '') ? (saved as any) : 'newest';
+    } catch {
+      return 'newest';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('sepehr_inventory_inbound_sort', sortBy);
+    } catch {}
+  }, [sortBy]);
 
   const [verifyingReceipt, setVerifyingReceipt] = useState<InboundReceipt | null>(() => {
     if (initialSelectedReceiptId) {
@@ -153,8 +171,28 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
 
         return matchesSearch && matchesStatus;
       })
-      .sort(compareInboundReceiptsDesc);
-  }, [inboundReceipts, searchQuery, statusFilter]);
+      .sort((a, b) => {
+        if (sortBy === 'oldest') {
+          return compareInboundReceiptsDesc(b, a);
+        }
+        if (sortBy === 'supplier_asc') {
+          return String(a.supplierName || '').localeCompare(String(b.supplierName || ''), 'fa', { numeric: true, sensitivity: 'base' });
+        }
+        if (sortBy === 'receipt_desc' || sortBy === 'receipt_asc') {
+          const cmp = String(a.receiptNumber || '').localeCompare(String(b.receiptNumber || ''), 'en', { numeric: true });
+          return sortBy === 'receipt_desc' ? -cmp : cmp;
+        }
+        if (sortBy === 'qty_desc') {
+          const qtyA = Number(a.totalReceivedQuantity || a.totalExpectedQuantity || 0);
+          const qtyB = Number(b.totalReceivedQuantity || b.totalExpectedQuantity || 0);
+          return qtyB - qtyA;
+        }
+        if (sortBy === 'discrepancy_desc') {
+          return Math.abs(Number(b.totalDiscrepancy) || 0) - Math.abs(Number(a.totalDiscrepancy) || 0);
+        }
+        return compareInboundReceiptsDesc(a, b);
+      });
+  }, [inboundReceipts, searchQuery, statusFilter, sortBy]);
 
   const pendingCount = inboundReceipts.filter((r) => r.status === 'pending_verification').length;
   const discrepancyCount = inboundReceipts.filter((r) => r.status === 'has_discrepancy').length;
@@ -166,25 +204,56 @@ export const InboundReceiptsList: React.FC<InboundReceiptsListProps> = ({
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs overflow-hidden">
       {/* Unified Search & Filter Toolbar */}
       <div className="p-3 sm:p-3.5 border-b border-slate-200/80 dark:border-slate-700/80 bg-slate-50/60 dark:bg-slate-800/50 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
-        {/* Search Input */}
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="جستجوی شماره حواله، فاکتور خرید، تامین‌کننده یا کالا..."
-            className="w-full pr-9 pl-8 py-1.5 text-xs rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 shadow-2xs"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        {/* Search Input & Sort Select */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="جستجوی شماره حواله، فاکتور خرید، تامین‌کننده یا کالا..."
+              className="w-full pr-9 pl-8 py-1.5 text-xs rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 shadow-2xs"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div
+            className={`flex items-center gap-1 text-xs rounded-xl px-2 py-1.5 shadow-2xs border transition-colors shrink-0 ${
+              sortBy !== 'newest'
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700/80 text-emerald-800 dark:text-emerald-200'
+                : 'bg-white dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <ArrowUpDown
+              className={`w-3.5 h-3.5 shrink-0 ${
+                sortBy !== 'newest' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+              }`}
+            />
+            <select
+              id="inbound-receipts-sort-select"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-transparent font-medium outline-none cursor-pointer text-xs truncate"
+              title="مرتب‌سازی حواله‌های ورود"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+              <option value="newest">مرتب‌سازی: جدیدترین</option>
+              <option value="oldest">قدیمی‌ترین</option>
+              <option value="supplier_asc">تامین‌کننده (الف تا ی)</option>
+              <option value="receipt_desc">شماره حواله (نزولی)</option>
+              <option value="receipt_asc">شماره حواله (صعودی)</option>
+              <option value="qty_desc">بیشترین تعداد کالا</option>
+              <option value="discrepancy_desc">بیشترین مغایرت</option>
+            </select>
+          </div>
         </div>
 
         {/* Status Segmented Filter Pills */}

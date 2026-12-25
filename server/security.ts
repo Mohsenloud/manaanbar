@@ -431,6 +431,7 @@ export function sanitizeUserForClient(u: any): any {
     ...safe,
     permissions: normalizedPerms,
     hasPassword: Boolean(password || pin),
+    mustChangePassword: Boolean(safe.mustChangePassword),
   };
 }
 

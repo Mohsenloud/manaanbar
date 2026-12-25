@@ -3,8 +3,12 @@ import express from 'express';
 import {
   ALLOWED_ORIGINS,
   DEFAULT_INITIAL_DATA,
+  INITIAL_ADMIN_PASSWORD,
+  MIN_STRONG_PASSWORD_LENGTH,
   WEAK_PASSWORDS_SET,
   escapeTelegramHtml,
+  hasConfiguredAdminPassword,
+  isWeakPasswordServer,
   normalizePersianDigitsServer,
   sanitizeHostHeaderServer,
 } from '../config';
@@ -75,6 +79,7 @@ export const authGuardMiddleware: express.RequestHandler = async (req, res, next
     if (
       p === '/health' ||
       p === '/auth/bootstrap' ||
+      p === '/auth/setup-admin' ||
       p === '/auth/login' ||
       p === '/auth/logout' ||
       p === '/auth/recovery/request-telegram' ||
@@ -167,6 +172,20 @@ export const authGuardMiddleware: express.RequestHandler = async (req, res, next
       });
     }
 
+    if (
+      liveUser.mustChangePassword === true &&
+      !['GET', 'HEAD', 'OPTIONS'].includes(methodUpper) &&
+      p !== '/auth/change-password' &&
+      p !== '/auth/logout' &&
+      p !== '/auth/switch-user'
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        message: 'پیش از انجام هر عملیاتی، ابتدا باید رمز عبور اولیه خود را تغییر دهید.',
+      });
+    }
+
     (req as AuthenticatedRequest).authUser = {
       ...payload,
       username: String(liveUser.username || payload.username),
@@ -189,6 +208,7 @@ export const readOnlyAccountantGuard: express.RequestHandler = async (req, res, 
     if (
       p === '/auth/login' ||
       p === '/auth/logout' ||
+      p === '/auth/change-password' ||
       p === '/auth/switch-user' ||
       p === '/auth/recovery/request-telegram' ||
       p === '/auth/recovery/confirm-telegram' ||
@@ -282,9 +302,13 @@ export function registerPublicAuthRoutes(app: express.Express, deps: AuthRouteDe
       const s = data?.settings || {};
       const tgToken = sanitizeTelegramBotToken(s.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN);
       const tgChatId = String(s.telegramChatId || process.env.TELEGRAM_CHAT_ID || '').trim();
+      const usersList =
+        Array.isArray(data?.users) && data.users.length > 0 ? data.users : DEFAULT_INITIAL_DATA.users;
+      const needsInitialSetup = !hasConfiguredAdminPassword(usersList) && !INITIAL_ADMIN_PASSWORD;
       res.json({
         success: true,
         requiresAuth: true,
+        needsInitialSetup,
         branding: {
           appName: s.appName || DEFAULT_INITIAL_DATA.settings.appName,
           storeName: s.storeName || DEFAULT_INITIAL_DATA.settings.storeName,
@@ -297,6 +321,139 @@ export function registerPublicAuthRoutes(app: express.Express, deps: AuthRouteDe
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // 1.0.0 First-Run One-Time Admin Setup Endpoint (locks itself permanently once claimed or when INITIAL_ADMIN_PASSWORD is set)
+  app.post('/api/auth/setup-admin', authLoginLimiter, async (req, res) => {
+    try {
+      setNoCacheHeaders(res);
+      if (INITIAL_ADMIN_PASSWORD) {
+        return res.status(403).json({
+          success: false,
+          code: 'SETUP_ALREADY_CONFIGURED',
+          message: 'رمز اولیه مدیر از طریق تنظیمات سرور پیکربندی شده است.',
+        });
+      }
+
+      const rawUsername = String(req.body?.username || 'admin').trim().toLowerCase();
+      const rawFullName = String(req.body?.fullName || 'مدیر ارشد سیستم').trim().slice(0, 80);
+      const rawPassword = String(req.body?.password || '').trim();
+
+      if (!/^[a-z0-9._-]{3,32}$/.test(rawUsername)) {
+        return res.status(400).json({
+          success: false,
+          message: 'نام کاربری باید بین ۳ تا ۳۲ کاراکتر و شامل حروف انگلیسی، عدد یا . _ - باشد.',
+        });
+      }
+
+      if (isWeakPasswordServer(rawPassword)) {
+        return res.status(400).json({
+          success: false,
+          message: `رمز عبور باید حداقل ${toPersianDigitsServer(MIN_STRONG_PASSWORD_LENGTH)} کاراکتر باشد و از رمزهای ساده یا پیش‌فرض استفاده نشود.`,
+        });
+      }
+
+      const newHash = hashSecret(rawPassword);
+      let createdAdmin: any = null;
+      let alreadyClaimed = false;
+
+      await enqueueDbWrite(async () => {
+        const { data: currentDb } = await getLatestConvergedDatabase(true);
+        const users =
+          Array.isArray(currentDb.users) && currentDb.users.length > 0
+            ? [...currentDb.users]
+            : [...DEFAULT_INITIAL_DATA.users].map((u) => ({ ...u }));
+
+        if (hasConfiguredAdminPassword(users)) {
+          alreadyClaimed = true;
+          return;
+        }
+
+        const adminIdx = users.findIndex((u: any) => u?.role === 'admin' && u?.isActive !== false);
+        if (adminIdx >= 0) {
+          createdAdmin = {
+            ...users[adminIdx],
+            username: rawUsername,
+            fullName: rawFullName || users[adminIdx].fullName || 'مدیر ارشد سیستم',
+            name: rawFullName || users[adminIdx].fullName || 'مدیر ارشد سیستم',
+            password: newHash,
+            pin: newHash,
+            mustChangePassword: false,
+            isActive: true,
+            permissions: normalizeUserPermissionsServer('admin', users[adminIdx].permissions),
+          };
+          users[adminIdx] = createdAdmin;
+        } else {
+          createdAdmin = {
+            id: `user-${crypto.randomUUID().slice(0, 8)}`,
+            username: rawUsername,
+            fullName: rawFullName || 'مدیر ارشد سیستم',
+            name: rawFullName || 'مدیر ارشد سیستم',
+            role: 'admin',
+            roleTitle: 'مدیر کل و راهبر سیستم',
+            permissions: normalizeUserPermissionsServer('admin', null),
+            isActive: true,
+            avatarColor: 'emerald',
+            password: newHash,
+            pin: newHash,
+            mustChangePassword: false,
+            createdAt: new Date().toISOString().slice(0, 10),
+          };
+          users.unshift(createdAdmin);
+        }
+
+        const nextRev = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
+        const nextDb: any = {
+          ...currentDb,
+          users,
+          revision: nextRev,
+          updatedAt: new Date().toISOString(),
+          lastUpdated: Date.now(),
+        };
+        appendLogToDbObject(nextDb, req, {
+          userId: createdAdmin.id,
+          userName: createdAdmin.fullName,
+          userRole: createdAdmin.role,
+          userRoleTitle: createdAdmin.roleTitle || 'مدیر سیستم',
+          category: 'auth',
+          actionType: 'initial_admin_setup',
+          actionTitle: 'راه‌اندازی اولیه حساب مدیر سیستم',
+          details: `ایجاد و ثبت رمز عبور امن اولیه برای حساب مدیر «${createdAdmin.fullName}» (${rawUsername})`,
+          severity: 'critical',
+          entityType: 'user',
+          entityId: createdAdmin.id,
+          entityLabel: rawUsername,
+        });
+        await writeDatabaseAsync(nextDb, false, false);
+        if (getPostgresStatus().connected) {
+          await saveStateToPostgres(nextDb).catch(() => {});
+        }
+      });
+
+      if (alreadyClaimed || !createdAdmin) {
+        return res.status(403).json({
+          success: false,
+          code: 'SETUP_ALREADY_COMPLETED',
+          message: 'حساب مدیر سیستم قبلاً راه‌اندازی شده است. لطفاً با نام کاربری و رمز عبور وارد شوید.',
+        });
+      }
+
+      const token = signSessionToken(createdAdmin);
+      setSessionCookie(req, res, token);
+
+      console.log(`[Security] Initial admin account claimed via first-run setup: ${createdAdmin.username}`);
+      return res.json({
+        success: true,
+        token,
+        user: sanitizeUserForClient(createdAdmin),
+        message: 'حساب مدیر سیستم با موفقیت راه‌اندازی شد.',
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        message: err?.message || 'خطا در راه‌اندازی اولیه حساب مدیر.',
+      });
     }
   });
 
@@ -866,6 +1023,108 @@ export function registerAuthenticatedAuthRoutes(app: express.Express): void {
         success: true,
         token,
         user: sanitizeUserForClient(targetUser),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  });
+
+  // 1.0.6 Authenticated Self Password Change Endpoint (clears mustChangePassword flag)
+  app.post('/api/auth/change-password', authLoginLimiter, async (req, res) => {
+    try {
+      setNoCacheHeaders(res);
+      const authUser = (req as AuthenticatedRequest).authUser!;
+      const currentPassword = String(req.body?.currentPassword || '').trim();
+      const newPassword = String(req.body?.newPassword || '').trim();
+
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({
+          success: false,
+          message: 'لطفاً رمز عبور فعلی و رمز عبور جدید را وارد نمایید.',
+        });
+      }
+
+      if (isWeakPasswordServer(newPassword)) {
+        return res.status(400).json({
+          success: false,
+          message: `رمز عبور جدید باید حداقل ${toPersianDigitsServer(MIN_STRONG_PASSWORD_LENGTH)} کاراکتر باشد و از رمزهای ساده یا پیش‌فرض استفاده نشود.`,
+        });
+      }
+
+      if (normalizePersianDigitsServer(currentPassword) === normalizePersianDigitsServer(newPassword)) {
+        return res.status(400).json({
+          success: false,
+          message: 'رمز عبور جدید باید با رمز عبور فعلی متفاوت باشد.',
+        });
+      }
+
+      let updatedUser: any = null;
+      let statusError: { status: number; message: string } | null = null;
+
+      await enqueueDbWrite(async () => {
+        const { data: currentDb } = await getLatestConvergedDatabase(true);
+        const users = Array.isArray(currentDb.users) ? [...currentDb.users] : [];
+        const idx = users.findIndex((u: any) => u?.id === authUser.userId);
+        if (idx === -1 || users[idx].isActive === false) {
+          statusError = { status: 401, message: 'حساب کاربری یافت نشد یا غیرفعال است.' };
+          return;
+        }
+        if (!verifyUserPasswordServer(users[idx], currentPassword)) {
+          statusError = { status: 401, message: 'رمز عبور فعلی اشتباه است.' };
+          return;
+        }
+
+        const newHash = hashSecret(newPassword);
+        updatedUser = {
+          ...users[idx],
+          password: newHash,
+          pin: newHash,
+          mustChangePassword: false,
+        };
+        users[idx] = updatedUser;
+
+        const nextRev = (typeof currentDb.revision === 'number' ? currentDb.revision : 1) + 1;
+        const nextDb: any = {
+          ...currentDb,
+          users,
+          revision: nextRev,
+          updatedAt: new Date().toISOString(),
+          lastUpdated: Date.now(),
+        };
+        appendLogToDbObject(nextDb, req, {
+          userId: updatedUser.id,
+          userName: updatedUser.fullName || updatedUser.username,
+          userRole: updatedUser.role,
+          userRoleTitle: updatedUser.roleTitle || 'کاربر سیستم',
+          category: 'auth',
+          actionType: 'password_changed',
+          actionTitle: 'تغییر رمز عبور توسط کاربر',
+          details: `تغییر رمز عبور حساب «${updatedUser.fullName || updatedUser.username}» (${updatedUser.username})`,
+          severity: 'info',
+          entityType: 'user',
+          entityId: updatedUser.id,
+          entityLabel: updatedUser.username,
+        });
+        await writeDatabaseAsync(nextDb, false, false);
+        if (getPostgresStatus().connected) {
+          await saveStateToPostgres(nextDb).catch(() => {});
+        }
+      });
+
+      if (statusError) {
+        return res.status((statusError as { status: number; message: string }).status).json({
+          success: false,
+          message: (statusError as { status: number; message: string }).message,
+        });
+      }
+
+      const freshToken = signSessionToken(updatedUser);
+      setSessionCookie(req, res, freshToken);
+      return res.json({
+        success: true,
+        token: freshToken,
+        user: sanitizeUserForClient(updatedUser),
+        message: 'رمز عبور شما با موفقیت تغییر یافت.',
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err.message });

@@ -39,6 +39,42 @@ export const WEAK_PASSWORDS_SET = new Set([
   '1234567', '12345678', 'abcdef', 'password', 'admin', 'admin123',
 ]);
 
+export const MIN_STRONG_PASSWORD_LENGTH = 8;
+
+export function isWeakPasswordServer(raw: string): boolean {
+  const clean = normalizePersianDigitsServer(String(raw || '').trim()).toLowerCase();
+  if (!clean || clean.length < MIN_STRONG_PASSWORD_LENGTH) return true;
+  return WEAK_PASSWORDS_SET.has(clean);
+}
+
+export function hasConfiguredAdminPassword(users: any[]): boolean {
+  if (!Array.isArray(users)) return false;
+  return users.some(
+    (u) =>
+      u &&
+      typeof u === 'object' &&
+      u.role === 'admin' &&
+      u.isActive !== false &&
+      Boolean(
+        (typeof u.password === 'string' && u.password.trim().length > 0) ||
+          (typeof u.pin === 'string' && u.pin.trim().length > 0)
+      )
+  );
+}
+
+export function validateBootstrapEnvPasswords(): void {
+  if (INITIAL_ADMIN_PASSWORD && isWeakPasswordServer(INITIAL_ADMIN_PASSWORD)) {
+    throw new Error(
+      `INITIAL_ADMIN_PASSWORD is too weak. Use a strong password with at least ${MIN_STRONG_PASSWORD_LENGTH} characters (common/default passwords are forbidden).`
+    );
+  }
+  if (INITIAL_USER_PASSWORD && isWeakPasswordServer(INITIAL_USER_PASSWORD)) {
+    throw new Error(
+      `INITIAL_USER_PASSWORD is too weak. Use a strong password with at least ${MIN_STRONG_PASSWORD_LENGTH} characters (common/default passwords are forbidden).`
+    );
+  }
+}
+
 export function sanitizeHostHeaderServer(rawHost: unknown): string {
   const first = typeof rawHost === 'string' ? rawHost.split(',')[0].trim() : '';
   if (!first || first.length > 255) return '';
@@ -354,8 +390,9 @@ export const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'emerald',
       phone: '۰۹۱۲۰۰۰۰۰۰۰',
-      pin: INITIAL_ADMIN_PASSWORD || '1234',
-      password: INITIAL_ADMIN_PASSWORD || '1234',
+      pin: INITIAL_ADMIN_PASSWORD,
+      password: INITIAL_ADMIN_PASSWORD,
+      mustChangePassword: Boolean(INITIAL_ADMIN_PASSWORD),
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -382,8 +419,9 @@ export const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'teal',
       phone: '۰۹۱۲۳۳۳۴۴۵۵',
-      pin: INITIAL_USER_PASSWORD || '1234',
-      password: INITIAL_USER_PASSWORD || '1234',
+      pin: INITIAL_USER_PASSWORD,
+      password: INITIAL_USER_PASSWORD,
+      mustChangePassword: Boolean(INITIAL_USER_PASSWORD),
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -410,8 +448,9 @@ export const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'blue',
       phone: '۰۹۱۲۱۱۱۲۲۳۳',
-      pin: INITIAL_USER_PASSWORD || '1234',
-      password: INITIAL_USER_PASSWORD || '1234',
+      pin: INITIAL_USER_PASSWORD,
+      password: INITIAL_USER_PASSWORD,
+      mustChangePassword: Boolean(INITIAL_USER_PASSWORD),
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -438,8 +477,9 @@ export const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'amber',
       phone: '۰۹۱۲۵۵۵۶۶۷۷',
-      pin: INITIAL_USER_PASSWORD || '1234',
-      password: INITIAL_USER_PASSWORD || '1234',
+      pin: INITIAL_USER_PASSWORD,
+      password: INITIAL_USER_PASSWORD,
+      mustChangePassword: Boolean(INITIAL_USER_PASSWORD),
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
     {
@@ -466,8 +506,9 @@ export const DEFAULT_INITIAL_DATA = {
       isActive: true,
       avatarColor: 'purple',
       phone: '۰۹۱۲۸۸۸۹۹۰۰',
-      pin: INITIAL_USER_PASSWORD || '1234',
-      password: INITIAL_USER_PASSWORD || '1234',
+      pin: INITIAL_USER_PASSWORD,
+      password: INITIAL_USER_PASSWORD,
+      mustChangePassword: Boolean(INITIAL_USER_PASSWORD),
       createdAt: '۱۴۰۳/۰۱/۰۱',
     },
   ],

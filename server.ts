@@ -11,7 +11,9 @@ import {
   BACKUPS_DIR,
   ensureDataDirectories,
   INITIAL_ADMIN_PASSWORD,
+  hasConfiguredAdminPassword,
   sanitizeHostHeaderServer,
+  validateBootstrapEnvPasswords,
 } from './server/config';
 import {
   testAndInitPostgres,
@@ -20,7 +22,7 @@ import {
   testPostgresConnectionDetails,
 } from './server/db';
 import { loadNodeSyncConfig } from './server/syncEngine';
-import { apiGeneralLimiter, ensureUsersPasswordsHashed } from './server/security';
+import { apiGeneralLimiter, ensureUsersPasswordsHashed, hashSecret } from './server/security';
 import {
   createBackup,
   getBackupsList,
@@ -215,19 +217,50 @@ async function startServer() {
         await testAndInitPostgres().catch((err: any) => {
           console.warn('[PostgreSQL Bootstrap Warning]:', err.message);
         });
+        let envBootstrapValid = true;
+        try {
+          validateBootstrapEnvPasswords();
+        } catch (err: any) {
+          envBootstrapValid = false;
+          console.error(`[Security] ${err?.message || err}`);
+          if (process.env.NODE_ENV === 'production') {
+            process.exit(1);
+          }
+        }
         await enqueueDbWrite(async () => {
           const { data: current } = await getLatestConvergedDatabase(true);
+          let dbChanged = false;
           const migrated = ensureUsersPasswordsHashed(current.users || []);
           if (migrated.changed) {
             current.users = migrated.users;
+            dbChanged = true;
+            console.log('[Security] Migrated legacy plaintext user passwords to scrypt hashes.');
+          }
+
+          if (envBootstrapValid && INITIAL_ADMIN_PASSWORD && !hasConfiguredAdminPassword(current.users || [])) {
+            const adminIdx = (current.users || []).findIndex((u: any) => u?.role === 'admin' && u?.isActive !== false);
+            if (adminIdx >= 0) {
+              const hashedInitial = hashSecret(INITIAL_ADMIN_PASSWORD);
+              current.users[adminIdx] = {
+                ...current.users[adminIdx],
+                password: hashedInitial,
+                pin: hashedInitial,
+                mustChangePassword: true,
+              };
+              dbChanged = true;
+              console.log('[Security] Applied INITIAL_ADMIN_PASSWORD to initial admin account (password change required on first login).');
+            }
+          }
+
+          if (dbChanged) {
             await writeDatabaseAsync(current, false, false);
             if (getPostgresStatus().connected) {
               await saveStateToPostgres(current).catch(() => {});
             }
-            console.log('[Security] Migrated legacy plaintext user passwords to scrypt hashes.');
-            if (process.env.NODE_ENV === 'production' && !INITIAL_ADMIN_PASSWORD) {
-              console.warn('[Security] Default bootstrap passwords detected in production. Change user passwords immediately or set INITIAL_ADMIN_PASSWORD / INITIAL_USER_PASSWORD in .env.');
-            }
+          }
+
+          if (!hasConfiguredAdminPassword(current.users || []) && !(envBootstrapValid && INITIAL_ADMIN_PASSWORD)) {
+            console.log('[Security] No admin password configured yet. Open the app to complete one-time first-run admin setup.');
           }
           const existingBackups = getBackupsList();
           if (existingBackups.length === 0) {

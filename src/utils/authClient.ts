@@ -146,6 +146,7 @@ export interface AuthBootstrapBranding {
   tagline?: string;
   showStoreEditionBadge?: boolean;
   telegramRecoveryEnabled?: boolean;
+  needsInitialSetup?: boolean;
 }
 
 export async function fetchAuthBootstrap(): Promise<AuthBootstrapBranding | null> {
@@ -157,6 +158,7 @@ export async function fetchAuthBootstrap(): Promise<AuthBootstrapBranding | null
       return {
         ...data.branding,
         telegramRecoveryEnabled: Boolean(data?.recovery?.telegramEnabled),
+        needsInitialSetup: Boolean(data?.needsInitialSetup),
       };
     }
     return null;
@@ -266,6 +268,83 @@ export async function loginWithServer(username: string, password: string): Promi
       message: data?.message || 'نام کاربری یا رمز عبور اشتباه است.',
       attemptsLeft: data?.attemptsLeft,
       retryAfterSeconds: data?.retryAfterSeconds,
+    };
+  } catch {
+    return {
+      success: false,
+      networkError: true,
+      message: 'ارتباط با سرور برقرار نشد.',
+    };
+  }
+}
+
+export async function setupInitialAdmin(payload: {
+  username: string;
+  fullName?: string;
+  password: string;
+}): Promise<ServerAuthResult> {
+  try {
+    if (pendingLogoutPromise) {
+      await pendingLogoutPromise;
+    }
+    const res = await apiFetch('/api/auth/setup-admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success && data?.user) {
+      sessionEpoch += 1;
+      inFlightSessionVerification = null;
+      setAuthToken(data.token || null);
+      bootstrapSettled = true;
+      return {
+        success: true,
+        user: data.user,
+        token: data.token,
+        message: data.message,
+      };
+    }
+    return {
+      success: false,
+      message: data?.message || 'خطا در راه‌اندازی حساب مدیر.',
+    };
+  } catch {
+    return {
+      success: false,
+      networkError: true,
+      message: 'ارتباط با سرور برقرار نشد.',
+    };
+  }
+}
+
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<ServerAuthResult> {
+  try {
+    const res = await apiFetch('/api/auth/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.success && data?.user) {
+      if (data.token) {
+        setAuthToken(data.token);
+      }
+      return {
+        success: true,
+        user: data.user,
+        token: data.token,
+        message: data.message,
+      };
+    }
+    return {
+      success: false,
+      message: data?.message || 'تغییر رمز عبور با خطا مواجه شد.',
     };
   } catch {
     return {

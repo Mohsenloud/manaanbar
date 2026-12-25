@@ -452,6 +452,7 @@ export function isPrivateOrMetadataHost(rawHostname: string): boolean {
 
   if (
     ipv4Mapped === 'localhost' ||
+    ipv4Mapped.endsWith('.localhost') ||
     ipv4Mapped === 'metadata.google.internal' ||
     ipv4Mapped === 'metadata' ||
     ipv4Mapped.endsWith('.internal') ||
@@ -460,7 +461,16 @@ export function isPrivateOrMetadataHost(rawHostname: string): boolean {
     return true;
   }
 
-  return isPrivateOrMetadataIp(ipv4Mapped);
+  if (net.isIP(host) !== 0 || net.isIP(ipv4Mapped) !== 0) {
+    return isPrivateOrMetadataIp(host);
+  }
+
+  // Reject bare numeric/hex/octal obfuscated IP literals if passed directly
+  if (/^(\d+|0x[0-9a-f]+)(\.(\d+|0x[0-9a-f]+))*$/i.test(ipv4Mapped)) {
+    return true;
+  }
+
+  return false;
 }
 
 export function assertSafeOutboundUrl(rawUrl: string, opts?: { allowLocalProxy?: boolean }): string {
@@ -499,7 +509,7 @@ export async function assertSafeOutboundUrlResolved(rawUrl: string, opts?: { all
   }
   const parsed = new URL(safeUrl);
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const isLiteralIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':');
+  const isLiteralIp = net.isIP(host) !== 0;
   if (!isLiteralIp) {
     let records: { address: string; family: number }[];
     try {

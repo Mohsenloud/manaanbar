@@ -44,6 +44,7 @@ import { QuickDashboard } from './components/QuickDashboard';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { UserLoginModal } from './components/UserLoginModal';
 import { LoginScreen } from './components/LoginScreen';
+import { ForcePasswordChangeScreen } from './components/ForcePasswordChangeScreen';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { MobileFloatingPWAInstall } from './components/MobileFloatingPWAInstall';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -971,6 +972,29 @@ export default function App() {
           settings={settings}
           users={users}
           onLoginSuccess={handleLoginSuccess}
+        />
+        <ConfirmDialogHost />
+      </div>
+    );
+  }
+
+  if (currentUser.mustChangePassword) {
+    return (
+      <div className="relative">
+        <ForcePasswordChangeScreen
+          currentUser={currentUser}
+          onPasswordChanged={(updatedUser) => {
+            const normalized = StorageService.setCurrentUser({
+              ...updatedUser,
+              mustChangePassword: false,
+            });
+            setCurrentUser(normalized);
+            setUsers((prev) =>
+              prev.map((u) => (u.id === normalized.id ? { ...u, ...normalized } : u))
+            );
+            showToast('رمز عبور شما با موفقیت به‌روزرسانی شد.');
+          }}
+          onLogout={handleLogout}
         />
         <ConfirmDialogHost />
       </div>

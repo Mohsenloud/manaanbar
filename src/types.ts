@@ -696,6 +696,7 @@ export interface AppUser {
   pin?: string;
   password?: string;
   hasPassword?: boolean;
+  mustChangePassword?: boolean;
   avatarColor?: string;
   createdAt: string;
   lastLogin?: string;

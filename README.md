@@ -157,7 +157,7 @@ sudo -u postgres psql
 ```
 دستورات SQL زیر را وارد نمایید:
 ```sql
-CREATE USER mana_user WITH ENCRYPTED PASSWORD 'ManaSecurePass_2026!';
+CREATE USER mana_user WITH ENCRYPTED PASSWORD 'REPLACE_WITH_STRONG_RANDOM_PASSWORD';
 CREATE DATABASE mana_db OWNER mana_user ENCODING 'UTF8';
 GRANT ALL PRIVILEGES ON DATABASE mana_db TO mana_user;
 \c mana_db
@@ -240,7 +240,7 @@ PORT=3000
 NODE_ENV=production
 
 # آدرس اتصال به پایگاه‌داده PostgreSQL
-DATABASE_URL=postgresql://mana_user:ManaSecurePass_2026!@localhost:5432/mana_db
+DATABASE_URL=postgresql://mana_user:REPLACE_WITH_STRONG_RANDOM_PASSWORD@localhost:5432/mana_db
 
 # توکن احراز هویت پشتیبان و ربات‌ها (اختیاری)
 BACKUP_ACCESS_TOKEN=your_secure_random_token_here

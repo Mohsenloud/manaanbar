@@ -4,6 +4,7 @@ import { getCurrentJalaliDate, getCurrentJalaliTime, toEnglishDigits, toPersianD
 import {
   loginWithServer,
   fetchAuthBootstrap,
+  setupInitialAdmin,
   requestAdminTelegramRecovery,
   confirmAdminTelegramRecovery,
 } from '../utils/authClient';
@@ -69,7 +70,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const shieldTapCountRef = useRef(0);
   const shieldTapResetTimerRef = useRef<number | null>(null);
 
-  // Check recovery availability from server bootstrap
+  // First-Run Initial Admin Setup State
+  const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
+  const [setupUsername, setSetupUsername] = useState('admin');
+  const [setupFullName, setSetupFullName] = useState('مدیر ارشد سیستم');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
+
+  // Check recovery availability & initial setup status from server bootstrap
   useEffect(() => {
     let active = true;
     fetchAuthBootstrap().then((boot) => {
@@ -77,6 +85,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       const enabled = Boolean(boot.telegramRecoveryEnabled);
       setTelegramRecoveryEnabled(enabled);
       setRecoveryTab(enabled ? 'telegram' : 'vps');
+      setNeedsInitialSetup(Boolean(boot.needsInitialSetup));
     });
     return () => {
       active = false;
@@ -150,6 +159,55 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     // Server unreachable: do not authenticate against client-side cached password fields
     setErrorMessage('ارتباط با سرور برقرار نیست. لطفاً اتصال شبکه و وضعیت سرور را بررسی کنید.');
     setIsLoading(false);
+  };
+
+  const handleInitialSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+
+    const cleanUser = setupUsername.trim().toLowerCase();
+    const cleanPass = setupPassword.trim();
+    const cleanConfirm = setupConfirmPassword.trim();
+
+    if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
+      setErrorMessage('نام کاربری مدیر باید بین ۳ تا ۳۲ کاراکتر و شامل حروف انگلیسی، عدد یا . _ - باشد.');
+      return;
+    }
+
+    const weakPasswords = new Set([
+      '1234', '12345', '123456', '0000', '1111', '111111', '000000',
+      '1234567', '12345678', 'abcdef', 'password', 'admin', 'admin123',
+    ]);
+    if (cleanPass.length < 8 || weakPasswords.has(toEnglishDigits(cleanPass).toLowerCase())) {
+      setErrorMessage('رمز عبور مدیر باید حداقل ۸ کاراکتر باشد و از رمزهای ساده یا پیش‌فرض استفاده نشود.');
+      return;
+    }
+
+    if (cleanPass !== cleanConfirm) {
+      setErrorMessage('رمز عبور و تکرار آن یکسان نیستند.');
+      return;
+    }
+
+    setIsLoading(true);
+    const res = await setupInitialAdmin({
+      username: cleanUser,
+      fullName: setupFullName.trim() || 'مدیر ارشد سیستم',
+      password: cleanPass,
+    });
+    setIsLoading(false);
+
+    if (res.success && res.user) {
+      setNeedsInitialSetup(false);
+      onLoginSuccess(res.user);
+      return;
+    }
+
+    if (res.message?.includes('قبلاً راه‌اندازی شده')) {
+      setNeedsInitialSetup(false);
+    }
+    setErrorMessage(res.message || 'راه‌اندازی اولیه حساب مدیر با خطا مواجه شد.');
   };
 
   const openRecoveryModal = useCallback(() => {
@@ -343,9 +401,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <ShieldCheck className="w-6 h-6 text-emerald-200" />
               </div>
               <div>
-                <h1 className="text-lg sm:text-xl font-black tracking-tight">ورود به سیستم فروش</h1>
+                <h1 className="text-lg sm:text-xl font-black tracking-tight">
+                  {needsInitialSetup ? 'راه‌اندازی اولیه مدیر سیستم' : 'ورود به سیستم فروش'}
+                </h1>
                 <p className="text-emerald-100 text-xs mt-0.5">
-                  جهت دسترسی، نام کاربری و رمز عبور خود را وارد کنید
+                  {needsInitialSetup
+                    ? 'برای اولین استفاده، یک رمز عبور قوی برای حساب مدیر تعریف کنید'
+                    : 'جهت دسترسی، نام کاربری و رمز عبور خود را وارد کنید'}
                 </p>
               </div>
             </div>
@@ -377,76 +439,165 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleLogin} className="space-y-4">
-              {/* Username Input */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="login-username">
-                  نام کاربری (لاتین)
-                </label>
-                <div className="relative">
+            {needsInitialSetup ? (
+              <form onSubmit={handleInitialSetup} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="setup-username">
+                    نام کاربری مدیر (لاتین)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      id="setup-username"
+                      value={setupUsername}
+                      onChange={(e) => setSetupUsername(e.target.value)}
+                      autoComplete="username"
+                      dir="ltr"
+                      className="w-full pl-3 pr-10 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 font-mono text-slate-800 dark:text-slate-100"
+                    />
+                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="setup-fullname">
+                    نام نمایشی مدیر
+                  </label>
                   <input
                     type="text"
-                    id="login-username"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="مثال: admin یا cashier1"
-                    autoFocus
-                    autoComplete="username"
-                    dir="ltr"
-                    className="w-full pl-3 pr-10 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+                    id="setup-fullname"
+                    value={setupFullName}
+                    onChange={(e) => setSetupFullName(e.target.value)}
+                    placeholder="مدیر ارشد سیستم"
+                    className="w-full px-3.5 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-slate-800 dark:text-slate-100"
                   />
-                  <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
                 </div>
-              </div>
 
-              {/* Password Input */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="login-password">
-                  رمز عبور
-                </label>
-                <div className="relative">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="setup-password">
+                    رمز عبور جدید (حداقل ۸ کاراکتر)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      id="setup-password"
+                      value={setupPassword}
+                      onChange={(e) => setSetupPassword(e.target.value)}
+                      placeholder="یک رمز عبور قوی وارد کنید"
+                      autoComplete="new-password"
+                      dir="ltr"
+                      className="w-full pl-10 pr-10 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 font-mono text-slate-800 dark:text-slate-100"
+                    />
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute left-3 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-1 rounded-md"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="setup-confirm-password">
+                    تکرار رمز عبور
+                  </label>
                   <input
                     type={showPassword ? 'text' : 'password'}
-                    id="login-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="رمز ورود خود را وارد نمایید"
-                    autoComplete="current-password"
+                    id="setup-confirm-password"
+                    value={setupConfirmPassword}
+                    onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                    placeholder="تکرار رمز عبور"
+                    autoComplete="new-password"
                     dir="ltr"
-                    className="w-full pl-10 pr-10 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+                    className="w-full px-3.5 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 font-mono text-slate-800 dark:text-slate-100"
                   />
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                </div>
+
+                <div className="pt-2">
                   <button
-                    type="button"
-                    id="login-toggle-show-password"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute left-3 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-1 rounded-md"
-                    title={showPassword ? 'مخفی کردن رمز' : 'نمایش رمز'}
+                    type="submit"
+                    disabled={isLoading}
+                    className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white py-3 px-4 rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{isLoading ? 'در حال ثبت...' : 'ایجاد حساب مدیر و ورود'}</span>
                   </button>
                 </div>
-              </div>
+              </form>
+            ) : (
+              <form onSubmit={handleLogin} className="space-y-4">
+                {/* Username Input */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="login-username">
+                    نام کاربری (لاتین)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      id="login-username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="مثال: admin یا cashier1"
+                      autoFocus
+                      autoComplete="username"
+                      dir="ltr"
+                      className="w-full pl-3 pr-10 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+                    />
+                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                  </div>
+                </div>
 
-              {/* Submit Button */}
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  id="login-submit-button"
-                  disabled={isLoading || lockoutSeconds > 0}
-                  className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white py-3 px-4 rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:bg-slate-500 disabled:cursor-not-allowed"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>
-                    {lockoutSeconds > 0
-                      ? `لطفاً ${toPersianDigits(lockoutSeconds)} ثانیه دیگر صبر کنید...`
-                      : isLoading
-                      ? 'در حال بررسی اطلاعات...'
-                      : 'ورود به برنامه'}
-                  </span>
-                </button>
-              </div>
-            </form>
+                {/* Password Input */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="login-password">
+                    رمز عبور
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      id="login-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="رمز ورود خود را وارد نمایید"
+                      autoComplete="current-password"
+                      dir="ltr"
+                      className="w-full pl-10 pr-10 py-3 rounded-xl text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:bg-white dark:focus:bg-slate-900 transition-all font-mono text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+                    />
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute right-3.5 top-3.5 pointer-events-none" />
+                    <button
+                      type="button"
+                      id="login-toggle-show-password"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute left-3 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-1 rounded-md"
+                      title={showPassword ? 'مخفی کردن رمز' : 'نمایش رمز'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Submit Button */}
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    id="login-submit-button"
+                    disabled={isLoading || lockoutSeconds > 0}
+                    className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white py-3 px-4 rounded-xl text-xs sm:text-sm font-bold shadow-lg shadow-emerald-600/20 transition-all cursor-pointer disabled:opacity-50 disabled:bg-slate-500 disabled:cursor-not-allowed"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    <span>
+                      {lockoutSeconds > 0
+                        ? `لطفاً ${toPersianDigits(lockoutSeconds)} ثانیه دیگر صبر کنید...`
+                        : isLoading
+                        ? 'در حال بررسی اطلاعات...'
+                        : 'ورود به برنامه'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       </main>

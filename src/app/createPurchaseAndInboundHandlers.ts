@@ -133,15 +133,19 @@ export function createPurchaseAndInboundHandlers(ctx: any) {
         if (!existingProd) return;
         const nextName = String(up.name || '').trim() || existingProd.name;
         const nextCategory = normalizeCategoryName(up.category) || existingProd.category || 'عمومی';
-        if (nextName !== existingProd.name || categoryKey(nextCategory) !== categoryKey(existingProd.category || 'عمومی')) {
-          StorageService.prepareProductUpsert(draftState, {
+        StorageService.prepareProductUpsert(
+          draftState,
+          {
             ...existingProd,
+            ...up,
+            id: existingProd.id,
             name: nextName,
             category: nextCategory,
             updatedAt: getCurrentJalaliDate(),
-          });
-          productsModified = true;
-        }
+          },
+          'ویرایش مشخصات کالا از فاکتور خرید'
+        );
+        productsModified = true;
       });
     }
 

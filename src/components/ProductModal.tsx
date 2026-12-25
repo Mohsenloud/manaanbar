@@ -34,6 +34,9 @@ export interface ProductModalProps {
   onOpenVariantManager: () => void;
   onUpdateProduct: (updated: Product) => void;
   onToggleHasVariants: (enabled: boolean) => void;
+  zIndexClassName?: string;
+  showCategoryManagerButton?: boolean;
+  showVariantManagerButton?: boolean;
 }
 
 export const ProductModal: React.FC<ProductModalProps> = ({
@@ -48,6 +51,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   onOpenVariantManager,
   onUpdateProduct,
   onToggleHasVariants,
+  zIndexClassName = 'z-50',
+  showCategoryManagerButton = true,
+  showVariantManagerButton = true,
 }) => {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const isEditing = Boolean(product.id);
@@ -123,9 +129,9 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         if (isCategoryDropdownOpen) {
           setIsCategoryDropdownOpen(false);
-          e.stopPropagation();
         } else {
           onClose();
         }
@@ -136,7 +142,14 @@ export const ProductModal: React.FC<ProductModalProps> = ({
   }, [isCategoryDropdownOpen, onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs transition-all">
+    <div
+      className={`fixed inset-0 ${zIndexClassName} flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs transition-all`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div
         className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
         role="dialog"
@@ -316,18 +329,20 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </div>
 
                   {/* Dedicated Category Manager Button aligned beside input */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCategoryDropdownOpen(false);
-                      onOpenCategoryManager();
-                    }}
-                    className="h-10 px-3 shrink-0 flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                    title="مدیریت و ویرایش دسته‌بندی‌ها"
-                  >
-                    <FolderTree className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden xs:inline">دسته‌ها</span>
-                  </button>
+                  {showCategoryManagerButton && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCategoryDropdownOpen(false);
+                        onOpenCategoryManager();
+                      }}
+                      className="h-10 px-3 shrink-0 flex items-center gap-1.5 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                      title="مدیریت و ویرایش دسته‌بندی‌ها"
+                    >
+                      <FolderTree className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden xs:inline">دسته‌ها</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Searchable Dropdown Menu */}
@@ -604,7 +619,7 @@ export const ProductModal: React.FC<ProductModalProps> = ({
                   </div>
                 </div>
 
-                {product.hasVariants && (
+                {product.hasVariants && showVariantManagerButton && (
                   <div className="flex items-center justify-between sm:justify-end gap-2">
                     <span className="text-[11px] font-bold text-purple-800 dark:text-purple-300">
                       {toPersianDigits((product.variants || []).length)} تنوع ثبت‌شده

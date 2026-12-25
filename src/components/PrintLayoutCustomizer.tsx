@@ -6,6 +6,7 @@ import { getPrintLayoutCssVariables } from '../utils/printLayoutHelper';
 import { printElementInNewWindow, exportElementToPdf } from '../utils/pdfHelper';
 import { broadcastLivePreview } from '../utils/livePreviewSync';
 import { StorageService } from '../utils/storage';
+import { optimizeLogoDataUrl } from '../utils/imageOptimize';
 import { 
   Type, 
   Table, 
@@ -679,9 +680,10 @@ export const PrintLayoutCustomizer: React.FC<PrintLayoutCustomizerProps> = ({
     }
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        update('customLogoUrl', reader.result);
+        const optimized = await optimizeLogoDataUrl(reader.result);
+        update('customLogoUrl', optimized);
       }
     };
     reader.readAsDataURL(file);

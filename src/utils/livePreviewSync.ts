@@ -67,7 +67,34 @@ export function broadcastLivePreview(data: LivePreviewSyncData): void {
       channel.postMessage(payload);
     }
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      const compactConfig =
+        payload.config?.customLogoUrl && payload.config.customLogoUrl.startsWith('data:image/') && payload.config.customLogoUrl.length > 2048
+          ? { ...payload.config, customLogoUrl: '' }
+          : payload.config;
+      const compactSettings = payload.settings
+        ? {
+            ...payload.settings,
+            logo:
+              payload.settings.logo && payload.settings.logo.startsWith('data:image/') && payload.settings.logo.length > 2048
+                ? ''
+                : payload.settings.logo,
+            printLayout: payload.settings.printLayout
+              ? {
+                  ...payload.settings.printLayout,
+                  customLogoUrl:
+                    payload.settings.printLayout.customLogoUrl &&
+                    payload.settings.printLayout.customLogoUrl.startsWith('data:image/') &&
+                    payload.settings.printLayout.customLogoUrl.length > 2048
+                      ? ''
+                      : payload.settings.printLayout.customLogoUrl,
+                }
+              : payload.settings.printLayout,
+          }
+        : payload.settings;
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ...payload, config: compactConfig, settings: compactSettings })
+      );
     }
   } catch (err) {
     console.warn('Failed to broadcast live preview data:', err);

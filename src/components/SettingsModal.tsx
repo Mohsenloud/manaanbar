@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StoreSettings } from '../types';
 import { StorageService } from '../utils/storage';
+import { optimizeLogoDataUrl } from '../utils/imageOptimize';
 import {
   Settings as SettingsIcon,
   X,
@@ -186,14 +187,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     setLogoError('');
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       if (typeof reader.result === 'string') {
-        const dataUrl = reader.result;
+        const optimized = await optimizeLogoDataUrl(reader.result);
         setFormData((prev) => ({
           ...prev,
-          logo: dataUrl,
+          logo: optimized,
           printLayout: prev.printLayout
-            ? { ...prev.printLayout, customLogoUrl: dataUrl }
+            ? { ...prev.printLayout, customLogoUrl: optimized }
             : prev.printLayout,
         }));
       }

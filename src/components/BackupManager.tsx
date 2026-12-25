@@ -126,6 +126,8 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
     cleanedTombstones: number;
     trimmedLogs: number;
     ensuredBarcodes: number;
+    logoOptimized?: boolean;
+    removedLegacyKeysCount?: number;
     sizeBeforeKB: string;
     sizeAfterKB: string;
   } | null>(null);
@@ -725,6 +727,8 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
         cleanedTombstones: res.cleanedTombstones,
         trimmedLogs: res.trimmedLogs,
         ensuredBarcodes: res.ensuredBarcodes,
+        logoOptimized: res.logoOptimized,
+        removedLegacyKeysCount: res.removedLegacyKeysCount,
         sizeBeforeKB: res.sizeBeforeKB,
         sizeAfterKB: res.sizeAfterKB,
       });
@@ -1961,7 +1965,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                     بهینه‌سازی و یکپارچه‌سازی هوشمند پایگاه‌داده (Database Optimizer)
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                    پاکسازی خودکار حواله‌های خروج یتیم، حذف شناسه‌های حذفی (Tombstones) تکراری یا منقضی، تکمیل خودکار کد و بارکد کالاها، و فشرده‌سازی حافظه محلی و سرور بدون حذف هیچ‌گونه سند یا فاکتور فعال.
+                    فشرده‌سازی داده‌های حافظه محلی با الگوریتم LZ، بهینه‌سازی خودکار تصویر لوگو، حذف کلیدها و کپی‌های تکراری (حواله‌های خروج و تنظیمات چاپ)، پاکسازی حواله‌های یتیم و شناسه‌های حذفی منقضی بدون حذف هیچ‌گونه سند فعال.
                   </p>
                 </div>
               </div>
@@ -1983,7 +1987,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                   <span>گزارش آخرین بهینه‌سازی انجام‌شده:</span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1">
                   <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-indigo-100 dark:border-indigo-900/50">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block">حواله‌های یتیم پاک‌شده</span>
                     <span className="font-black text-slate-800 dark:text-slate-100">{toPersianDigits(optimizeReport.cleanedOrphanSlips)} مورد</span>
@@ -1995,6 +1999,13 @@ export const BackupManager: React.FC<BackupManagerProps> = ({
                   <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-indigo-100 dark:border-indigo-900/50">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block">لاگ‌های قدیمی فشرده‌شده</span>
                     <span className="font-black text-slate-800 dark:text-slate-100">{toPersianDigits(optimizeReport.trimmedLogs)} رویداد</span>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-indigo-100 dark:border-indigo-900/50">
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 block">کلید تکراری / لوگو</span>
+                    <span className="font-black text-slate-800 dark:text-slate-100">
+                      {toPersianDigits(optimizeReport.removedLegacyKeysCount || 0)} کلید
+                      {optimizeReport.logoOptimized ? ' + لوگو' : ''}
+                    </span>
                   </div>
                   <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-indigo-100 dark:border-indigo-900/50">
                     <span className="text-[10px] text-slate-500 dark:text-slate-400 block">حجم حافظه (قبل ← بعد)</span>

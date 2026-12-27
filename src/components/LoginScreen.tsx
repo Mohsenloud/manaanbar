@@ -422,7 +422,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const displayStoreName = settings?.appName || settings?.storeName || 'مافی';
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-900 via-slate-800 to-teal-950 flex flex-col justify-between items-center p-4 sm:p-6 text-right selection:bg-emerald-500 selection:text-white relative overflow-hidden">
+    <div className="min-h-screen w-full bg-gradient-to-br from-slate-900 via-slate-800 to-teal-950 flex flex-col justify-between items-center p-4 sm:p-6 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] text-right selection:bg-emerald-500 selection:text-white relative overflow-hidden">
       {/* Decorative background lights */}
       <div className="absolute -top-40 -right-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />

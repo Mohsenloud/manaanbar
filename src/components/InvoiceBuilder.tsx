@@ -2205,7 +2205,7 @@ export const InvoiceBuilder: React.FC<InvoiceBuilderProps> = ({
         className="lg:hidden max-w-xl mx-auto w-full flex flex-col bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm overflow-hidden min-h-[calc(100dvh-5rem)] flex-1"
       >
         {/* ================= 1. TOP HEADER (TWO ROWS ON MOBILE) ================= */}
-        <div className="border-b border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 sticky top-0 z-20 shrink-0 shadow-2xs">
+        <div className="border-b border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 sticky top-0 z-20 pt-[env(safe-area-inset-top,0px)] shrink-0 shadow-2xs">
           {/* Row 1: Back Button, Hamburger, Title, Invoice # & Type Switcher */}
           <div className="flex items-center justify-between px-3 pt-2.5 pb-2 border-b border-slate-100/80">
             {/* Title & Document Identity */}

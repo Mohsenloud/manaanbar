@@ -1004,7 +1004,7 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 pb-16 font-['Vazirmatn'] selection:bg-emerald-500 selection:text-white" dir="rtl">
       {/* Top Header Bar */}
-      <header className="no-print bg-slate-900 dark:bg-slate-800 text-white sticky top-0 z-40 shadow-lg border-b border-slate-800">
+      <header className="no-print bg-slate-900 dark:bg-slate-800 text-white sticky top-0 z-40 pt-[env(safe-area-inset-top,0px)] shadow-lg border-b border-slate-800">
         <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3">
           {/* Brand & Store Name */}
           <div className="flex items-center gap-2.5 min-w-0">
@@ -2899,7 +2899,7 @@ export const PublicWebInvoiceView: React.FC<PublicWebInvoiceViewProps> = ({ toke
       </main>
 
       {/* Floating Bottom Quick Action for Mobile Devices */}
-      <div className="no-print sm:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700/80 p-2.5 flex items-center justify-around gap-2 shadow-lg">
+      <div className="no-print sm:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700/80 px-2.5 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom,0px))] flex items-center justify-around gap-2 shadow-lg">
         {storePhone && (
           <a
             href={`tel:${cleanPhone}`}

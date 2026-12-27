@@ -230,7 +230,7 @@ export const Header: React.FC<HeaderProps> = ({
   }, [isUserMenuOpen, isStatusMenuOpen]);
 
   return (
-    <header className={`no-print bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs transition-colors duration-200 ${activeTab === 'new-invoice' ? 'hidden lg:block' : ''}`}>
+    <header className={`no-print bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 pt-[env(safe-area-inset-top,0px)] shadow-xs transition-colors duration-200 ${activeTab === 'new-invoice' ? 'hidden lg:block' : ''}`}>
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16 gap-2 sm:gap-3">
           {/* Right Section: Hamburger Button + Logo & Store Info */}

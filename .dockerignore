@@ -26,3 +26,6 @@ docker-compose.yml
 Dockerfile
 .dockerignore
 .github
+android
+README-ANDROID.md
+capacitor.config.ts

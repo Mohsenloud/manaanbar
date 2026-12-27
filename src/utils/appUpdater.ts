@@ -1,3 +1,5 @@
+import { isNativeApp, resolveApiUrl } from './nativeAndroid';
+
 /**
  * ابزار کمکی بررسی نسخه و بروزرسانی هوشمند برنامه و پاکسازی کش مرورگر
  * App Update Checker & Browser Cache Buster Utility
@@ -84,7 +86,7 @@ async function checkServerHealth(timeoutMs = 4500): Promise<boolean> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`/api/health?_t=${Date.now()}`, {
+    const res = await fetch(resolveApiUrl(`/api/health?_t=${Date.now()}`), {
       method: 'GET',
       cache: 'no-store',
       headers: {
@@ -107,11 +109,12 @@ async function checkServerHealth(timeoutMs = 4500): Promise<boolean> {
 export async function checkForAppUpdate(): Promise<AppUpdateCheckResult> {
   const currentAssets = getCurrentDocumentAssets();
 
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined' || isNativeApp()) {
+    const reachable = typeof window === 'undefined' ? true : await checkServerHealth();
     return {
-      status: 'up_to_date',
+      status: reachable ? 'up_to_date' : 'offline',
       hasUpdate: false,
-      serverReachable: true,
+      serverReachable: reachable,
       currentAssets,
       latestAssets: currentAssets,
       message: 'نسخه برنامه به‌روز است.',

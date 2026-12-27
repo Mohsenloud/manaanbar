@@ -1,4 +1,5 @@
 import { AppUser } from '../types';
+import { isAppApiUrl, resolveApiUrl } from './nativeAndroid';
 
 const LEGACY_AUTH_TOKEN_KEY = 'factor_app_auth_token_v1';
 export const AUTH_EXPIRED_EVENT = 'factor-auth-expired';
@@ -67,20 +68,23 @@ export async function waitForSessionReady(): Promise<boolean> {
  * and dispatches AUTH_EXPIRED_EVENT when a protected endpoint returns HTTP 401.
  */
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const urlStr =
+  const rawUrlStr =
     typeof input === 'string'
       ? input
       : input instanceof URL
       ? input.toString()
       : input.url;
 
-  const isSameOriginApi =
-    urlStr.startsWith('/api/') ||
-    (typeof window !== 'undefined' && urlStr.startsWith(`${window.location.origin}/api/`));
+  const isSameOriginApi = isAppApiUrl(rawUrlStr);
 
   if (!isSameOriginApi) {
     return globalThis.fetch(input, init);
   }
+
+  const resolvedUrl =
+    typeof input === 'string' && rawUrlStr.startsWith('/api')
+      ? resolveApiUrl(rawUrlStr)
+      : input;
 
   const requestToken = getAuthToken();
   const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
@@ -91,11 +95,13 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     headers.set('X-Requested-With', 'XMLHttpRequest');
   }
 
-  const response = await globalThis.fetch(input, {
+  const response = await globalThis.fetch(resolvedUrl, {
     ...init,
     credentials: init?.credentials ?? 'same-origin',
     headers,
   });
+
+  const urlStr = typeof resolvedUrl === 'string' ? resolvedUrl : rawUrlStr;
 
   if (response.status === 401) {
     const isPublicOrAuthEndpoint =
@@ -465,7 +471,7 @@ export async function logoutFromServer(): Promise<void> {
       if (outgoingToken) {
         headers['Authorization'] = `Bearer ${outgoingToken}`;
       }
-      await globalThis.fetch('/api/auth/logout', {
+      await globalThis.fetch(resolveApiUrl('/api/auth/logout'), {
         method: 'POST',
         credentials: 'same-origin',
         cache: 'no-store',

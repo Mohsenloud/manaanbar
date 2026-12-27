@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { StoreSettings, AppUser } from '../types';
+import { resolveApiUrl } from '../utils/nativeAndroid';
 import { StorageService, ROLE_LABELS } from '../utils/storage';
 import { getCurrentJalaliDate, getCurrentJalaliTime } from '../utils/jalali';
 import { isTabPermitted, getRoleBadgeConfig } from '../utils/permissions';
@@ -108,7 +109,7 @@ export const Header: React.FC<HeaderProps> = ({
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 5000);
-      const res = await fetch(`/api/health?_t=${Date.now()}`, {
+      const res = await fetch(resolveApiUrl(`/api/health?_t=${Date.now()}`), {
         method: 'GET',
         cache: 'no-store',
         signal: controller.signal,

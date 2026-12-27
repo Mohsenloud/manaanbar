@@ -28,8 +28,15 @@ import {
   Copy,
   Check,
   RefreshCw,
+  Server,
 } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
+import {
+  getApiBaseUrl,
+  isNativeApp,
+  setApiBaseUrl,
+  testServerConnection,
+} from '../utils/nativeAndroid';
 
 interface LoginScreenProps {
   settings: StoreSettings;
@@ -77,8 +84,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [setupPassword, setSetupPassword] = useState('');
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
 
+  // Native Android Server URL Configuration State (hidden on web/PWA)
+  const isNative = isNativeApp();
+  const [serverUrl, setServerUrl] = useState(() => (isNative ? getApiBaseUrl() : ''));
+  const [isServerModalOpen, setIsServerModalOpen] = useState(false);
+  const [serverUrlDraft, setServerUrlDraft] = useState('');
+  const [serverTestLoading, setServerTestLoading] = useState(false);
+  const [serverTestStatus, setServerTestStatus] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const refreshBootstrap = useCallback(() => {
+    fetchAuthBootstrap().then((boot) => {
+      if (!boot) return;
+      const enabled = Boolean(boot.telegramRecoveryEnabled);
+      setTelegramRecoveryEnabled(enabled);
+      setRecoveryTab(enabled ? 'telegram' : 'vps');
+      setNeedsInitialSetup(Boolean(boot.needsInitialSetup));
+    });
+  }, []);
+
   // Check recovery availability & initial setup status from server bootstrap
   useEffect(() => {
+    if (isNative && !getApiBaseUrl()) return;
     let active = true;
     fetchAuthBootstrap().then((boot) => {
       if (!active || !boot) return;
@@ -90,7 +116,41 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [isNative, serverUrl]);
+
+  const openServerModal = () => {
+    setServerUrlDraft(getApiBaseUrl());
+    setServerTestStatus(null);
+    setIsServerModalOpen(true);
+  };
+
+  const handleTestServerUrl = async () => {
+    if (serverTestLoading) return;
+    setServerTestLoading(true);
+    setServerTestStatus(null);
+    const res = await testServerConnection(serverUrlDraft);
+    setServerTestLoading(false);
+    setServerTestStatus({ ok: res.ok, message: res.message });
+    if (res.ok && res.normalized) {
+      setServerUrlDraft(res.normalized);
+    }
+  };
+
+  const handleSaveServerUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = setApiBaseUrl(serverUrlDraft);
+    if (!res.valid) {
+      setServerTestStatus({ ok: false, message: res.error || 'آدرس سرور نامعتبر است.' });
+      return;
+    }
+    setServerUrl(res.normalized);
+    setErrorMessage('');
+    setSuccessMessage(res.normalized ? 'آدرس سرور با موفقیت ذخیره شد.' : 'آدرس سرور پاک شد.');
+    setIsServerModalOpen(false);
+    if (res.normalized) {
+      refreshBootstrap();
+    }
+  };
 
   // Update clock every 10 seconds
   useEffect(() => {
@@ -422,6 +482,29 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
           {/* Form Content */}
           <div className="p-6 sm:p-8 space-y-5">
+            {isNative && (
+              <div className="p-3 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-2xl flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Server className={`w-4 h-4 shrink-0 ${serverUrl ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'}`} />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      {serverUrl ? 'سرور متصل شده' : 'آدرس سرور تنظیم نشده است'}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate" dir="ltr">
+                      {serverUrl || 'برای اتصال، آدرس سرور را وارد کنید'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={openServerModal}
+                  className="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  {serverUrl ? 'تغییر سرور' : 'تنظیم سرور'}
+                </button>
+              </div>
+            )}
+
             {successMessage && (
               <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-2xl text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -833,6 +916,95 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Native Android Server URL Configuration Modal */}
+      {isNative && isServerModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/75 dark:bg-black/80 backdrop-blur-xs"
+          onClick={() => !serverTestLoading && setIsServerModalOpen(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-slate-900 dark:bg-slate-950 px-5 py-4 text-white flex items-center justify-between border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center">
+                  <Server className="w-4 h-4 text-emerald-300" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-black">تنظیم آدرس سرور</h2>
+                  <p className="text-[11px] text-slate-300">اتصال نسخه اندروید به سرور اصلی برنامه</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsServerModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveServerUrl} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5" htmlFor="native-server-url-input">
+                  آدرس کامل سرور (HTTPS)
+                </label>
+                <input
+                  id="native-server-url-input"
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  value={serverUrlDraft}
+                  onChange={(e) => setServerUrlDraft(e.target.value)}
+                  placeholder="https://invoice.example.com"
+                  dir="ltr"
+                  className="w-full px-3.5 py-3 rounded-xl text-xs font-mono bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  آدرس دامنه اصلی سروری که سامانه روی آن نصب است را بدون <code>/api</code> وارد کنید.
+                </p>
+              </div>
+
+              {serverTestStatus && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                    serverTestStatus.ok
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {serverTestStatus.ok ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{serverTestStatus.message}</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleTestServerUrl}
+                  disabled={serverTestLoading || !serverUrlDraft.trim()}
+                  className="flex-1 py-2.5 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {serverTestLoading ? 'در حال تست...' : 'تست اتصال'}
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  ذخیره آدرس
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -30,6 +30,7 @@ import {
   testTelegramMessage,
   testAiConnection,
   getAiVoiceStatus,
+  downloadTinyAsrModels,
   processVoiceDirectly,
   setTelegramWebhook,
   deleteTelegramWebhook,
@@ -481,6 +482,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   // Print & PDF Layout Customization sub-tab
   const [templatesSubTab, setTemplatesSubTab] = useState<'dimensions' | 'templates' | 'quality'>('dimensions');
+
+  const [isDownloadingTinyAsr, setIsDownloadingTinyAsr] = useState(false);
+  const [tinyAsrNotice, setTinyAsrNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const handleDownloadTinyAsrModels = async () => {
+    if (isDownloadingTinyAsr) return;
+    setIsDownloadingTinyAsr(true);
+    setTinyAsrNotice(null);
+    try {
+      const res = await downloadTinyAsrModels();
+      if (res?.success) {
+        setTinyAsrNotice({
+          type: 'success',
+          message: res.message || 'مدل‌های TinyASR با موفقیت دانلود و آماده شدند.',
+        });
+      } else {
+        setTinyAsrNotice({
+          type: 'error',
+          message: res?.error || 'خطا در دانلود مدل‌های TinyASR.',
+        });
+      }
+      await fetchAiStatus();
+    } finally {
+      setIsDownloadingTinyAsr(false);
+    }
+  };
 
   const fetchAiStatus = async () => {
     setIsLoadingAiStatus(true);
@@ -1403,6 +1430,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     currentUser,
     customers,
     fetchAiStatus,
+    handleDownloadTinyAsrModels,
+    isDownloadingTinyAsr,
+    tinyAsrNotice,
     filteredAdminInvoices,
     filteredShareLinks,
     formData,

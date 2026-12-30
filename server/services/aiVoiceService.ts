@@ -5,6 +5,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { assertSafeOutboundUrlResolved } from '../utils/netAndDates';
+import { getTinyAsrStatus, transcribeAudioWithTinyAsr } from './tinyAsrService';
 
 const execFileAsync = promisify(execFile);
 
@@ -704,6 +705,37 @@ export async function processVoiceWithAI(
   let parsed: any = null;
   let engineUsed = '';
   let transcriptionModel: string | undefined;
+
+  const sttEngine = String(settings?.aiTranscriptionEngine || 'gemini').toLowerCase();
+  const tinyAsrLang = settings?.aiTinyAsrLang === 'en' ? 'en' : 'fa';
+  const tinyAsrBeam = Number(settings?.aiTinyAsrBeam || 4);
+
+  // Optional Stage 1 via local Telegram TinyASR (en-fa.tzf) on VPS / Docker
+  if (
+    options.audioBuffer &&
+    options.audioBuffer.length > 0 &&
+    !transcript &&
+    (sttEngine === 'tinyasr' || sttEngine === 'auto')
+  ) {
+    try {
+      const tinyStatus = await getTinyAsrStatus();
+      if (tinyStatus.ready) {
+        const tinyRes = await transcribeAudioWithTinyAsr(
+          options.audioBuffer,
+          options.mimeType || 'audio/ogg',
+          { lang: tinyAsrLang, beam: tinyAsrBeam }
+        );
+        if (tinyRes.transcript) {
+          transcript = tinyRes.transcript;
+          transcriptionModel = tinyRes.modelUsed;
+        }
+      } else if (sttEngine === 'tinyasr') {
+        console.warn('[AI Voice] TinyASR selected but not ready on server; falling back to provider STT.');
+      }
+    } catch (tinyErr: any) {
+      console.warn('[AI Voice] TinyASR transcription failed, falling back to provider STT:', tinyErr?.message || tinyErr);
+    }
+  }
 
   if (provider === 'gemini') {
     if (!apiKey) {

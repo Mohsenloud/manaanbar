@@ -2314,11 +2314,29 @@ export interface AiVoiceRunLogEntry {
   error?: string;
 }
 
+export interface TinyAsrStatus {
+  binaryFound: boolean;
+  binaryPath: string;
+  ffmpegFound: boolean;
+  modelDir: string;
+  modelPath: string;
+  modelExists: boolean;
+  modelSizeBytes: number;
+  vadPath: string;
+  vadExists: boolean;
+  vadSizeBytes: number;
+  ready: boolean;
+  isDownloading: boolean;
+  lastDownloadError: string;
+}
+
 export interface AiVoiceSystemStatus {
   success: boolean;
   provider?: string;
   effectiveModel?: string;
+  transcriptionEngine?: string;
   transcriptionModel?: string;
+  tinyAsr?: TinyAsrStatus;
   hasServerGeminiKey?: boolean;
   hasSettingsKey?: boolean;
   isAiReady?: boolean;
@@ -2338,6 +2356,28 @@ export async function getAiVoiceStatus(): Promise<AiVoiceSystemStatus> {
     return await res.json();
   } catch (err: any) {
     return { success: false, error: err?.message || 'خطا در دریافت وضعیت هوش مصنوعی' };
+  }
+}
+
+/**
+ * Trigger safe server-side download & decompression of Telegram TinyASR en-fa.tzf and silero_vad.onnx
+ */
+export async function downloadTinyAsrModels(): Promise<{
+  success: boolean;
+  tinyAsr?: TinyAsrStatus | null;
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const res = await apiFetch('/api/ai/tinyasr/download-models', {
+      method: 'POST',
+    });
+    return await res.json();
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'خطا در ارسال درخواست دانلود مدل‌های TinyASR',
+    };
   }
 }
 

@@ -476,6 +476,9 @@ export interface StoreSettings {
   aiApiKeyConfigured?: boolean; // نشانگر آماده بودن کلید هوش مصنوعی در سرور
   aiModel?: string; // مدل هوش مصنوعی (پیش‌فرض جمینای: gemini-4-hydrogen)
   aiBaseUrl?: string; // آدرس سفارشی سرور هوش مصنوعی برای داکر / لوکال / ارائه‌دهنده‌های ایرانی
+  aiTranscriptionEngine?: 'gemini' | 'tinyasr' | 'auto' | 'whisper'; // موتور تبدیل گفتار به متن (TinyASR محلی روی VPS یا پیش‌فرض API)
+  aiTinyAsrLang?: 'fa' | 'en'; // زبان پیش‌فرض مدل en-fa.tzf در TinyASR
+  aiTinyAsrBeam?: number; // دقت جستجوی پرتو (Beam Width) در TinyASR (پیش‌فرض ۴)
   aiProfiles?: SavedAiProfile[]; // پروفایل‌های ذخیره‌شده هوش مصنوعی (کلید + آدرس سرور + مدل) برای انتخاب سریع
   activeAiProfileId?: string; // شناسه پروفایل انتخاب‌شده فعلی
   aiVoiceInboundEnabled?: boolean; // فعال بودن پردازش پیام‌های صوتی تلگرام و ثبت حواله ورود

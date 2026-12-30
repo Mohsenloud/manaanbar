@@ -48,6 +48,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_TINYASR: ${INSTALL_TINYASR:-true}
     container_name: mana_factor_app
     restart: unless-stopped
     stop_grace_period: 10s
@@ -95,6 +97,8 @@ services:
       - HTTPS_PROXY=${HTTPS_PROXY:-}
       - HTTP_PROXY=${HTTP_PROXY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - TINYASR_MODEL_DIR=/app/data/models/tinyasr
+      - TINYASR_BIN_PATH=/usr/local/bin/tinyasr-cli
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
       interval: 20s

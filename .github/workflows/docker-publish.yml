@@ -47,5 +47,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            INSTALL_TINYASR=true
           cache-from: type=gha
           cache-to: type=gha,mode=max

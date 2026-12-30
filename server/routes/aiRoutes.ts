@@ -26,6 +26,11 @@ import {
   withAiRetry,
 } from '../services/aiVoiceService';
 import { assertSafeOutboundUrlResolved, setNoCacheHeaders } from '../utils/netAndDates';
+import {
+  downloadTinyAsrModels,
+  getTinyAsrStatus,
+  transcribeAudioWithTinyAsr,
+} from '../services/tinyAsrService';
 
 export function registerAiRoutes(
   app: express.Express,
@@ -50,16 +55,25 @@ export function registerAiRoutes(
           ? resolveGeminiExtractionModel(settings?.aiModel)
           : (settings?.aiModel || (provider === 'openai' ? 'gpt-4o-mini' : 'custom-model'));
 
+      const transcriptionEngine = String(settings?.aiTranscriptionEngine || 'gemini').toLowerCase();
+      const tinyAsr = await getTinyAsrStatus();
+
       return res.json({
         success: true,
         provider,
         effectiveModel,
+        transcriptionEngine,
         transcriptionModel:
-          provider === 'gemini'
+          transcriptionEngine === 'tinyasr' || (transcriptionEngine === 'auto' && tinyAsr.ready)
+            ? tinyAsr.ready
+              ? `tinyasr:en-fa (${settings?.aiTinyAsrLang === 'en' ? 'en' : 'fa'})`
+              : `tinyasr (not ready) / ${GEMINI_TRANSCRIPTION_MODEL}`
+            : provider === 'gemini'
             ? GEMINI_TRANSCRIPTION_MODEL
             : hasServerGeminiKey
             ? `whisper-1 / ${GEMINI_TRANSCRIPTION_MODEL}`
             : 'whisper-1',
+        tinyAsr,
         hasServerGeminiKey,
         hasSettingsKey,
         isAiReady: provider === 'gemini' ? (hasServerGeminiKey || hasSettingsKey) : (provider === 'custom' || hasSettingsKey),
@@ -484,6 +498,69 @@ export function registerAiRoutes(
         error: friendlyError,
       });
       return res.status(500).json({ success: false, error: friendlyError });
+    }
+  });
+
+  // 12.4.3 Local Telegram TinyASR (en-fa.tzf) Status, Model Download & Direct Test
+  app.get('/api/ai/tinyasr/status', requireAdmin, async (_req, res) => {
+    try {
+      setNoCacheHeaders(res);
+      const status = await getTinyAsrStatus();
+      return res.json({ success: true, tinyAsr: status });
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || 'خطا در بررسی وضعیت TinyASR' });
+    }
+  });
+
+  app.post('/api/ai/tinyasr/download-models', requireAdmin, async (_req, res) => {
+    try {
+      setNoCacheHeaders(res);
+      const status = await downloadTinyAsrModels();
+      return res.json({
+        success: true,
+        tinyAsr: status,
+        message: 'مدل‌های TinyASR (en-fa.tzf و silero_vad.onnx) با موفقیت دانلود و آماده شدند.',
+      });
+    } catch (err: any) {
+      console.error('[TinyASR Download] Error:', err?.message || err);
+      const currentStatus = await getTinyAsrStatus().catch(() => null);
+      return res.status(500).json({
+        success: false,
+        tinyAsr: currentStatus,
+        error: err?.message || 'خطا در دانلود مدل‌های TinyASR از Hugging Face.',
+      });
+    }
+  });
+
+  app.post('/api/ai/tinyasr/test', requireAdmin, async (req, res) => {
+    try {
+      setNoCacheHeaders(res);
+      const { audioBase64, mimeType, lang, beam } = req.body || {};
+      const status = await getTinyAsrStatus();
+      if (!audioBase64) {
+        return res.json({
+          success: status.ready,
+          tinyAsr: status,
+          message: status.ready
+            ? 'موتور محلی TinyASR (en-fa.tzf) کاملاً آماده اجرا است.'
+            : 'موتور TinyASR هنوز آماده نیست؛ وضعیت باینری، ffmpeg و مدل‌ها را بررسی کنید.',
+        });
+      }
+      const cleanBase64 = String(audioBase64).replace(/^data:[^,]*;base64,/i, '').trim();
+      const audioBuffer = Buffer.from(cleanBase64, 'base64');
+      if (audioBuffer.length === 0 || audioBuffer.length > MAX_VOICE_AUDIO_BYTES) {
+        return res.status(400).json({ success: false, error: 'حجم فایل صوتی نامعتبر است.' });
+      }
+      const result = await transcribeAudioWithTinyAsr(audioBuffer, String(mimeType || 'audio/ogg'), {
+        lang: lang === 'en' ? 'en' : 'fa',
+        beam: Number(beam || 4),
+      });
+      return res.json({ success: true, ...result });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'خطا در تست موتور TinyASR.',
+      });
     }
   });
 }

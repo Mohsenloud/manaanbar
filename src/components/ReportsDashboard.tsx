@@ -65,6 +65,7 @@ import { renderReportsProductCustomerTab } from './reports/ReportsProductCustome
 import { renderReportsProfitabilityTab } from './reports/ReportsProfitabilityTab';
 import { renderReportsCashflowTab } from './reports/ReportsCashflowTab';
 import { renderReportsWarehouseTab } from './reports/ReportsWarehouseTab';
+import { ReportsChartsTab } from './reports/ReportsChartsTab';
 
 interface ReportsDashboardProps {
   products: Product[];
@@ -82,6 +83,7 @@ interface ReportsDashboardProps {
 type DatePeriodFilter = 'all' | 'today' | '7days' | '30days' | 'year' | 'custom';
 type ReportSubTab =
   | 'overview'
+  | 'charts'
   | 'debtors_creditors'
   | 'product_customer'
   | 'profitability'
@@ -206,6 +208,7 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
   transactions = [],
   settings,
   currentUser,
+  onOpenNewInvoice,
   onOpenInventory,
   onViewInvoice,
 }) => {
@@ -1591,41 +1594,43 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
           </button>
         </div>
 
-        {/* Second Row: Period Filter Segmented Control on its own dedicated line */}
-        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200/70 dark:border-slate-700/70 overflow-x-auto max-w-full">
-            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 px-2.5 flex items-center gap-1.5 shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-indigo-500" />
-              بازه زمانی:
-            </span>
-            {(
-              [
-                { id: 'all', label: 'همه زمان‌ها' },
-                { id: 'today', label: 'امروز' },
-                { id: '7days', label: '۷ روز اخیر' },
-                { id: '30days', label: '۳۰ روز اخیر' },
-                { id: 'year', label: `سال ${toPersianDigits(currentJalaliYear)}` },
-                { id: 'custom', label: 'بازه دلخواه (از / تا تاریخ)' },
-              ] as { id: DatePeriodFilter; label: string }[]
-            ).map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPeriodFilter(p.id)}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer shrink-0 ${
-                  periodFilter === p.id
-                    ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200/80 dark:border-slate-700/80'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+        {/* Second Row: Period Filter Segmented Control (hidden on charts tab which uses Jalali year/month range) */}
+        {activeSubTab !== 'charts' && (
+          <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200/70 dark:border-slate-700/70 overflow-x-auto max-w-full">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 px-2.5 flex items-center gap-1.5 shrink-0">
+                <Calendar className="w-3.5 h-3.5 text-indigo-500" />
+                بازه زمانی:
+              </span>
+              {(
+                [
+                  { id: 'all', label: 'همه زمان‌ها' },
+                  { id: 'today', label: 'امروز' },
+                  { id: '7days', label: '۷ روز اخیر' },
+                  { id: '30days', label: '۳۰ روز اخیر' },
+                  { id: 'year', label: `سال ${toPersianDigits(currentJalaliYear)}` },
+                  { id: 'custom', label: 'بازه دلخواه (از / تا تاریخ)' },
+                ] as { id: DatePeriodFilter; label: string }[]
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPeriodFilter(p.id)}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer shrink-0 ${
+                    periodFilter === p.id
+                      ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs border border-slate-200/80 dark:border-slate-700/80'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Custom Date Range Picker Bar (Shown when 'custom' is active) */}
-        {periodFilter === 'custom' && (
+        {activeSubTab !== 'charts' && periodFilter === 'custom' && (
           <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/70 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-xs font-extrabold text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
@@ -1679,6 +1684,12 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
           {(
             [
               { id: 'overview', label: 'نمای کلی و شاخص‌ها', icon: BarChart3, show: true },
+              {
+                id: 'charts',
+                label: 'نمودارها و سود و زیان',
+                icon: PieChart,
+                show: true,
+              },
               {
                 id: 'debtors_creditors',
                 label: `لیست بدهکاران و بستانکاران (${toPersianDigits(
@@ -1734,7 +1745,8 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
         </div>
       </div>
 
-      {/* Main KPI Cards */}
+      {/* Main KPI Cards (hidden on charts tab which shows period-scoped KPI cards) */}
+      {activeSubTab !== 'charts' && (
       <div className={`grid grid-cols-1 sm:grid-cols-2 ${canViewBuyPrices ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3.5`}>
         {/* 1. Confirmed Sales Revenue */}
         <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 shadow-xs flex flex-col justify-between">
@@ -1837,11 +1849,23 @@ export const ReportsDashboard: React.FC<ReportsDashboardProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* ===================================================================
           SUB-TAB 1: OVERVIEW (نمای کلی و شاخص‌ها)
          =================================================================== */}
       {renderReportsOverviewTab(reportsCtx)}
+      {activeSubTab === 'charts' && (
+        <ReportsChartsTab
+          invoices={invoices}
+          purchaseInvoices={purchaseInvoices}
+          products={products}
+          settings={settings}
+          canViewBuyPrices={canViewBuyPrices}
+          onInspectProductBuyers={handleInspectProductBuyers}
+          onOpenNewInvoice={onOpenNewInvoice}
+        />
+      )}
       {renderReportsDebtorsCreditorsTab(reportsCtx)}
       {renderReportsProductCustomerTab(reportsCtx)}
       {renderReportsProfitabilityTab(reportsCtx)}

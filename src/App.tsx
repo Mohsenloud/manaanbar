@@ -1304,6 +1304,7 @@ export default function App() {
           <ErrorBoundary fallbackTitle="خطا در بخش دریافت و پرداخت مشتریان">
             <CustomerPaymentsLedger
               customers={customers}
+              products={products}
               invoices={invoices}
               purchaseInvoices={purchaseInvoices}
               transactions={customerTransactions}

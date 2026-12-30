@@ -14,9 +14,12 @@ import {
   FileSpreadsheet,
   SlidersHorizontal,
   User,
+  Package,
+  Wrench,
 } from 'lucide-react';
 import {
   Customer,
+  Product,
   Invoice,
   PurchaseInvoice,
   CustomerTransaction,
@@ -26,6 +29,7 @@ import {
 import { formatPrice, toPersianDigits, toEnglishDigits, getCurrentJalaliDate } from '../utils/jalali';
 import { canUserViewBuyPrices } from '../utils/storage';
 import { canUserModifyCustomers, canUserSettleInvoice, isReadOnlyUser } from '../utils/permissions';
+import { isServiceItem } from '../utils/serviceHelper';
 import { confirmAction } from '../utils/confirmDialog';
 import { SmartPagination, paginateArray } from './SmartPagination';
 import { JalaliDatePicker } from './JalaliDatePicker';
@@ -33,6 +37,7 @@ import { CustomerTransactionModal } from './CustomerTransactionModal';
 
 export interface CustomerPaymentsLedgerProps {
   customers: Customer[];
+  products?: Product[];
   invoices: Invoice[];
   purchaseInvoices: PurchaseInvoice[];
   transactions: CustomerTransaction[];
@@ -128,6 +133,7 @@ function isActualOutgoingPaymentTxn(txn: CustomerTransaction): boolean {
 
 export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
   customers,
+  products = [],
   invoices,
   purchaseInvoices,
   transactions,
@@ -137,6 +143,7 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
   onDeleteTransaction,
   onViewInvoice,
 }) => {
+  const canViewPrices = canUserViewBuyPrices(currentUser);
   const canModify =
     !isReadOnlyUser(currentUser) &&
     (canUserModifyCustomers(currentUser) || canUserSettleInvoice(currentUser));
@@ -165,6 +172,90 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
 
   // Selected entry for dedicated Details Modal (derived live from allEntries so edits/deletes stay in sync)
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+
+  // Separate modal for displaying ONLY goods & services of the linked invoice
+  const [linkedItemsModalData, setLinkedItemsModalData] = useState<{
+    invoiceNumber: string;
+    date: string;
+    partyName: string;
+    isPurchase: boolean;
+    items: Array<{
+      id: string;
+      name: string;
+      code?: string;
+      variantName?: string;
+      description?: string;
+      unit: string;
+      quantity: number;
+      unitPrice: number;
+      discount: number;
+      total: number;
+      isService: boolean;
+    }>;
+  } | null>(null);
+  const [linkedItemsFilter, setLinkedItemsFilter] = useState<'all' | 'goods' | 'services'>('all');
+
+  const openLinkedItemsModal = (linkedInv?: Invoice, linkedPur?: PurchaseInvoice) => {
+    setLinkedItemsFilter('all');
+    if (linkedInv) {
+      const normalizedItems = (linkedInv.items || []).map((it, idx) => {
+        const qty = Number(it.quantity) || 0;
+        const unitPrice = Number(it.unitPrice ?? it.price) || 0;
+        const discount = Math.max(0, Number(it.discount) || 0);
+        const total = Number(it.total) || Math.max(0, qty * unitPrice - discount);
+        return {
+          id: it.id || `inv-item-${idx}`,
+          name: it.productName || it.name || 'بدون نام',
+          code: it.productCode || it.code || '',
+          variantName: it.variantName || '',
+          description: it.description || it.notes || '',
+          unit: it.unit || 'عدد',
+          quantity: qty,
+          unitPrice,
+          discount,
+          total,
+          isService: isServiceItem(it, products),
+        };
+      });
+      setLinkedItemsModalData({
+        invoiceNumber: linkedInv.invoiceNumber,
+        date: linkedInv.date || '',
+        partyName: linkedInv.customerName || '',
+        isPurchase: false,
+        items: normalizedItems,
+      });
+      return;
+    }
+
+    if (linkedPur) {
+      const normalizedItems = (linkedPur.items || []).map((it, idx) => {
+        const qty = Number(it.quantity) || 0;
+        const unitPrice = Number(it.buyPrice) || 0;
+        const discount = Math.max(0, Number(it.discount) || 0);
+        const total = Number(it.total) || Math.max(0, qty * unitPrice - discount);
+        return {
+          id: it.id || `pur-item-${idx}`,
+          name: it.productName || 'بدون نام',
+          code: it.productCode || '',
+          variantName: it.variantName || '',
+          description: it.description || '',
+          unit: it.unit || 'عدد',
+          quantity: qty,
+          unitPrice,
+          discount,
+          total,
+          isService: linkedPur.isServiceOnly ? true : isServiceItem(it, products),
+        };
+      });
+      setLinkedItemsModalData({
+        invoiceNumber: linkedPur.invoiceNumber,
+        date: linkedPur.date || '',
+        partyName: linkedPur.supplierName || '',
+        isPurchase: true,
+        items: normalizedItems,
+      });
+    }
+  };
 
   // Build customer lookup maps by ID and normalized name
   const customerMaps = useMemo(() => {
@@ -1305,8 +1396,28 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
       {/* PAYMENT / RECEIPT ENTRY DETAILS MODAL */}
       {selectedEntry && (() => {
         const isReceipt = selectedEntry.direction === 'receipt';
-        const linkedInvoice = selectedEntry.rawInvoice;
-        const linkedPurchase = selectedEntry.rawPurchaseInvoice;
+        const normalizeInvNum = (val?: string) => toEnglishDigits(val || '').trim().toLowerCase();
+        const targetInvId = selectedEntry.rawTransaction?.invoiceId;
+        const targetInvNum = normalizeInvNum(selectedEntry.invoiceNumber);
+
+        const linkedInvoice =
+          selectedEntry.rawInvoice ||
+          invoices.find(
+            (inv) =>
+              !inv.isProforma &&
+              ((targetInvId && inv.id === targetInvId) ||
+                (targetInvNum && normalizeInvNum(inv.invoiceNumber) === targetInvNum))
+          );
+
+        const linkedPurchase =
+          selectedEntry.rawPurchaseInvoice ||
+          (!linkedInvoice && targetInvNum
+            ? purchaseInvoices.find(
+                (pi) => pi.status !== 'cancelled' && normalizeInvNum(pi.invoiceNumber) === targetInvNum
+              )
+            : undefined);
+
+        const hasLinkedDoc = Boolean(linkedInvoice || linkedPurchase);
         const invoiceTotal = linkedInvoice?.finalTotal ?? linkedPurchase?.finalTotal;
         const invoicePaid = linkedInvoice?.paidAmount ?? linkedPurchase?.paidAmount;
         const invoiceRemaining =
@@ -1473,13 +1584,10 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
                     <div>
                       <div className="text-[11px] text-slate-400 font-medium">شماره فاکتور مرتبط</div>
                       <div className="mt-0.5 font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                        {linkedInvoice && onViewInvoice ? (
+                        {hasLinkedDoc ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              setSelectedEntryId(null);
-                              onViewInvoice(linkedInvoice);
-                            }}
+                            onClick={() => openLinkedItemsModal(linkedInvoice, linkedPurchase)}
                             className="text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 hover:underline cursor-pointer"
                           >
                             فاکتور #{toPersianDigits(selectedEntry.invoiceNumber)}
@@ -1531,13 +1639,10 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
               {/* Modal Footer */}
               <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  {linkedInvoice && onViewInvoice && (
+                  {hasLinkedDoc && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedEntryId(null);
-                        onViewInvoice(linkedInvoice);
-                      }}
+                      onClick={() => openLinkedItemsModal(linkedInvoice, linkedPurchase)}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Eye className="w-3.5 h-3.5" />
@@ -1571,6 +1676,262 @@ export const CustomerPaymentsLedger: React.FC<CustomerPaymentsLedgerProps> = ({
                   type="button"
                   onClick={() => setSelectedEntryId(null)}
                   className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  بستن
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* SEPARATE MODAL: LINKED INVOICE GOODS & SERVICES ONLY (WITH UNIT & PRICE DETAILS) */}
+      {linkedItemsModalData && (() => {
+        const goodsItems = linkedItemsModalData.items.filter((it) => !it.isService);
+        const serviceItems = linkedItemsModalData.items.filter((it) => it.isService);
+        const showPrices = !linkedItemsModalData.isPurchase || canViewPrices;
+        const goodsTotal = goodsItems.reduce((sum, it) => sum + it.total, 0);
+        const servicesTotal = serviceItems.reduce((sum, it) => sum + it.total, 0);
+        const hasBoth = goodsItems.length > 0 && serviceItems.length > 0;
+        const showGoodsSection =
+          goodsItems.length > 0 && (linkedItemsFilter === 'all' || linkedItemsFilter === 'goods');
+        const showServicesSection =
+          serviceItems.length > 0 && (linkedItemsFilter === 'all' || linkedItemsFilter === 'services');
+
+        const renderSection = (
+          title: string,
+          rows: typeof goodsItems,
+          subtotal: number,
+          isServiceSection: boolean
+        ) => {
+          const hasAnyDiscount = rows.some((r) => r.discount > 0);
+          return (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden">
+              <div
+                className={`px-3.5 py-2.5 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-700/80 ${
+                  isServiceSection
+                    ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
+                    : 'bg-emerald-50/70 dark:bg-emerald-950/40'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {isServiceSection ? (
+                    <Wrench className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  ) : (
+                    <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  )}
+                  <h4
+                    className={`text-xs font-extrabold ${
+                      isServiceSection
+                        ? 'text-indigo-900 dark:text-indigo-200'
+                        : 'text-emerald-900 dark:text-emerald-200'
+                    }`}
+                  >
+                    {title}
+                  </h4>
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    ({toPersianDigits(rows.length)} ردیف)
+                  </span>
+                </div>
+                {showPrices && (
+                  <div className="text-xs font-black text-slate-800 dark:text-slate-100 tabular-nums">
+                    جمع: {formatPrice(subtotal, settings.currency)}
+                  </div>
+                )}
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200/80 dark:border-slate-700/80">
+                    <tr>
+                      <th className="py-2 px-2.5 text-center font-bold w-10">#</th>
+                      <th className="py-2 px-3 text-right font-bold">
+                        {isServiceSection ? 'شرح خدمت' : 'نام کالا'}
+                      </th>
+                      <th className="py-2 px-2.5 text-center font-bold whitespace-nowrap">مقدار</th>
+                      <th className="py-2 px-2.5 text-center font-bold whitespace-nowrap">واحد</th>
+                      {showPrices && (
+                        <>
+                          <th className="py-2 px-3 text-left font-bold whitespace-nowrap">قیمت واحد (فی)</th>
+                          {hasAnyDiscount && (
+                            <th className="py-2 px-3 text-left font-bold whitespace-nowrap">تخفیف</th>
+                          )}
+                          <th className="py-2 px-3 text-left font-bold whitespace-nowrap">مبلغ کل</th>
+                        </>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                    {rows.map((item, idx) => (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="py-2.5 px-2.5 text-center text-slate-400 font-semibold">
+                          {toPersianDigits(idx + 1)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <div className="font-bold text-slate-900 dark:text-slate-100">
+                            {item.name}
+                            {item.variantName ? (
+                              <span className="text-slate-500 dark:text-slate-400 font-medium">
+                                {' '}· {item.variantName}
+                              </span>
+                            ) : null}
+                          </div>
+                          {(item.code || item.description) && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                              {item.code && <span>کد: {toPersianDigits(item.code)}</span>}
+                              {item.code && item.description && <span className="mx-1.5">·</span>}
+                              {item.description && <span>{item.description}</span>}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-center font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                          {toPersianDigits(item.quantity)}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-center text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">
+                          {item.unit}
+                        </td>
+                        {showPrices && (
+                          <>
+                            <td className="py-2.5 px-3 text-left font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {formatPrice(item.unitPrice, '')}
+                            </td>
+                            {hasAnyDiscount && (
+                              <td className="py-2.5 px-3 text-left text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                                {item.discount > 0 ? formatPrice(item.discount, '') : '—'}
+                              </td>
+                            )}
+                            <td className="py-2.5 px-3 text-left font-black text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                              {formatPrice(item.total, '')}
+                            </td>
+                          </>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div
+            id="linked-invoice-items-modal"
+            className="fixed inset-0 z-[60] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+            onClick={() => setLinkedItemsModalData(null)}
+          >
+            <div
+              className="bg-white dark:bg-slate-900 w-full max-w-3xl rounded-2xl border border-slate-200 dark:border-slate-700/80 shadow-2xl overflow-hidden text-right my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="font-black text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
+                    کالاها و خدمات فاکتور #{toPersianDigits(linkedItemsModalData.invoiceNumber)}
+                  </h3>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    {linkedItemsModalData.partyName && <span>{linkedItemsModalData.partyName}</span>}
+                    {linkedItemsModalData.partyName && linkedItemsModalData.date && (
+                      <span className="mx-1.5">·</span>
+                    )}
+                    {linkedItemsModalData.date && (
+                      <span className="tabular-nums">{toPersianDigits(linkedItemsModalData.date)}</span>
+                    )}
+                    {showPrices && (
+                      <>
+                        <span className="mx-1.5">·</span>
+                        <span>واحد پول: {settings.currency}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkedItemsModalData(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                  title="بستن"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Filter Tabs when both goods and services exist */}
+              {hasBoth && (
+                <div className="px-5 pt-3.5 flex items-center gap-1.5">
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setLinkedItemsFilter('all')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        linkedItemsFilter === 'all'
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      همه ({toPersianDigits(linkedItemsModalData.items.length)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkedItemsFilter('goods')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        linkedItemsFilter === 'goods'
+                          ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      فقط کالاها ({toPersianDigits(goodsItems.length)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkedItemsFilter('services')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        linkedItemsFilter === 'services'
+                          ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      فقط خدمات ({toPersianDigits(serviceItems.length)})
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Body */}
+              <div className="p-5 space-y-4 max-h-[65vh] overflow-y-auto">
+                {linkedItemsModalData.items.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                    هیچ کالا یا خدمتی در این فاکتور ثبت نشده است.
+                  </div>
+                ) : (
+                  <>
+                    {showGoodsSection && renderSection('کالاها', goodsItems, goodsTotal, false)}
+                    {showServicesSection && renderSection('خدمات', serviceItems, servicesTotal, true)}
+                  </>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  {showPrices && linkedItemsModalData.items.length > 0 ? (
+                    <span>
+                      جمع کل اقلام:{' '}
+                      <strong className="font-black text-slate-900 dark:text-slate-100">
+                        {formatPrice(goodsTotal + servicesTotal, settings.currency)}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span>تعداد کل ردیف‌ها: {toPersianDigits(linkedItemsModalData.items.length)}</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkedItemsModalData(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer"
                 >
                   بستن
                 </button>

@@ -39,6 +39,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "recharts": "^3.11.3",
     "undici": "^8.14.1"
   },
   "devDependencies": {

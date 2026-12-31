@@ -5,6 +5,7 @@ import path from 'path';
 import { promisify } from 'util';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { assertSafeOutboundUrlResolved } from '../utils/netAndDates';
+import { transcribeWithTinyAsr } from './tinyAsrService';
 
 const execFileAsync = promisify(execFile);
 
@@ -704,6 +705,18 @@ export async function processVoiceWithAI(
   let parsed: any = null;
   let engineUsed = '';
   let transcriptionModel: string | undefined;
+
+  const useTinyAsr = settings?.aiTranscriptionEngine === 'tinyasr';
+  if (useTinyAsr && options.audioBuffer && options.audioBuffer.length > 0 && !transcript) {
+    const tinyLang = settings?.aiTinyAsrLang === 'en' ? 'en' : 'fa';
+    const localStt = await transcribeWithTinyAsr(
+      options.audioBuffer,
+      options.mimeType || 'audio/ogg',
+      tinyLang
+    );
+    transcript = localStt.transcript;
+    transcriptionModel = localStt.modelUsed;
+  }
 
   if (provider === 'gemini') {
     if (!apiKey) {

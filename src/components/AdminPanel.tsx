@@ -30,6 +30,7 @@ import {
   testTelegramMessage,
   testAiConnection,
   getAiVoiceStatus,
+  downloadTinyAsrModel,
   processVoiceDirectly,
   setTelegramWebhook,
   deleteTelegramWebhook,
@@ -465,6 +466,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [webhookStatus, setWebhookStatus] = useState<{ ok: boolean; message: string; info?: any } | null>(null);
   const [newAiProfileLabel, setNewAiProfileLabel] = useState('');
   const [aiProfileNotice, setAiProfileNotice] = useState('');
+  const [isDownloadingTinyAsr, setIsDownloadingTinyAsr] = useState(false);
+  const [tinyAsrDownloadResult, setTinyAsrDownloadResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Live AI Voice & Text Test Studio states
   const [testVoiceText, setTestVoiceText] = useState(
@@ -491,6 +494,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
     } finally {
       setIsLoadingAiStatus(false);
+    }
+  };
+
+  const handleDownloadTinyAsrModel = async (force = false) => {
+    setIsDownloadingTinyAsr(true);
+    setTinyAsrDownloadResult(null);
+    try {
+      const res = await downloadTinyAsrModel(force);
+      if (res.success) {
+        setTinyAsrDownloadResult({
+          success: true,
+          message: res.message || 'مدل محلی en-fa.tzf با موفقیت دانلود و آماده شد.',
+        });
+        if (res.tinyAsr) {
+          setAiSystemStatus((prev) => (prev ? { ...prev, tinyAsr: res.tinyAsr } : prev));
+        }
+        await fetchAiStatus();
+      } else {
+        setTinyAsrDownloadResult({
+          success: false,
+          message: res.error || 'خطا در دانلود مدل محلی TinyASR.',
+        });
+      }
+    } finally {
+      setIsDownloadingTinyAsr(false);
     }
   };
 
@@ -1413,6 +1441,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     handleCopyShareLinkRow,
     handleDeleteAiProfile,
     handleDeleteTelegramWebhook,
+    handleDownloadTinyAsrModel,
     handleInputChange,
     handleRegisterTelegramWebhook,
     handleRemoveStoreLogo,
@@ -1432,6 +1461,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     isAnalyzingVoice,
     isCheckingChequeReminders,
     isCheckingProformaReminders,
+    isDownloadingTinyAsr,
     isLoadingAiStatus,
     isRecordingVoice,
     isSettingWebhook,
@@ -1474,6 +1504,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     storeLogoError,
     templatesSubTab,
     testVoiceText,
+    tinyAsrDownloadResult,
     togglingLinkId,
     totalReceivables,
     totalRevenue,

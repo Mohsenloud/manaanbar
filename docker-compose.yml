@@ -95,6 +95,11 @@ services:
       - HTTPS_PROXY=${HTTPS_PROXY:-}
       - HTTP_PROXY=${HTTP_PROXY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # تنظیمات اختیاری مدل محلی TinyASR (فقط مدل دوزبانه en-fa.tzf؛ روی /app/data/models ذخیره می‌شود)
+      - TINYASR_BIN=${TINYASR_BIN:-/usr/local/bin/tinyasr-cli}
+      - TINYASR_MODEL_PATH=${TINYASR_MODEL_PATH:-/app/data/models/en-fa.tzf}
+      - TINYASR_VAD_PATH=${TINYASR_VAD_PATH:-/app/data/models/silero_vad.onnx}
+      - TINYASR_THREADS=${TINYASR_THREADS:-2}
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
       interval: 20s

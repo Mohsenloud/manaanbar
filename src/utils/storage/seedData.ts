@@ -415,6 +415,8 @@ export const initialSettings: StoreSettings = {
 
   // تنظیمات هوش مصنوعی و ویس تلگرام
   aiProvider: 'gemini',
+  aiTranscriptionEngine: 'cloud',
+  aiTinyAsrLang: 'fa',
   aiApiKey: '',
   aiModel: 'gemini-4-hydrogen',
   aiBaseUrl: '',

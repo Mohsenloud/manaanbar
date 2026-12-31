@@ -115,6 +115,7 @@ export function renderAdminAiVoiceSection(ctx: any) {
     handleCheckWebhookInfo,
     handleDeleteAiProfile,
     handleDeleteTelegramWebhook,
+    handleDownloadTinyAsrModel,
     handleRegisterTelegramWebhook,
     handleSave,
     handleSaveCurrentAiProfile,
@@ -123,6 +124,7 @@ export function renderAdminAiVoiceSection(ctx: any) {
     handleToggleMicRecording,
     handleUploadTestAudio,
     isAnalyzingVoice,
+    isDownloadingTinyAsr,
     isLoadingAiStatus,
     isRecordingVoice,
     isSettingWebhook,
@@ -141,6 +143,7 @@ export function renderAdminAiVoiceSection(ctx: any) {
     showAiApiKey,
     success,
     testVoiceText,
+    tinyAsrDownloadResult,
     voiceAnalysisResult,
     webhookStatus,
     webhookUrlInput,
@@ -210,7 +213,9 @@ export function renderAdminAiVoiceSection(ctx: any) {
                 <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/60">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">موتور رونویسی + استخراج</div>
                   <div className="mt-1 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 truncate" dir="ltr">
-                    {(formData.aiProvider || 'gemini') === 'gemini'
+                    {formData.aiTranscriptionEngine === 'tinyasr'
+                      ? `TinyASR en-fa (${formData.aiTinyAsrLang === 'en' ? 'en' : 'fa'})`
+                      : (formData.aiProvider || 'gemini') === 'gemini'
                       ? `${aiSystemStatus?.effectiveModel || formData.aiModel || 'gemini-4-hydrogen'}`
                       : (formData.aiModel || 'gpt-4o-mini')}
                   </div>
@@ -420,6 +425,141 @@ export function renderAdminAiVoiceSection(ctx: any) {
                       سازگار با سرورهای محلی Ollama / vLLM یا ارائه‌دهنده‌های OpenAI-Compatible
                     </span>
                   </button>
+                </div>
+
+                {/* Speech-to-Text Engine Selector: Cloud vs Local TinyASR (en-fa.tzf ONLY) */}
+                <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <Mic className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span className="font-bold text-xs text-slate-900 dark:text-slate-100">
+                        موتور تبدیل گفتار به متن (STT)
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      استخراج ساختاریافته اقلام همچنان با مدل متنی بالا انجام می‌شود
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setFormData((prev: any) => ({ ...prev, aiTranscriptionEngine: 'cloud' }))}
+                      className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                        (formData.aiTranscriptionEngine || 'cloud') !== 'tinyasr'
+                          ? 'bg-emerald-50/80 dark:bg-emerald-950/50 border-emerald-500 text-emerald-950 dark:text-emerald-200'
+                          : 'bg-slate-50/60 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="font-bold text-xs block">ابری (Gemini / Whisper)</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        پیش‌فرض؛ بدون مصرف دیسک و CPU سرور
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setFormData((prev: any) => ({ ...prev, aiTranscriptionEngine: 'tinyasr', aiTinyAsrLang: prev.aiTinyAsrLang === 'en' ? 'en' : 'fa' }))}
+                      className={`p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                        formData.aiTranscriptionEngine === 'tinyasr'
+                          ? 'bg-emerald-50/80 dark:bg-emerald-950/50 border-emerald-500 text-emerald-950 dark:text-emerald-200'
+                          : 'bg-slate-50/60 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <span className="font-bold text-xs block">محلی TinyASR (مدل دوزبانه en-fa)</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        رونویسی آفلاین روی سرور با فقط یک مدل (~۳۲ مگابایت)
+                      </span>
+                    </button>
+                  </div>
+
+                  {formData.aiTranscriptionEngine === 'tinyasr' && (
+                    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">زبان گفتار:</span>
+                          {(['fa', 'en'] as const).map((langOpt) => (
+                            <button
+                              key={langOpt}
+                              type="button"
+                              onClick={() => setFormData((prev: any) => ({ ...prev, aiTinyAsrLang: langOpt }))}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                                (formData.aiTinyAsrLang || 'fa') === langOpt
+                                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {langOpt === 'fa' ? 'فارسی (fa)' : 'انگلیسی (en)'}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadTinyAsrModel(false)}
+                          disabled={isDownloadingTinyAsr || aiSystemStatus?.tinyAsr?.downloading}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          {isDownloadingTinyAsr || aiSystemStatus?.tinyAsr?.downloading ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>در حال دانلود مدل...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-3.5 h-3.5" />
+                              <span>
+                                {aiSystemStatus?.tinyAsr?.modelReady && aiSystemStatus?.tinyAsr?.vadReady
+                                  ? 'بررسی مجدد مدل en-fa'
+                                  : 'دانلود مدل en-fa (~۳۲ مگابایت)'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                          <span className={`w-2 h-2 rounded-full ${aiSystemStatus?.tinyAsr?.binaryReady ? 'bg-emerald-500' : 'bg-rose-400'}`} />
+                          <span>باینری tinyasr-cli</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                          <span className={`w-2 h-2 rounded-full ${aiSystemStatus?.tinyAsr?.ffmpegReady ? 'bg-emerald-500' : 'bg-rose-400'}`} />
+                          <span>ffmpeg</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                          <span className={`w-2 h-2 rounded-full ${aiSystemStatus?.tinyAsr?.modelReady ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                          <span dir="ltr">
+                            en-fa.tzf
+                            {aiSystemStatus?.tinyAsr?.modelSizeBytes
+                              ? ` (${Math.round(aiSystemStatus.tinyAsr.modelSizeBytes / (1024 * 1024))}MB)`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                          <span className={`w-2 h-2 rounded-full ${aiSystemStatus?.tinyAsr?.vadReady ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                          <span dir="ltr">silero_vad.onnx</span>
+                        </div>
+                      </div>
+
+                      {tinyAsrDownloadResult && (
+                        <div
+                          className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                            tinyAsrDownloadResult.success
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300'
+                          }`}
+                        >
+                          {tinyAsrDownloadResult.success ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>{tinyAsrDownloadResult.message}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* API Key & Test Connection */}

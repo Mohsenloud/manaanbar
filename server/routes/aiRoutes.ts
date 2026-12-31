@@ -26,6 +26,7 @@ import {
   withAiRetry,
 } from '../services/aiVoiceService';
 import { assertSafeOutboundUrlResolved, setNoCacheHeaders } from '../utils/netAndDates';
+import { downloadTinyAsrAssets, getTinyAsrStatus } from '../services/tinyAsrService';
 
 export function registerAiRoutes(
   app: express.Express,
@@ -50,12 +51,19 @@ export function registerAiRoutes(
           ? resolveGeminiExtractionModel(settings?.aiModel)
           : (settings?.aiModel || (provider === 'openai' ? 'gpt-4o-mini' : 'custom-model'));
 
+      const tinyAsr = await getTinyAsrStatus();
+      const transcriptionEngine = settings?.aiTranscriptionEngine === 'tinyasr' ? 'tinyasr' : 'cloud';
+      const tinyAsrLang = settings?.aiTinyAsrLang === 'en' ? 'en' : 'fa';
+
       return res.json({
         success: true,
         provider,
         effectiveModel,
+        transcriptionEngine,
         transcriptionModel:
-          provider === 'gemini'
+          transcriptionEngine === 'tinyasr'
+            ? `tinyasr:en-fa:${tinyAsrLang}`
+            : provider === 'gemini'
             ? GEMINI_TRANSCRIPTION_MODEL
             : hasServerGeminiKey
             ? `whisper-1 / ${GEMINI_TRANSCRIPTION_MODEL}`
@@ -67,10 +75,31 @@ export function registerAiRoutes(
         voiceInboundEnabled: settings?.aiVoiceInboundEnabled !== false,
         plateOcrEnabled: settings?.aiPlateOcrEnabled !== false,
         catalogProductsCount: Array.isArray(dbData?.products) ? dbData.products.length : 0,
+        tinyAsr,
         recentLogs: getRecentAiVoiceLogs(10),
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت وضعیت هوش مصنوعی' });
+    }
+  });
+
+  // 12.4.0a Admin-only download of ONLY the TinyASR en-fa.tzf model (+ companion silero_vad.onnx)
+  app.post('/api/ai/tinyasr/download', requireAdmin, async (req, res) => {
+    try {
+      setNoCacheHeaders(res);
+      const force = req.body?.force === true;
+      const tinyAsr = await downloadTinyAsrAssets(force);
+      return res.json({
+        success: true,
+        message: 'مدل محلی en-fa.tzf و فایل silero_vad.onnx با موفقیت آماده شدند.',
+        tinyAsr,
+      });
+    } catch (err: any) {
+      console.error('[TinyASR Download] Error:', err?.message);
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'خطا در دانلود مدل محلی TinyASR',
+      });
     }
   });
 

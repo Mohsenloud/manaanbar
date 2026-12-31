@@ -87,6 +87,8 @@ const SETTING_LABELS_FA: Record<string, string> = {
   telegramApiUrl: 'آدرس ریورس پروکسی تلگرام',
   telegramProxyUrl: 'پروکسی محلی تلگرام',
   aiProvider: 'سرویس‌دهنده هوش مصنوعی',
+  aiTranscriptionEngine: 'موتور تبدیل گفتار به متن (STT)',
+  aiTinyAsrLang: 'زبان مدل محلی TinyASR',
   aiModel: 'مدل هوش مصنوعی',
   aiApiKey: 'کلید هوش مصنوعی',
   aiBaseUrl: 'آدرس پایه هوش مصنوعی',

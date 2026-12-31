@@ -11,6 +11,7 @@ export const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
 export const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 export const DB_FILE = path.join(DATA_DIR, 'database.json');
 export const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+export const MODELS_DIR = path.join(DATA_DIR, 'models');
 
 export function ensureDataDirectories(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -27,6 +28,13 @@ export function ensureDataDirectories(): void {
       console.log(`[Database] Created persistent backups directory at: ${BACKUPS_DIR}`);
     } catch (err) {
       console.error(`[Database] Failed to create backups directory ${BACKUPS_DIR}:`, err);
+    }
+  }
+  if (!fs.existsSync(MODELS_DIR)) {
+    try {
+      fs.mkdirSync(MODELS_DIR, { recursive: true });
+    } catch (err) {
+      console.error(`[Models] Failed to create models directory ${MODELS_DIR}:`, err);
     }
   }
 }
@@ -352,6 +360,8 @@ export const DEFAULT_INITIAL_DATA = {
     telegramAutoSendCustomerDirect: true,
     telegramCaptionTemplate: '',
     aiProvider: 'gemini',
+    aiTranscriptionEngine: 'cloud',
+    aiTinyAsrLang: 'fa',
     aiApiKey: '',
     aiModel: 'gemini-4-hydrogen',
     aiBaseUrl: '',

@@ -119,6 +119,8 @@ export const NODE_LOCAL_SETTING_KEYS = [
   'telegramProxyUrl',
   'aiBaseUrl',
   'aiProvider',
+  'aiTranscriptionEngine',
+  'aiTinyAsrLang',
   'aiModel',
   'aiApiKey',
   'aiProfiles',

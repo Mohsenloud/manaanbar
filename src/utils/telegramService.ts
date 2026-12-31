@@ -2314,10 +2314,26 @@ export interface AiVoiceRunLogEntry {
   error?: string;
 }
 
+export interface TinyAsrSystemStatus {
+  available: boolean;
+  binaryReady: boolean;
+  ffmpegReady: boolean;
+  modelReady: boolean;
+  vadReady: boolean;
+  binaryPath: string;
+  modelPath: string;
+  vadPath: string;
+  modelSizeBytes: number;
+  vadSizeBytes: number;
+  downloading: boolean;
+  modelFileName: 'en-fa.tzf';
+}
+
 export interface AiVoiceSystemStatus {
   success: boolean;
   provider?: string;
   effectiveModel?: string;
+  transcriptionEngine?: 'cloud' | 'tinyasr';
   transcriptionModel?: string;
   hasServerGeminiKey?: boolean;
   hasSettingsKey?: boolean;
@@ -2325,6 +2341,7 @@ export interface AiVoiceSystemStatus {
   webhookSecretActive?: boolean;
   voiceInboundEnabled?: boolean;
   catalogProductsCount?: number;
+  tinyAsr?: TinyAsrSystemStatus;
   recentLogs?: AiVoiceRunLogEntry[];
   error?: string;
 }
@@ -2338,6 +2355,27 @@ export async function getAiVoiceStatus(): Promise<AiVoiceSystemStatus> {
     return await res.json();
   } catch (err: any) {
     return { success: false, error: err?.message || 'خطا در دریافت وضعیت هوش مصنوعی' };
+  }
+}
+
+/**
+ * Download ONLY the bilingual TinyASR en-fa.tzf model (+ silero_vad.onnx companion) to persistent server storage
+ */
+export async function downloadTinyAsrModel(force = false): Promise<{
+  success: boolean;
+  message?: string;
+  tinyAsr?: TinyAsrSystemStatus;
+  error?: string;
+}> {
+  try {
+    const res = await apiFetch('/api/ai/tinyasr/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force }),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'خطا در ارتباط با سرور برای دانلود مدل' };
   }
 }
 

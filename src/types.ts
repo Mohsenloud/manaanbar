@@ -472,6 +472,8 @@ export interface StoreSettings {
 
   // تنظیمات هوش مصنوعی (AI Engine) جهت تبدیل ویس تلگرام و ثبت خودکار ورودی کالا
   aiProvider?: 'gemini' | 'openai' | 'custom'; // ارائه‌دهنده سرویس هوش مصنوعی (جمینای، اوپن‌ای‌آی یا سرور شخصی)
+  aiTranscriptionEngine?: 'cloud' | 'tinyasr'; // موتور تبدیل گفتار به متن: ابری (پیش‌فرض) یا محلی TinyASR (en-fa)
+  aiTinyAsrLang?: 'fa' | 'en'; // زبان فعال نشست TinyASR برای مدل دوزبانه en-fa.tzf
   aiApiKey?: string; // کلید دسترسی API هوش مصنوعی (Gemini API Key یا OpenAI Key)
   aiApiKeyConfigured?: boolean; // نشانگر آماده بودن کلید هوش مصنوعی در سرور
   aiModel?: string; // مدل هوش مصنوعی (پیش‌فرض جمینای: gemini-4-hydrogen)

@@ -351,7 +351,7 @@ if [ "$SKIP_PULL" -eq 0 ] && [ -d ".git" ]; then
 fi
 
 # ۲. اطمینان از وجود پوشه دیتابیس و بکاپ روی هاست و مجوز نوشتن برای کاربر node (UID 1000)
-mkdir -p ./data/backups
+mkdir -p ./data/backups ./data/models
 if [ "$(id -u)" = "0" ]; then
   chown -R 1000:1000 ./data 2>/dev/null || true
 fi
@@ -684,6 +684,9 @@ if [ -n "$APP_URL_VAL" ] && [[ "$APP_URL_VAL" != *"factor.yourdomain.com"* ]]; t
 fi
 if [ "$IS_FRESH_INSTALL" -eq 1 ] && [ -z "$INIT_ADMIN_PASS_VAL" ]; then
   echo "👤 نصب جدید: برای ساخت حساب مدیر، یک‌بار وارد برنامه شوید و فرم راه‌اندازی اولیه ادمین را تکمیل کنید."
+fi
+if [ ! -s "./data/models/en-fa.tzf" ] || [ ! -s "./data/models/silero_vad.onnx" ]; then
+  echo "🎙️ نکته اختیاری: برای فعال‌سازی رونویسی محلی TinyASR (en-fa)، از پنل مدیریت › هوش مصنوعی دکمه دانلود را بزنید یا ./scripts/download-tinyasr-model.sh را اجرا کنید."
 fi
 echo "💡 نکته: در صورت نصب PWA روی مرورگر/موبایل، یک بار صفحه را رفرش کنید تا آخرین نسخه بارگذاری شود."
 echo "====================================================="

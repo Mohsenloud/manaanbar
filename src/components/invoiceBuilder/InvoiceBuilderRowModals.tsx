@@ -79,6 +79,351 @@ import {
 } from '../../utils/codeGenerator';
 
 
+function SaveTypePromptModal({ ctx }: { ctx: any }) {
+  const {
+    customerName,
+    editingInvoice,
+    finalTotal = 0,
+    handleConfirmSaveWithType,
+    invoiceType,
+    isEditing,
+    isProforma,
+    items = [],
+    paymentStatus,
+    products = [],
+    safeTaxRate,
+    saveTypePromptModal,
+    setSaveTypePromptModal,
+    settings,
+    taxEnabled,
+  } = ctx;
+
+  const allowProforma = settings.enableProforma !== false;
+  const showProformaOption = allowProforma || Boolean(isProforma);
+  const autoDeductStock = settings.autoDeductStock !== false;
+  const allowNegativeStock = settings.allowNegativeStock !== false;
+  const isOfficial = invoiceType === 'official';
+  const willPrint = Boolean(saveTypePromptModal.shouldPrint);
+
+  const stockShortageCount = useMemo(() => {
+    if (!autoDeductStock) return 0;
+    const requestedMap = new Map<string, { productId: string; variantId?: string; quantity: number }>();
+    items.forEach((it: InvoiceItem) => {
+      if (!it.productId || isServiceItem(it, products)) return;
+      const key = `${it.productId}::${it.variantId || ''}`;
+      const prev = requestedMap.get(key);
+      requestedMap.set(key, {
+        productId: it.productId,
+        variantId: it.variantId,
+        quantity: (prev?.quantity || 0) + (Number(it.quantity) || 0),
+      });
+    });
+
+    const oldQtyMap = new Map<string, number>();
+    if (editingInvoice && !editingInvoice.isProforma) {
+      editingInvoice.items.forEach((oldItem: InvoiceItem) => {
+        if (!oldItem.productId || isServiceItem(oldItem, products)) return;
+        const key = `${oldItem.productId}::${oldItem.variantId || ''}`;
+        oldQtyMap.set(key, (oldQtyMap.get(key) || 0) + (Number(oldItem.quantity) || 0));
+      });
+    }
+
+    let shortages = 0;
+    requestedMap.forEach((entry, key) => {
+      const prod = products.find((p: Product) => p.id === entry.productId);
+      if (!prod) return;
+      const variant =
+        prod.hasVariants && entry.variantId && Array.isArray(prod.variants)
+          ? prod.variants.find((v: ProductVariant) => v.id === entry.variantId)
+          : undefined;
+      const currentStock = variant ? Number(variant.stock) || 0 : Number(prod.stock) || 0;
+      const previouslyAllocated = oldQtyMap.get(key) || 0;
+      if (entry.quantity > currentStock + previouslyAllocated) {
+        shortages += 1;
+      }
+    });
+    return shortages;
+  }, [autoDeductStock, editingInvoice, items, products]);
+
+  const isInvoiceBlockedByStock = stockShortageCount > 0 && !allowNegativeStock;
+  const isInvoiceWarnedByStock = stockShortageCount > 0 && allowNegativeStock;
+
+  const closeModal = () => setSaveTypePromptModal({ isOpen: false, shouldPrint: false });
+
+  const invoiceBadgeLabel = isEditing
+    ? isProforma
+      ? 'تبدیل به قطعی'
+      : 'سند فعلی'
+    : 'پیش‌فرض';
+
+  const proformaBadgeLabel = isInvoiceBlockedByStock
+    ? 'پیشنهاد می‌شود'
+    : isEditing
+    ? isProforma
+      ? 'سند فعلی'
+      : 'تبدیل به پیش‌نویس'
+    : isProforma
+    ? 'پیش‌فرض'
+    : null;
+
+  const stockPolicyLabel = !autoDeductStock
+    ? 'بدون کسر خودکار انبار'
+    : isInvoiceBlockedByStock
+    ? `کسری ${toPersianDigits(stockShortageCount)} قلم (ثبت مسدود)`
+    : isInvoiceWarnedByStock
+    ? `کسری ${toPersianDigits(stockShortageCount)} قلم (با هشدار)`
+    : 'کسر موجودی انبار';
+
+  const closeOnEscape = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150 font-['Vazirmatn']"
+      onClick={closeModal}
+      onKeyDown={closeOnEscape}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl w-full ${
+          showProformaOption ? 'sm:max-w-lg' : 'sm:max-w-md'
+        } shadow-2xl border border-slate-100 dark:border-slate-800 overflow-hidden flex flex-col animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-150`}
+      >
+        {/* Mobile grab handle */}
+        <div className="sm:hidden pt-2 flex justify-center">
+          <div className="w-9 h-1 rounded-full bg-slate-300/90 dark:bg-slate-700" />
+        </div>
+
+        {/* Header */}
+        <div className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-2.5 sm:pb-3 sm:border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="hidden sm:flex w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 items-center justify-center shrink-0 border border-blue-100 dark:border-blue-900/50">
+              {willPrint ? <Printer className="w-4 h-4 stroke-[2.2]" /> : <FileText className="w-4 h-4 stroke-[2.2]" />}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-slate-100 leading-tight truncate">
+                  {willPrint ? 'ثبت و چاپ به صورت' : 'نوع ثبت سند'}
+                </h3>
+                <span className="sm:hidden text-xs font-black text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                  {formatPrice(finalTotal)}
+                </span>
+              </div>
+              <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate mt-0.5">
+                {willPrint ? 'پس از انتخاب، سند ثبت و چاپ باز می‌شود' : 'نوع نهایی سند را طبق سیاست فروش انتخاب کنید'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeModal}
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            aria-label="بستن"
+            title="بستن (ESC)"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Desktop Summary Strip */}
+        <div className="hidden sm:block px-5 pt-3">
+          <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+              <span className="font-bold text-slate-700 dark:text-slate-200 truncate max-w-[140px]">
+                {customerName?.trim() || 'مشتری متفرقه'}
+              </span>
+              <span className="text-slate-300 dark:text-slate-600">•</span>
+              <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                {toPersianDigits(items.length)} قلم
+              </span>
+              {(isOfficial || taxEnabled) && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    {isOfficial ? 'رسمی' : `مالیات ${toPersianDigits(safeTaxRate ?? 0)}٪`}
+                  </span>
+                </>
+              )}
+            </div>
+            <span className="font-black text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0 text-sm">
+              {formatPrice(finalTotal)}
+            </span>
+          </div>
+        </div>
+
+        {/* Policy-Aware Options Grid */}
+        <div
+          className={`px-4 py-2 sm:p-5 grid gap-2 sm:gap-3 ${
+            showProformaOption ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+          }`}
+        >
+          {/* Option 1: فاکتور فروش (قطعی) */}
+          <button
+            type="button"
+            onClick={() => handleConfirmSaveWithType(false, saveTypePromptModal.shouldPrint)}
+            className={`w-full text-right p-3 sm:p-4 rounded-2xl border sm:border-2 transition-all flex flex-row sm:flex-col items-center sm:items-stretch justify-between gap-2.5 sm:gap-3 group cursor-pointer active:scale-[0.98] ${
+              isInvoiceBlockedByStock
+                ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/60 dark:bg-rose-950/25 hover:border-rose-400'
+                : !isProforma
+                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/40 hover:bg-emerald-50 dark:hover:bg-emerald-950/60'
+                : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:border-emerald-400 dark:hover:border-emerald-600'
+            }`}
+          >
+            <div className="flex items-center sm:items-start justify-between gap-2 min-w-0 flex-1 sm:flex-none">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl text-white flex items-center justify-center shrink-0 transition-transform group-hover:scale-105 ${
+                    isInvoiceBlockedByStock ? 'bg-rose-600' : 'bg-emerald-600'
+                  }`}
+                >
+                  {isInvoiceBlockedByStock ? (
+                    <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" />
+                  ) : (
+                    <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="font-black text-slate-900 dark:text-slate-100 text-sm truncate">
+                    {isOfficial ? 'فاکتور فروش رسمی' : 'فاکتور فروش'}
+                  </div>
+                  {/* Mobile concise 1-line subtitle */}
+                  <div
+                    className={`sm:hidden text-[10.5px] font-medium truncate mt-0.5 ${
+                      isInvoiceBlockedByStock
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : isInvoiceWarnedByStock
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {paymentStatus === 'unpaid' ? 'نسیه' : 'ثبت مالی'} • {stockPolicyLabel}
+                  </div>
+                  {/* Desktop status badge */}
+                  {(!isProforma || (isEditing && isProforma)) && (
+                    <span
+                      className={`hidden sm:inline-block mt-0.5 text-[10px] font-bold ${
+                        isInvoiceBlockedByStock
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : 'text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {invoiceBadgeLabel}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 shrink-0 sm:hidden" />
+
+            {/* Desktop detail rows */}
+            <div className="hidden sm:block w-full pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1 text-[11px] font-medium">
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                <span>حسابداری:</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                  {paymentStatus === 'unpaid' ? 'ثبت نسیه' : 'اعمال می‌شود'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300 gap-2">
+                <span className="shrink-0">انبار:</span>
+                <span
+                  className={`font-bold truncate ${
+                    isInvoiceBlockedByStock
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : isInvoiceWarnedByStock
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : autoDeductStock
+                      ? 'text-slate-800 dark:text-slate-100'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {stockPolicyLabel}
+                </span>
+              </div>
+            </div>
+          </button>
+
+          {/* Option 2: پیش‌فاکتور (پیش‌نویس) */}
+          {showProformaOption && (
+            <button
+              type="button"
+              onClick={() => handleConfirmSaveWithType(true, saveTypePromptModal.shouldPrint)}
+              className={`w-full text-right p-3 sm:p-4 rounded-2xl border sm:border-2 transition-all flex flex-row sm:flex-col items-center sm:items-stretch justify-between gap-2.5 sm:gap-3 group cursor-pointer active:scale-[0.98] ${
+                isProforma || isInvoiceBlockedByStock
+                  ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-50 dark:hover:bg-indigo-950/60'
+                  : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:border-indigo-400 dark:hover:border-indigo-600'
+              }`}
+            >
+              <div className="flex items-center sm:items-start justify-between gap-2 min-w-0 flex-1 sm:flex-none">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 transition-transform group-hover:scale-105">
+                    <FileText className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.2]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-black text-slate-900 dark:text-slate-100 text-sm truncate">
+                      پیش‌فاکتور
+                    </div>
+                    {/* Mobile concise 1-line subtitle */}
+                    <div className="sm:hidden text-[10.5px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {isInvoiceBlockedByStock ? 'پیشنهادی • ' : ''}بدون ثبت مالی و کسر انبار
+                    </div>
+                    {/* Desktop status badge */}
+                    {proformaBadgeLabel && (
+                      <span className="hidden sm:inline-block mt-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                        {proformaBadgeLabel}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <ChevronLeft className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 shrink-0 sm:hidden" />
+
+              {/* Desktop detail rows */}
+              <div className="hidden sm:block w-full pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1 text-[11px] font-medium">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>حسابداری:</span>
+                  <span className="font-bold text-slate-500 dark:text-slate-400">بدون ثبت مالی</span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>انبار:</span>
+                  <span className="font-bold text-indigo-700 dark:text-indigo-300">بدون کسر موجودی</span>
+                </div>
+              </div>
+            </button>
+          )}
+        </div>
+
+        {/* Contextual Hint when stock blocks final invoice */}
+        {isInvoiceBlockedByStock && showProformaOption && (
+          <div className="px-4 sm:px-5 pb-2 sm:pb-3 sm:-mt-1.5">
+            <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/70 rounded-xl px-3 py-1.5 sm:py-2 leading-relaxed">
+              <span className="sm:hidden">کسری موجودی؛ ثبت به‌صورت <b>پیش‌فاکتور</b> مجاز است.</span>
+              <span className="hidden sm:inline">طبق سیاست انبار، مجوز موجودی منفی غیرفعال است؛ می‌توانید این سند را موقتاً به عنوان <b>پیش‌فاکتور</b> ثبت کنید.</span>
+            </div>
+          </div>
+        )}
+
+        {/* Cancel Action with Safe Area */}
+        <div className="px-4 sm:px-5 pt-1 sm:pt-2.5 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] sm:pb-4 sm:border-t border-slate-100 dark:border-slate-800 sm:bg-slate-50/60 sm:dark:bg-slate-800/40">
+          <button
+            type="button"
+            onClick={closeModal}
+            className="w-full py-2 sm:py-2.5 rounded-xl sm:border border-slate-200 dark:border-slate-700/80 sm:bg-white sm:dark:bg-slate-900 text-slate-500 sm:text-slate-600 dark:text-slate-400 sm:dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition-colors cursor-pointer"
+          >
+            <span className="sm:hidden">انصراف</span>
+            <span className="hidden sm:inline">انصراف و بازگشت</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function renderInvoiceBuilderRowModals(ctx: any) {
   const {
     clean,
@@ -923,126 +1268,7 @@ export function renderInvoiceBuilderRowModals(ctx: any) {
       />
 
       {/* MODAL: CHOOSE INVOICE VS PROFORMA ON FINAL SUBMISSION */}
-      {saveTypePromptModal.isOpen && (
-        <div
-          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150 font-['Vazirmatn']"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              setSaveTypePromptModal({ isOpen: false, shouldPrint: false });
-            }
-          }}
-        >
-          <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl border border-slate-100 dark:border-slate-800 space-y-4 animate-in zoom-in-95 duration-150">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 border border-blue-100 dark:border-blue-900/50 shadow-2xs">
-                  <FileText className="w-5 h-5 stroke-[2.2]" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-base font-black text-slate-900 dark:text-slate-100 leading-tight">
-                    انتخاب نوع ثبت سند
-                  </h3>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate mt-0.5">
-                    مایلید این سند به چه صورت در سیستم ثبت گردد؟
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSaveTypePromptModal({ isOpen: false, shouldPrint: false })}
-                className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                title="بستن (ESC)"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Options */}
-            <div className="space-y-3 pt-1">
-              {/* Option 1: فاکتور فروش (قطعی) */}
-              <button
-                type="button"
-                onClick={() => handleConfirmSaveWithType(false, saveTypePromptModal.shouldPrint)}
-                className={`w-full text-right p-4 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 group cursor-pointer shadow-xs active:scale-[0.99] ${
-                  !isProforma
-                    ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/50 hover:bg-emerald-100/90 dark:hover:bg-emerald-900/60'
-                    : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:border-emerald-400 dark:hover:border-emerald-600 hover:bg-emerald-50/40'
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0 group-hover:scale-105 transition-transform">
-                    <Check className="w-6 h-6 stroke-[2.5]" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-black text-slate-900 dark:text-slate-100 text-sm sm:text-base">
-                        ثبت به عنوان فاکتور فروش
-                      </span>
-                      {!isProforma && (
-                        <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-full font-bold">
-                          پیش‌فرض
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                      ثبت فاکتور رسمی قطعی، ثبت در مانده و گردش حسابداری طرف‌حساب و کسر موجودی انبار
-                    </p>
-                  </div>
-                </div>
-                <ChevronLeft className="w-5 h-5 text-emerald-700 dark:text-emerald-300 shrink-0 group-hover:-translate-x-1 transition-transform" />
-              </button>
-
-              {/* Option 2: پیش‌فاکتور (پیش‌نویس) */}
-              {settings.enableProforma !== false && (
-                <button
-                  type="button"
-                  onClick={() => handleConfirmSaveWithType(true, saveTypePromptModal.shouldPrint)}
-                  className={`w-full text-right p-4 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 group cursor-pointer shadow-xs active:scale-[0.99] ${
-                    isProforma
-                      ? 'border-indigo-500 bg-indigo-50/80 dark:bg-indigo-950/50 hover:bg-indigo-100/90 dark:hover:bg-indigo-900/60'
-                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:border-indigo-400 dark:hover:border-indigo-600 hover:bg-indigo-50/40'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-xs shrink-0 group-hover:scale-105 transition-transform">
-                      <FileText className="w-6 h-6 stroke-[2.2]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black text-slate-900 dark:text-slate-100 text-sm sm:text-base">
-                          ثبت به عنوان پیش‌فاکتور
-                        </span>
-                        {isProforma && (
-                          <span className="text-[10px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">
-                            پیش‌فرض
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                        پیش‌نویس استعلام قیمت؛ بدون اعمال در حسابداری و بدون کسر از موجودی انبار
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronLeft className="w-5 h-5 text-indigo-700 dark:text-indigo-300 shrink-0 group-hover:-translate-x-1 transition-transform" />
-                </button>
-              )}
-            </div>
-
-            {/* Cancel Button */}
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setSaveTypePromptModal({ isOpen: false, shouldPrint: false })}
-                className="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold transition-colors cursor-pointer"
-              >
-                انصراف و بازگشت
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {saveTypePromptModal.isOpen && <SaveTypePromptModal ctx={ctx} />}
 
     </>
   );

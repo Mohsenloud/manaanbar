@@ -79,6 +79,490 @@ import {
 } from '../../utils/codeGenerator';
 
 
+function MobileCheckoutModal({ ctx }: { ctx: any }) {
+  const {
+    chequeDueDate,
+    chequeName,
+    chequeNumber,
+    dueDate,
+    enabledPaymentMethods = [],
+    extraDiscount,
+    finalTotal,
+    handleFinalSubmit,
+    handleFormatAllLinesWithBullet,
+    handleNotesChange,
+    handleNotesFocus,
+    handleNotesKeyDown,
+    items,
+    notes,
+    paidAmount,
+    paymentMethod,
+    paymentStatus,
+    renderVatControlCard,
+    setChequeDueDate,
+    setChequeName,
+    setChequeNumber,
+    setDueDate,
+    setExtraDiscount,
+    setIsCheckoutModalOpen,
+    setPaidAmount,
+    setPaymentMethod,
+    setPaymentStatus,
+    settings,
+    subtotal,
+    taxAmount,
+    taxEnabled,
+    taxRate,
+    totalDiscount,
+  } = ctx;
+
+  const [showDiscount, setShowDiscount] = useState(false);
+  const [showVat, setShowVat] = useState(false);
+  const [showDueDate, setShowDueDate] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
+
+  const canDiscount = settings.enableInvoiceDiscount !== false;
+  const canDueDate = settings.enableDueDate !== false;
+  const canNotes = settings.enableInvoiceNotes !== false;
+
+  const isDiscountOpen = canDiscount && (showDiscount || Number(extraDiscount) > 0);
+  const isVatOpen = showVat || Boolean(taxEnabled);
+  const isDueDateOpen =
+    canDueDate && (showDueDate || Boolean(dueDate?.trim()) || paymentStatus === 'unpaid');
+  const isNotesOpen = canNotes && (showNotes || Boolean(notes?.trim()));
+
+  const remainingAmount = Math.max(0, finalTotal - (Number(paidAmount) || 0));
+  const hasSecondarySummary = totalDiscount > 0 || taxEnabled;
+  const fallbackCashMethod = enabledPaymentMethods.find((m: any) => m !== 'credit') || 'cash';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3"
+      onClick={() => setIsCheckoutModalOpen(false)}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[92dvh] sm:max-h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95"
+      >
+        {/* Pinned Header */}
+        <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4 stroke-[2.2]" />
+            </div>
+            <h3 className="font-extrabold text-slate-900 dark:text-slate-100 text-sm sm:text-base truncate">
+              تسویه و ثبت فاکتور
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsCheckoutModalOpen(false)}
+            aria-label="بستن"
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3.5">
+          {/* 1. Compact Hero Financial Summary */}
+          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-2xl px-3.5 py-3 border border-slate-200/80 dark:border-slate-700/80">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] sm:text-xs font-bold text-slate-500 dark:text-slate-400">
+                قابل پرداخت ({toPersianDigits(items.length)} قلم)
+              </span>
+              <span className="font-black text-emerald-700 dark:text-emerald-300 text-lg sm:text-xl tabular-nums">
+                {formatPrice(finalTotal)}
+              </span>
+            </div>
+
+            {hasSecondarySummary && (
+              <div className="mt-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                <span className="text-slate-600 dark:text-slate-300">
+                  جمع: <b className="font-bold">{formatPrice(subtotal)}</b>
+                </span>
+                {totalDiscount > 0 && (
+                  <span className="text-rose-600 dark:text-rose-400 font-bold">
+                    تخفیف: - {formatPrice(totalDiscount)}
+                  </span>
+                )}
+                {taxEnabled && (
+                  <span className="text-slate-600 dark:text-slate-300">
+                    مالیات ({toPersianDigits(taxRate)}٪): <b className="font-bold">+ {formatPrice(taxAmount)}</b>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Quick Toggle Chips for Optional Details */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canDiscount && (
+              <button
+                type="button"
+                onClick={() => setShowDiscount((prev) => !prev)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer active:scale-95 ${
+                  isDiscountOpen
+                    ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                    : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Percent className="w-3 h-3" />
+                <span>{Number(extraDiscount) > 0 ? `تخفیف: ${formatPrice(extraDiscount)}` : 'تخفیف'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowVat((prev) => !prev)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer active:scale-95 ${
+                taxEnabled
+                  ? 'border-emerald-300 dark:border-emerald-700/80 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                  : isVatOpen
+                  ? 'border-slate-400 dark:border-slate-500 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                  : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Tag className="w-3 h-3" />
+              <span>{taxEnabled ? `مالیات ${toPersianDigits(taxRate)}٪` : 'ارزش افزوده'}</span>
+            </button>
+
+            {canDueDate && (
+              <button
+                type="button"
+                onClick={() => setShowDueDate((prev) => !prev)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer active:scale-95 ${
+                  isDueDateOpen
+                    ? 'border-blue-300 dark:border-blue-800/80 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Calendar className="w-3 h-3" />
+                <span>{dueDate?.trim() ? `سررسید: ${dueDate}` : 'سررسید'}</span>
+              </button>
+            )}
+
+            {canNotes && (
+              <button
+                type="button"
+                onClick={() => setShowNotes((prev) => !prev)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer active:scale-95 ${
+                  isNotesOpen
+                    ? 'border-indigo-300 dark:border-indigo-800/80 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <FileText className="w-3 h-3" />
+                <span>{notes?.trim() ? 'یادداشت ✓' : 'یادداشت'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Expanded Optional Controls */}
+          {isDiscountOpen && (
+            <div className="p-2.5 rounded-xl bg-rose-50/40 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-800/60">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
+                تخفیف مازاد فاکتور:
+              </label>
+              <NumericInput
+                min={0}
+                value={extraDiscount || ''}
+                onChange={(num) => setExtraDiscount(num)}
+                placeholder="مبلغ تخفیف"
+                currency={settings.currency}
+                className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-lg px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 text-left focus:ring-2 focus:ring-rose-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {isVatOpen && renderVatControlCard(true)}
+
+          {/* 3. Payment Method (Compact Touch Grid) */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+              روش تسویه
+            </label>
+            <div
+              id="checkout-payment-methods-grid"
+              className={`grid gap-2 ${
+                enabledPaymentMethods.length >= 4
+                  ? 'grid-cols-3 sm:grid-cols-5'
+                  : enabledPaymentMethods.length === 3
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2'
+              }`}
+            >
+              {settings.enableCashPayment !== false && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('cash')}
+                  className={`py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-97 ${
+                    paymentMethod === 'cash'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Banknote className="w-4 h-4" />
+                  <span>نقدی</span>
+                </button>
+              )}
+
+              {settings.enablePosPayment !== false && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('pos')}
+                  className={`py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-97 ${
+                    paymentMethod === 'pos'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <CreditCard className="w-4 h-4" />
+                  <span>کارتخوان</span>
+                </button>
+              )}
+
+              {settings.enableChequePayment !== false && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('cheque')}
+                  className={`py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-97 ${
+                    paymentMethod === 'cheque'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Landmark className="w-4 h-4" />
+                  <span>چک</span>
+                </button>
+              )}
+
+              {settings.enableTransferPayment !== false && (
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('transfer')}
+                  className={`py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-97 ${
+                    paymentMethod === 'transfer'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <ArrowUpDown className="w-4 h-4" />
+                  <span>حواله</span>
+                </button>
+              )}
+
+              {settings.enableCreditPayment !== false && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('credit');
+                    if (paymentStatus === 'paid') {
+                      setPaymentStatus('unpaid');
+                      setPaidAmount(0);
+                    }
+                  }}
+                  className={`py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-colors flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-97 ${
+                    paymentMethod === 'credit'
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/50 text-blue-800 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Calendar className="w-4 h-4" />
+                  <span>نسیه</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 4. Payment Status (Segmented Control) */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1.5">
+              وضعیت پرداخت
+            </label>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentStatus('paid');
+                  setPaidAmount(finalTotal);
+                  if (paymentMethod === 'credit') {
+                    setPaymentMethod(fallbackCashMethod);
+                  }
+                }}
+                className={`py-2 text-center rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  paymentStatus === 'paid'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                تسویه کامل
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentStatus('partial');
+                  if (paidAmount <= 0 || paidAmount >= finalTotal) {
+                    setPaidAmount(Math.round(finalTotal / 2));
+                  }
+                  if (paymentMethod === 'credit') {
+                    setPaymentMethod(fallbackCashMethod);
+                  }
+                }}
+                className={`py-2 text-center rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  paymentStatus === 'partial'
+                    ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                بیعانه / بخشی
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentStatus('unpaid');
+                  setPaidAmount(0);
+                  setPaymentMethod('credit');
+                }}
+                className={`py-2 text-center rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  paymentStatus === 'unpaid'
+                    ? 'bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                نسیه
+              </button>
+            </div>
+          </div>
+
+          {/* Partial Payment + Live Remaining Balance */}
+          {paymentStatus === 'partial' && (
+            <div className="p-2.5 rounded-xl bg-amber-50/50 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-800/60 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <label className="font-bold text-slate-700 dark:text-slate-200">مبلغ دریافتی:</label>
+                <span className="font-bold text-amber-700 dark:text-amber-300 tabular-nums">
+                  مانده: {formatPrice(remainingAmount)}
+                </span>
+              </div>
+              <NumericInput
+                min={0}
+                value={paidAmount || ''}
+                onChange={(num) => setPaidAmount(num)}
+                placeholder="مبلغ پرداختی"
+                currency={settings.currency}
+                showWords={true}
+                className="w-full bg-white dark:bg-slate-900 border border-amber-300/80 dark:border-amber-700/70 rounded-lg px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 text-left focus:ring-2 focus:ring-amber-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {/* Cheque Details */}
+          {paymentMethod === 'cheque' && (
+            <div className="p-2.5 bg-amber-50/60 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded-xl space-y-1.5 text-xs">
+              <span className="font-bold text-amber-900 dark:text-amber-200 block text-[11px]">
+                مشخصات چک صیادی
+              </span>
+              <input
+                type="text"
+                value={chequeNumber}
+                onChange={(e) => setChequeNumber(e.target.value)}
+                placeholder="شناسه ۱۶ رقمی صیادی"
+                className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2.5 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={chequeDueDate}
+                  onChange={(e) => setChequeDueDate(e.target.value)}
+                  placeholder="سررسید چک"
+                  className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-2 text-xs text-center text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                />
+                <input
+                  type="text"
+                  value={chequeName}
+                  onChange={(e) => setChequeName(e.target.value)}
+                  placeholder="صاحب حساب"
+                  className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-lg px-2 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Due Date (Expanded via Chip or Unpaid) */}
+          {isDueDateOpen && (
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                تاریخ سررسید تسویه:
+              </label>
+              <input
+                type="text"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                placeholder="مثلاً ۱۴۰۵/۰۹/۳۰"
+                className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 text-center focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+          )}
+
+          {/* Notes (Expanded via Chip or Existing Content) */}
+          {isNotesOpen && (
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  یادداشت فاکتور
+                </label>
+                <button
+                  type="button"
+                  onClick={handleFormatAllLinesWithBullet}
+                  className="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold cursor-pointer hover:underline"
+                  title="افزودن بولت (•) به تمام خطوط توضیحات"
+                >
+                  • بولت‌گذاری
+                </button>
+              </div>
+              <textarea
+                value={notes}
+                onChange={handleNotesChange}
+                onKeyDown={handleNotesKeyDown}
+                onFocus={handleNotesFocus}
+                rows={2}
+                placeholder="توضیحات فاکتور (Enter خط جدید با بولت)..."
+                className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 focus:outline-none leading-relaxed resize-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Pinned Action Bar with Safe Area */}
+        <div className="shrink-0 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] border-t border-slate-200/80 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            id="btn-save-and-print"
+            onClick={() => handleFinalSubmit(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-extrabold text-xs sm:text-sm py-3 px-2 rounded-2xl transition-all shadow-sm shadow-emerald-600/20 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Printer className="w-4 h-4 shrink-0" />
+            <span className="truncate">ثبت و چاپ</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-save-final"
+            onClick={() => handleFinalSubmit(false)}
+            className="bg-[#1877f2] hover:bg-blue-600 active:scale-98 text-white font-extrabold text-xs sm:text-sm py-3 px-2 rounded-2xl transition-all shadow-sm shadow-blue-500/20 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Check className="w-4 h-4 shrink-0" />
+            <span className="truncate">ثبت نهایی</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function renderInvoiceBuilderCheckoutModals(ctx: any) {
   const {
     autoApplyOfficialTax,
@@ -697,456 +1181,7 @@ export function renderInvoiceBuilderCheckoutModals(ctx: any) {
       )}
 
       {/* MODAL 6: CHECKOUT / SETTLEMENT & PRINT (تسویه و ثبت نهایی) */}
-      {isCheckoutModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-lg lg:max-w-2xl p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto animate-in zoom-in-95">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-blue-100 dark:bg-blue-950/70 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                  <FileText className="w-5 h-5 stroke-[2.2]" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-slate-900 dark:text-slate-100 text-base">تسویه حساب و ثبت فاکتور</h3>
-                  <span className="text-[11px] text-slate-400 font-medium">روش تسویه و ثبت نهایی سند</span>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsCheckoutModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Financial Summary Card */}
-            <div className="bg-slate-50 dark:bg-slate-800/70 rounded-2xl p-3.5 border border-slate-200 dark:border-slate-700/80 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                <span>جمع اقلام ({toPersianDigits(items.length)} قلم):</span>
-                <span className="font-bold">{formatPrice(subtotal)}</span>
-              </div>
-
-              {totalDiscount > 0 && (
-                <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 font-bold">
-                  <span>تخفیف کل:</span>
-                  <span>- {formatPrice(totalDiscount)}</span>
-                </div>
-              )}
-
-              {taxEnabled && (
-                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                  <span>مالیات بر ارزش افزوده ({toPersianDigits(taxRate)}٪):</span>
-                  <span className="font-bold">+ {formatPrice(taxAmount)}</span>
-                </div>
-              )}
-
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700/80 flex items-center justify-between text-sm font-black text-slate-900 dark:text-slate-100">
-                <span>مبلغ قابل پرداخت نهایی:</span>
-                <span className="text-emerald-700 dark:text-emerald-300 text-base">{formatPrice(finalTotal)}</span>
-              </div>
-            </div>
-
-            {/* Extra Discount Input */}
-            {settings.enableInvoiceDiscount !== false && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  تخفیف کلی مازاد روی فاکتور:
-                </label>
-                <NumericInput
-                  min={0}
-                  value={extraDiscount || ''}
-                  onChange={(num) => setExtraDiscount(num)}
-                  placeholder="مبلغ تخفیف مازاد"
-                  currency={settings.currency}
-                  className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 text-left focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-            )}
-
-            {/* VAT / Official Invoice Control */}
-            {renderVatControlCard(false)}
-
-            {/* Payment Method Selector */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">
-                روش پرداخت / تسویه:
-              </label>
-              <div id="checkout-payment-methods-grid" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {settings.enableCashPayment !== false && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('cash')}
-                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                      paymentMethod === 'cash'
-                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-200 shadow-xs ring-1 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 hover:bg-slate-50/70 dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                          paymentMethod === 'cash'
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover:bg-slate-200'
-                        }`}
-                      >
-                        <Banknote className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">پرداخت نقدی</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">دریافت وجه نقد فوری</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                        paymentMethod === 'cash'
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70'
-                      }`}
-                    >
-                      {paymentMethod === 'cash' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                    </div>
-                  </button>
-                )}
-
-                {settings.enablePosPayment !== false && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('pos')}
-                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                      paymentMethod === 'pos'
-                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-200 shadow-xs ring-1 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 hover:bg-slate-50/70 dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                          paymentMethod === 'pos'
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover:bg-slate-200'
-                        }`}
-                      >
-                        <CreditCard className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">کارتخوان (POS)</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">پایانه فروشگاهی</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                        paymentMethod === 'pos'
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70'
-                      }`}
-                    >
-                      {paymentMethod === 'pos' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                    </div>
-                  </button>
-                )}
-
-                {settings.enableChequePayment !== false && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('cheque')}
-                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                      paymentMethod === 'cheque'
-                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-200 shadow-xs ring-1 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 hover:bg-slate-50/70 dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                          paymentMethod === 'cheque'
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover:bg-slate-200'
-                        }`}
-                      >
-                        <Landmark className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">چک صیادی</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">ثبت مشخصات و سررسید</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                        paymentMethod === 'cheque'
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70'
-                      }`}
-                    >
-                      {paymentMethod === 'cheque' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                    </div>
-                  </button>
-                )}
-
-                {settings.enableTransferPayment !== false && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod('transfer')}
-                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                      paymentMethod === 'transfer'
-                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-200 shadow-xs ring-1 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 hover:bg-slate-50/70 dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                          paymentMethod === 'transfer'
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover:bg-slate-200'
-                        }`}
-                      >
-                        <ArrowUpDown className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">کارت به کارت / حواله</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">انتقال وجه و شماره پیگیری</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                        paymentMethod === 'transfer'
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70'
-                      }`}
-                    >
-                      {paymentMethod === 'transfer' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                    </div>
-                  </button>
-                )}
-
-                {settings.enableCreditPayment !== false && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod('credit');
-                      if (paymentStatus === 'paid') {
-                        setPaymentStatus('unpaid');
-                        setPaidAmount(0);
-                      }
-                    }}
-                    className={`group p-3 rounded-2xl border text-right transition-all flex items-center justify-between gap-3 cursor-pointer select-none active:scale-[0.99] ${
-                      paymentMethod === 'credit'
-                        ? 'border-blue-600 bg-blue-50/80 dark:bg-blue-950/50 text-blue-950 dark:text-blue-200 shadow-xs ring-1 ring-blue-500/20'
-                        : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 hover:bg-slate-50/70 dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
-                          paymentMethod === 'credit'
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover:bg-slate-200'
-                        }`}
-                      >
-                        <Calendar className="w-5 h-5" />
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">حساب دفتری / نسیه</span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">ثبت در حساب مشتری و تسویه آتی</span>
-                      </div>
-                    </div>
-                    <div
-                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all ${
-                        paymentMethod === 'credit'
-                          ? 'border-blue-600 bg-blue-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/70'
-                      }`}
-                    >
-                      {paymentMethod === 'credit' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                    </div>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Payment Status (Paid / Unpaid / Partial) */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                وضعیت پرداخت:
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentStatus('paid');
-                    setPaidAmount(finalTotal);
-                    if (paymentMethod === 'credit') {
-                      setPaymentMethod('cash');
-                    }
-                  }}
-                  className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors ${
-                    paymentStatus === 'paid'
-                      ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300'
-                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  تسویه کامل
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentStatus('partial');
-                    if (paidAmount <= 0 || paidAmount >= finalTotal) {
-                      setPaidAmount(Math.round(finalTotal / 2));
-                    }
-                    if (paymentMethod === 'credit') {
-                      setPaymentMethod('cash');
-                    }
-                  }}
-                  className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors ${
-                    paymentStatus === 'partial'
-                      ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
-                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  بیعانه / بخشی
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentStatus('unpaid');
-                    setPaidAmount(0);
-                    setPaymentMethod('credit');
-                  }}
-                  className={`py-2 text-center rounded-xl text-xs font-bold border transition-colors ${
-                    paymentStatus === 'unpaid'
-                      ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300'
-                      : 'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  نسیه / مانده حساب
-                </button>
-              </div>
-            </div>
-
-            {/* If Partial: Paid Amount input */}
-            {paymentStatus === 'partial' && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  مبلغ پرداخت شده نقدی / علی‌الحساب:
-                </label>
-                <NumericInput
-                  min={0}
-                  value={paidAmount || ''}
-                  onChange={(num) => setPaidAmount(num)}
-                  placeholder="مبلغ پرداختی"
-                  currency={settings.currency}
-                  showWords={true}
-                  className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 text-left focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-            )}
-
-            {/* Invoice Due Date (if enableDueDate !== false) */}
-            {settings.enableDueDate !== false && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  تاریخ سررسید تسویه فاکتور (اختیاری):
-                </label>
-                <input
-                  type="text"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  placeholder="مثلاً ۱۴۰۵/۰۹/۳۰"
-                  className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 text-center focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </div>
-            )}
-
-            {/* If Cheque: Cheque Details */}
-            {paymentMethod === 'cheque' && (
-              <div className="p-3 bg-amber-50/70 dark:bg-amber-950/45 border border-amber-200 dark:border-amber-800/70 rounded-2xl space-y-2">
-                <span className="text-xs font-extrabold text-amber-900 dark:text-amber-200 block">مشخصات چک صیادی:</span>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={chequeNumber}
-                    onChange={(e) => setChequeNumber(e.target.value)}
-                    placeholder="شماره صیادی ۱۶ رقمی"
-                    className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-100"
-                  />
-                  <input
-                    type="text"
-                    value={chequeDueDate}
-                    onChange={(e) => setChequeDueDate(e.target.value)}
-                    placeholder="تاریخ سررسید (۱۴۰۳/۰۵/۰۱)"
-                    className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-100 text-center"
-                  />
-                </div>
-                <input
-                  type="text"
-                  value={chequeName}
-                  onChange={(e) => setChequeName(e.target.value)}
-                  placeholder="نام صاحب حساب / بانک صادرکننده"
-                  className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/80 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 dark:text-slate-100"
-                />
-              </div>
-            )}
-
-            {/* Notes */}
-            {settings.enableInvoiceNotes !== false && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                    توضیحات و یادداشت فاکتور:
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleFormatAllLinesWithBullet}
-                    className="text-[10px] text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-200 font-bold flex items-center gap-1 cursor-pointer hover:underline"
-                    title="افزودن بولت (•) به تمام خطوط توضیحات"
-                  >
-                    <span>• بولت‌گذاری خطوط</span>
-                  </button>
-                </div>
-                <textarea
-                  value={notes}
-                  onChange={handleNotesChange}
-                  onKeyDown={handleNotesKeyDown}
-                  onFocus={handleNotesFocus}
-                  rows={3}
-                  placeholder="• هر توضیح را بنویسید؛ با زدن Enter در آغاز هر خط بولت (•) قرار داده می‌شود..."
-                  className="w-full bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-500 focus:outline-none leading-relaxed"
-                />
-                <p className="mt-1 text-[10px] text-slate-400">
-                  💡 با فشردن کلید Enter، به طور خودکار در اول هر خط یک بولت (•) گذاشته می‌شود.
-                </p>
-              </div>
-            )}
-
-            {/* Actions: Save & Print vs Save */}
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2">
-              <button
-                type="button"
-                id="btn-save-and-print"
-                onClick={() => handleFinalSubmit(true)}
-                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm py-3 rounded-2xl transition-all shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                <span>ثبت و چاپ فوری فاکتور</span>
-              </button>
-
-              <button
-                type="button"
-                id="btn-save-final"
-                onClick={() => handleFinalSubmit(false)}
-                className="flex-1 bg-[#1877f2] hover:bg-blue-600 text-white font-extrabold text-xs sm:text-sm py-3 rounded-2xl transition-all shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Check className="w-4 h-4" />
-                <span>ثبت نهایی فاکتور</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {isCheckoutModalOpen && <MobileCheckoutModal ctx={ctx} />}
 
     </>
   );

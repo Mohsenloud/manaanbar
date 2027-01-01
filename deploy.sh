@@ -5,6 +5,20 @@ set -Eeuo pipefail
 export DOCKER_BUILDKIT=1
 export COMPOSE_DOCKER_CLI_BUILD=1
 
+APP_CONTAINER="mana_factor_app"
+PG_CONTAINER="mana_postgres_db"
+NGINX_CONTAINER="mana_nginx_proxy"
+LOCAL_APP_IMAGE="mana-factor-app:latest"
+ROLLBACK_IMAGE_TAG="mana-factor-app:rollback"
+START_TS=$(date +%s)
+LOCK_FD=""
+
+cleanup_temp() {
+  if [ -n "${LOCK_FD:-}" ]; then
+    flock -u "$LOCK_FD" 2>/dev/null || true
+  fi
+}
+
 on_error() {
   local exit_code="$?"
   local line_no="${1:-?}"
@@ -12,6 +26,7 @@ on_error() {
   exit "$exit_code"
 }
 trap 'on_error "$LINENO"' ERR
+trap 'cleanup_temp' EXIT
 
 SKIP_PULL=0
 LOCAL_BUILD=0
@@ -19,9 +34,13 @@ PULL_LATEST=0
 NO_BACKUP=0
 SKIP_PRUNE=0
 GEN_INIT_PASSWORDS=0
+AUTO_ROLLBACK=0
+DO_ROLLBACK=0
+DOWNLOAD_MODEL=0
 NO_CACHE_FLAG=""
 CLI_REPO_URL=""
 FORWARD_ARGS=()
+LAST_HEALTH_STATUS="unknown"
 
 print_help() {
   cat <<'EOF'
@@ -35,6 +54,9 @@ print_help() {
   --repo <URL>                   تنظیم/تغییر آدرس مخزن GitHub
   --generate-initial-passwords   ساخت تصادفی INITIAL_ADMIN_PASSWORD و INITIAL_USER_PASSWORD در نصب اول
                                  (به‌صورت پیش‌فرض خالی می‌ماند تا صفحه راه‌اندازی اولیه ادمین فعال شود)
+  --download-model               دانلود خودکار مدل محلی TinyASR (en-fa) و VAD در صورت نبود
+  --auto-rollback                بازگردانی خودکار به نسخه قبلی در صورت ناموفق بودن بررسی سلامت
+  --rollback                     بازگردانی فوری اپلیکیشن به آخرین ایمیج rollback ذخیره‌شده
   --no-backup                    رد کردن بکاپ اضطراری قبل از دیپلوی
   --skip-prune                   عدم پاکسازی ایمیج‌ها و کش قدیمی Docker پس از دیپلوی
   -h, --help                     نمایش همین راهنما
@@ -76,6 +98,17 @@ while [ "$#" -gt 0 ]; do
       GEN_INIT_PASSWORDS=1
       FORWARD_ARGS+=("$arg")
       ;;
+    --download-model)
+      DOWNLOAD_MODEL=1
+      FORWARD_ARGS+=("$arg")
+      ;;
+    --auto-rollback)
+      AUTO_ROLLBACK=1
+      FORWARD_ARGS+=("$arg")
+      ;;
+    --rollback)
+      DO_ROLLBACK=1
+      ;;
     --repo=*)
       CLI_REPO_URL="${arg#*=}"
       if [ -z "$CLI_REPO_URL" ]; then
@@ -113,9 +146,7 @@ read_env_var() {
   local line raw="" found=0
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
-    # Skip comments/empty lines
     [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
-    # Support optional leading "export "
     if [[ "$line" == export\ * ]]; then
       line="${line#export }"
       line="${line#"${line%%[![:space:]]*}"}"
@@ -131,13 +162,11 @@ read_env_var() {
     return
   fi
 
-  # Trim leading/trailing whitespace safely
   raw="${raw#"${raw%%[![:space:]]*}"}"
   raw="${raw%"${raw##*[![:space:]]}"}"
 
   if [[ "$raw" == \"*\" ]] && [ "${#raw}" -ge 2 ]; then
     raw="${raw:1:${#raw}-2}"
-    # Unescape characters inside double-quoted values
     raw="${raw//\\\"/\"}"
     raw="${raw//\\\$/\$}"
     raw="${raw//\\\`/\`}"
@@ -145,7 +174,6 @@ read_env_var() {
   elif [[ "$raw" == \'*\' ]] && [ "${#raw}" -ge 2 ]; then
     raw="${raw:1:${#raw}-2}"
   else
-    # Unquoted value: strip only whitespace-preceded inline comments
     raw=$(printf '%s' "$raw" | sed -E 's/[[:space:]]+#.*$//')
     raw="${raw%"${raw##*[![:space:]]}"}"
   fi
@@ -250,11 +278,151 @@ generate_random_hex() {
   fi
 }
 
+is_container_running() {
+  local name="$1"
+  docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$name"
+}
+
+wait_for_container_health() {
+  local container="$1"
+  local timeout_sec="$2"
+  local status="starting"
+  local elapsed
+
+  LAST_HEALTH_STATUS="starting"
+  for elapsed in $(seq 1 "$timeout_sec"); do
+    status=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container" 2>/dev/null || echo "starting")
+    LAST_HEALTH_STATUS="$status"
+    if [ "$status" = "healthy" ]; then
+      return 0
+    fi
+    if [ "$status" = "unhealthy" ] || [ "$status" = "exited" ] || [ "$status" = "dead" ]; then
+      return 1
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+is_retryable_docker_error() {
+  local log_file="$1"
+  grep -iqE 'EOF|i/o timeout|TLS handshake timeout|connection reset|temporary failure|no such host|Bad Gateway|Service Unavailable|Gateway Time-out|HTTP/[0-9.]+ 50[234]|status 50[234]|toomanyrequests|context deadline exceeded|net/http|registry-1\.docker\.io|ghcr\.io' "$log_file"
+}
+
+diagnose_docker_network_error() {
+  local log_file="$1"
+  if grep -iqE 'EOF|i/o timeout|TLS handshake timeout|connection reset|registry-1\.docker\.io|ghcr\.io' "$log_file"; then
+    cat >&2 <<'EOF'
+💡 راهنمای رفع خطای شبکه/EOF هنگام ارتباط با Docker Registry:
+   ۱) اتصال سرور به registry-1.docker.io یا ghcr.io ممکن است ناپایدار یا محدود باشد.
+   ۲) در /etc/docker/daemon.json یک registry-mirrors معتبر اضافه و Docker را ری‌استارت کنید (systemctl restart docker).
+   ۳) اگر ایمیج آماده در GHCR موجود است، از گزینه بدون --build یا میرور/پروکسی Docker استفاده کنید.
+EOF
+  fi
+}
+
+retry_docker_cmd() {
+  local max_attempts="$1"
+  local delay_sec="$2"
+  local label="$3"
+  shift 3
+
+  local attempt=1
+  local rc=1
+  local tmp_log
+  tmp_log=$(mktemp /tmp/mana-deploy-cmd.XXXXXX)
+
+  while [ "$attempt" -le "$max_attempts" ]; do
+    : > "$tmp_log"
+    if "$@" 2>&1 | tee "$tmp_log"; then
+      rm -f "$tmp_log"
+      return 0
+    else
+      rc=$?
+    fi
+
+    if [ "$attempt" -lt "$max_attempts" ] && is_retryable_docker_error "$tmp_log"; then
+      echo "⚠️ ${label} ناموفق بود (تلاش ${attempt}/${max_attempts} — خطای موقت شبکه/رجیستری)؛ تلاش مجدد تا ${delay_sec} ثانیه دیگر..." >&2
+      sleep "$delay_sec"
+      delay_sec=$((delay_sec * 2))
+      attempt=$((attempt + 1))
+      continue
+    fi
+
+    diagnose_docker_network_error "$tmp_log"
+    rm -f "$tmp_log"
+    return "$rc"
+  done
+
+  diagnose_docker_network_error "$tmp_log"
+  rm -f "$tmp_log"
+  return "$rc"
+}
+
+reload_nginx_safe() {
+  if is_container_running "$NGINX_CONTAINER"; then
+    docker exec "$NGINX_CONTAINER" sh -c 'rm -rf /tmp/nginx_static_cache/* && nginx -t && nginx -s reload' >/dev/null 2>&1 \
+      || echo "⚠️ هشدار: ریلود Nginx انجام نشد (تنظیمات فعلی یا کانتینر را بررسی کنید)."
+  fi
+}
+
+fix_data_ownership() {
+  if [ "$(id -u)" = "0" ] && [ -d "./data" ]; then
+    find ./data \( ! -user 1000 -o ! -group 1000 \) -exec chown 1000:1000 {} + 2>/dev/null || true
+  fi
+}
+
+perform_rollback() {
+  if ! docker image inspect "$ROLLBACK_IMAGE_TAG" >/dev/null 2>&1; then
+    echo "❌ خطا: ایمیج بازگردانی (${ROLLBACK_IMAGE_TAG}) برای rollback پیدا نشد." >&2
+    return 1
+  fi
+  echo "↩️ در حال بازگردانی اپلیکیشن به نسخه قبلی (${ROLLBACK_IMAGE_TAG})..."
+  docker tag "$ROLLBACK_IMAGE_TAG" "$LOCAL_APP_IMAGE"
+  if ! APP_IMAGE="$LOCAL_APP_IMAGE" docker compose up -d --force-recreate --no-deps app; then
+    echo "❌ خطا در اجرای کانتینر نسخه قبلی." >&2
+    return 1
+  fi
+  if ! wait_for_container_health "$APP_CONTAINER" 60; then
+    echo "❌ خطا: نسخه بازگردانی‌شده نیز سالم نشد (وضعیت: ${LAST_HEALTH_STATUS})." >&2
+    docker compose logs --tail=40 app >&2 || true
+    return 1
+  fi
+  reload_nginx_safe
+  echo "✅ بازگردانی به نسخه قبلی با موفقیت انجام شد."
+  return 0
+}
+
+print_rollback_hint() {
+  if docker image inspect "$ROLLBACK_IMAGE_TAG" >/dev/null 2>&1; then
+    echo "↩️ برای بازگردانی فوری به نسخه قبلی اجرا کنید: ./deploy.sh --rollback" >&2
+  elif [ -n "${PREV_APP_IMAGE:-}" ]; then
+    echo "ℹ️ شناسه ایمیج قبلی برای بررسی/بازگردانی: ${PREV_APP_IMAGE}" >&2
+  fi
+}
+
+acquire_deploy_lock() {
+  if ! command -v flock >/dev/null 2>&1; then
+    return 0
+  fi
+  local dir_hash lock_file
+  dir_hash=$(printf '%s' "$(pwd)" | cksum | awk '{print $1}')
+  lock_file="/tmp/mana-deploy-${dir_hash}.lock"
+  exec 9>"$lock_file"
+  if ! flock -n 9; then
+    echo "❌ خطا: یک اجرای هم‌زمان دیگر از deploy.sh برای همین پروژه در حال اجرا است." >&2
+    exit 1
+  fi
+  LOCK_FD=9
+}
+
 echo "====================================================="
 echo "🚀 شروع فرآیند نصب / بروزرسانی ایمن سامانه فاکتور و انبارداری..."
 echo "====================================================="
 
-# ۰. بررسی پیش‌نیازهای Docker و Docker Compose و فضای دیسک
+# ۰. جلوگیری از اجرای هم‌زمان و بررسی پیش‌نیازهای Docker و فضای دیسک
+acquire_deploy_lock
+
 if ! command -v docker >/dev/null 2>&1; then
   echo "❌ خطا: Docker روی این سرور نصب نیست. ابتدا Docker را نصب کنید." >&2
   exit 1
@@ -268,6 +436,11 @@ fi
 if ! docker info >/dev/null 2>&1; then
   echo "❌ خطا: سرویس Docker در حال اجرا نیست یا کاربر فعلی دسترسی به آن ندارد." >&2
   exit 1
+fi
+
+if [ "$DO_ROLLBACK" -eq 1 ]; then
+  perform_rollback
+  exit $?
 fi
 
 if command -v df >/dev/null 2>&1; then
@@ -340,28 +513,41 @@ if [ "$SKIP_PULL" -eq 0 ] && [ -d ".git" ]; then
       fi
     fi
 
-    chmod +x deploy.sh reset-admin.sh 2>/dev/null || true
+    chmod +x deploy.sh reset-admin.sh scripts/download-tinyasr-model.sh 2>/dev/null || true
     AFTER_DEPLOY_HASH=$(sha256sum deploy.sh 2>/dev/null | awk '{print $1}' || true)
 
     if [ -n "$BEFORE_DEPLOY_HASH" ] && [ -n "$AFTER_DEPLOY_HASH" ] && [ "$BEFORE_DEPLOY_HASH" != "$AFTER_DEPLOY_HASH" ]; then
       echo "🔄 اسکریپت deploy.sh در مخزن بروزرسانی شد؛ در حال اجرای نسخه جدید اسکریپت..."
+      cleanup_temp
       exec "$0" --skip-pull "${FORWARD_ARGS[@]}"
     fi
   fi
 fi
 
-# ۲. اطمینان از وجود پوشه دیتابیس و بکاپ روی هاست و مجوز نوشتن برای کاربر node (UID 1000)
+# ۲. اطمینان از وجود پوشه دیتابیس و مدل‌ها روی هاست و اصلاح هوشمند مجوز کاربر node (UID 1000)
 mkdir -p ./data/backups ./data/models
-if [ "$(id -u)" = "0" ]; then
-  chown -R 1000:1000 ./data 2>/dev/null || true
+fix_data_ownership
+
+if [ "$DOWNLOAD_MODEL" -eq 1 ]; then
+  if [ ! -s "./data/models/en-fa.tzf" ] || [ ! -s "./data/models/silero_vad.onnx" ]; then
+    if [ -f "./scripts/download-tinyasr-model.sh" ]; then
+      echo "🎙️ در حال دانلود مدل محلی TinyASR (en-fa) و VAD (--download-model)..."
+      bash ./scripts/download-tinyasr-model.sh || echo "⚠️ دانلود مدل TinyASR با خطا مواجه شد (دیپلوی ادامه می‌یابد)." >&2
+      fix_data_ownership
+    else
+      echo "⚠️ اسکریپت ./scripts/download-tinyasr-model.sh پیدا نشد." >&2
+    fi
+  else
+    echo "✅ مدل محلی TinyASR (en-fa) و VAD از قبل موجود است."
+  fi
 fi
 
 # ۳. راه‌اندازی هوشمند فایل .env (نصب جدید یا بازیابی ایمن در آپدیت)
 IS_FRESH_INSTALL=0
 
 if [ ! -f ".env" ] && [ -f ".env.example" ]; then
-  EXISTING_PG=$(docker ps -a --format '{{.Names}}' | grep -x 'mana_postgres_db' || true)
-  EXISTING_APP=$(docker ps -a --format '{{.Names}}' | grep -x 'mana_factor_app' || true)
+  EXISTING_PG=$(docker ps -a --format '{{.Names}}' | grep -x "$PG_CONTAINER" || true)
+  EXISTING_APP=$(docker ps -a --format '{{.Names}}' | grep -x "$APP_CONTAINER" || true)
   EXISTING_VOL=$(docker volume ls --format '{{.Name}}' | grep 'postgres_data$' || true)
 
   if [ -z "$EXISTING_PG" ] && [ -z "$EXISTING_VOL" ]; then
@@ -398,17 +584,17 @@ if [ ! -f ".env" ] && [ -f ".env.example" ]; then
     RECOVERED_SESSION_SECRET=""
 
     if [ -n "$EXISTING_PG" ]; then
-      RECOVERED_PG_PASS=$(get_container_env_var "mana_postgres_db" "POSTGRES_PASSWORD")
-      RECOVERED_PG_USER=$(get_container_env_var "mana_postgres_db" "POSTGRES_USER")
-      RECOVERED_PG_DB=$(get_container_env_var "mana_postgres_db" "POSTGRES_DB")
+      RECOVERED_PG_PASS=$(get_container_env_var "$PG_CONTAINER" "POSTGRES_PASSWORD")
+      RECOVERED_PG_USER=$(get_container_env_var "$PG_CONTAINER" "POSTGRES_USER")
+      RECOVERED_PG_DB=$(get_container_env_var "$PG_CONTAINER" "POSTGRES_DB")
     fi
     if [ -z "$RECOVERED_PG_PASS" ] && [ -n "$EXISTING_APP" ]; then
-      RECOVERED_PG_PASS=$(get_container_env_var "mana_factor_app" "PGPASSWORD")
-      RECOVERED_PG_USER=$(get_container_env_var "mana_factor_app" "PGUSER")
-      RECOVERED_PG_DB=$(get_container_env_var "mana_factor_app" "PGDATABASE")
+      RECOVERED_PG_PASS=$(get_container_env_var "$APP_CONTAINER" "PGPASSWORD")
+      RECOVERED_PG_USER=$(get_container_env_var "$APP_CONTAINER" "PGUSER")
+      RECOVERED_PG_DB=$(get_container_env_var "$APP_CONTAINER" "PGDATABASE")
     fi
     if [ -n "$EXISTING_APP" ]; then
-      RECOVERED_SESSION_SECRET=$(get_container_env_var "mana_factor_app" "SESSION_SECRET")
+      RECOVERED_SESSION_SECRET=$(get_container_env_var "$APP_CONTAINER" "SESSION_SECRET")
     fi
 
     if [ -n "$RECOVERED_PG_PASS" ]; then
@@ -480,6 +666,11 @@ if ! is_valid_port "$NGINX_HTTP_PORT_VAL"; then
   exit 1
 fi
 
+if [ "$APP_PORT_VAL" = "$NGINX_HTTP_PORT_VAL" ]; then
+  echo "❌ خطا: APP_PORT و NGINX_HTTP_PORT نباید برابر باشند (هر دو ${APP_PORT_VAL} هستند)." >&2
+  exit 1
+fi
+
 CHECK_HOST="127.0.0.1"
 if [ "$BIND_IP_VAL" != "0.0.0.0" ] && [ "$BIND_IP_VAL" != "::" ] && [ -n "$BIND_IP_VAL" ]; then
   CHECK_HOST="$BIND_IP_VAL"
@@ -494,9 +685,9 @@ if [ "$NO_BACKUP" -eq 0 ]; then
     echo "✅ پشتیبان اضطراری فایل JSON ساخته شد: pre_deploy_${TIMESTAMP}.json"
   fi
 
-  if docker ps --format '{{.Names}}' | grep -qx 'mana_postgres_db'; then
+  if is_container_running "$PG_CONTAINER"; then
     PG_DUMP_FILE="./data/backups/pre_deploy_pg_${TIMESTAMP}.sql.gz"
-    if docker exec mana_postgres_db pg_dump -U "${PG_USER_VAL}" -d "${PG_DB_VAL}" 2>/dev/null | gzip > "$PG_DUMP_FILE" \
+    if docker exec "$PG_CONTAINER" pg_dump -U "${PG_USER_VAL}" -d "${PG_DB_VAL}" 2>/dev/null | gzip > "$PG_DUMP_FILE" \
       && [ -s "$PG_DUMP_FILE" ] \
       && gzip -t "$PG_DUMP_FILE" >/dev/null 2>&1; then
       echo "✅ پشتیبان اضطراری PostgreSQL ساخته شد: pre_deploy_pg_${TIMESTAMP}.sql.gz"
@@ -515,23 +706,10 @@ fi
 
 # ۶. راه‌اندازی و بررسی سلامت PostgreSQL (توقف فوری در صورت ناسالم بودن)
 echo "🐘 در حال بررسی و همگام‌سازی کانتینر پایگاه‌داده PostgreSQL..."
-docker compose up -d postgres
+retry_docker_cmd 3 3 "راه‌اندازی PostgreSQL" docker compose up -d postgres
 
-PG_READY=0
-for _ in $(seq 1 45); do
-  PG_HEALTH=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' mana_postgres_db 2>/dev/null || echo "starting")
-  if [ "$PG_HEALTH" = "healthy" ]; then
-    PG_READY=1
-    break
-  fi
-  if [ "$PG_HEALTH" = "exited" ] || [ "$PG_HEALTH" = "dead" ]; then
-    break
-  fi
-  sleep 1
-done
-
-if [ "$PG_READY" -ne 1 ]; then
-  echo "❌ خطا: کانتینر PostgreSQL در زمان مقرر آماده نشد (آخرین وضعیت: ${PG_HEALTH:-unknown})." >&2
+if ! wait_for_container_health "$PG_CONTAINER" 45; then
+  echo "❌ خطا: کانتینر PostgreSQL در زمان مقرر آماده نشد (آخرین وضعیت: ${LAST_HEALTH_STATUS})." >&2
   docker compose logs --tail=50 postgres >&2 || true
   exit 1
 fi
@@ -570,13 +748,13 @@ fi
 PULLED_OK=0
 if [ "$LOCAL_BUILD" -eq 0 ] && [ -n "$TARGET_IMAGE" ]; then
   echo "📦 در حال دریافت ایمیج آماده از GitHub Registry (${TARGET_IMAGE})..."
-  if docker pull "$TARGET_IMAGE"; then
+  if retry_docker_cmd 3 3 "دریافت ایمیج از GHCR" docker pull "$TARGET_IMAGE"; then
     export APP_IMAGE="$TARGET_IMAGE"
     PULLED_OK=1
     echo "✅ ایمیج آماده با موفقیت دریافت شد (بدون نیاز به بیلد سنگین روی VPS)."
   elif [ "$PULL_LATEST" -eq 1 ] && [ -n "$FALLBACK_LATEST_IMAGE" ] && [ "$FALLBACK_LATEST_IMAGE" != "$TARGET_IMAGE" ]; then
     echo "⚠️ ایمیج این commit پیدا نشد؛ تلاش برای دریافت ${FALLBACK_LATEST_IMAGE} (--pull-latest)..."
-    if docker pull "$FALLBACK_LATEST_IMAGE"; then
+    if retry_docker_cmd 2 3 "دریافت ایمیج latest از GHCR" docker pull "$FALLBACK_LATEST_IMAGE"; then
       export APP_IMAGE="$FALLBACK_LATEST_IMAGE"
       PULLED_OK=1
       echo "✅ ایمیج latest دریافت شد (ممکن است با آخرین commit دقیقاً یکی نباشد)."
@@ -591,48 +769,37 @@ if [ "$PULLED_OK" -eq 0 ]; then
   fi
   echo "🔨 در حال بیلد محلی نسخه جدید سامانه (فرانت‌اند + سرور)..."
   if [ -n "$NO_CACHE_FLAG" ]; then
-    docker compose build --no-cache app
+    retry_docker_cmd 3 4 "بیلد محلی بدون کش" docker compose build --no-cache app
   else
-    docker compose build app
+    retry_docker_cmd 3 4 "بیلد محلی" docker compose build app
   fi
 fi
 
-PREV_APP_IMAGE=$(docker inspect -f '{{.Image}}' mana_factor_app 2>/dev/null || true)
+# ذخیره ایمیج فعلی برای بازگردانی سریع در صورت بروز خطا
+PREV_APP_IMAGE=$(docker inspect -f '{{.Image}}' "$APP_CONTAINER" 2>/dev/null || true)
+if [ -n "$PREV_APP_IMAGE" ] && docker image inspect "$PREV_APP_IMAGE" >/dev/null 2>&1; then
+  docker tag "$PREV_APP_IMAGE" "$ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true
+fi
 
 echo "⚡ در حال جایگزینی و اجرای کانتینر جدید اپلیکیشن..."
 docker compose up -d --force-recreate --no-deps app
 
 # ۸. انتظار تا آماده شدن کانتینر app (حداکثر ۶۰ ثانیه)
 echo "⏳ در حال بررسی آماده‌شدن سرویس اپلیکیشن..."
-APP_READY=0
-APP_HEALTH="starting"
-for _ in $(seq 1 60); do
-  APP_HEALTH=$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' mana_factor_app 2>/dev/null || echo "starting")
-  if [ "$APP_HEALTH" = "healthy" ]; then
-    APP_READY=1
-    break
-  fi
-  if [ "$APP_HEALTH" = "unhealthy" ] || [ "$APP_HEALTH" = "exited" ] || [ "$APP_HEALTH" = "dead" ]; then
-    break
-  fi
-  sleep 1
-done
-
-if [ "$APP_READY" -ne 1 ]; then
-  echo "❌ خطا: کانتینر اپلیکیشن سالم نشد (آخرین وضعیت: ${APP_HEALTH})." >&2
+if ! wait_for_container_health "$APP_CONTAINER" 60; then
+  echo "❌ خطا: کانتینر اپلیکیشن سالم نشد (آخرین وضعیت: ${LAST_HEALTH_STATUS})." >&2
   docker compose logs --tail=60 app >&2 || true
-  if [ -n "$PREV_APP_IMAGE" ]; then
-    echo "ℹ️ شناسه ایمیج قبلی برای بررسی/بازگردانی: ${PREV_APP_IMAGE}" >&2
+  if [ "$AUTO_ROLLBACK" -eq 1 ]; then
+    perform_rollback || true
+  else
+    print_rollback_hint
   fi
   exit 1
 fi
 
 echo "🌐 در حال بروزرسانی، پاکسازی کش استاتیک و ریلود Nginx..."
-docker compose up -d --remove-orphans nginx
-if docker ps --format '{{.Names}}' | grep -qx 'mana_nginx_proxy'; then
-  docker exec mana_nginx_proxy sh -c 'rm -rf /tmp/nginx_static_cache/* && nginx -t && nginx -s reload' >/dev/null 2>&1 \
-    || echo "⚠️ هشدار: ریلود Nginx انجام نشد (تنظیمات فعلی یا کانتینر را بررسی کنید)."
-fi
+retry_docker_cmd 2 3 "راه‌اندازی Nginx" docker compose up -d --remove-orphans nginx
+reload_nginx_safe
 
 # ۹. بررسی سلامت نهایی سرویس از طریق Nginx روی پورت هاست (حداکثر ۲۰ ثانیه)
 echo "🩺 در حال بررسی سلامت سرویس روی http://${CHECK_HOST}:${APP_PORT_VAL}..."
@@ -648,7 +815,7 @@ for _ in $(seq 1 20); do
       HEALTH_OK=1
       break
     fi
-  elif [ "$APP_READY" -eq 1 ]; then
+  else
     HEALTH_OK=1
     break
   fi
@@ -660,8 +827,10 @@ if [ "$HEALTH_OK" -ne 1 ]; then
   echo "❌ کانتینرها اجرا شدند اما /api/health روی پورت ${APP_PORT_VAL} پاسخ سالم نداد." >&2
   docker compose ps >&2 || true
   docker compose logs --tail=60 app nginx >&2 || true
-  if [ -n "$PREV_APP_IMAGE" ]; then
-    echo "ℹ️ شناسه ایمیج قبلی: ${PREV_APP_IMAGE}" >&2
+  if [ "$AUTO_ROLLBACK" -eq 1 ]; then
+    perform_rollback || true
+  else
+    print_rollback_hint
   fi
   echo "=====================================================" >&2
   exit 1
@@ -670,11 +839,15 @@ fi
 # ۱۰. پاکسازی ایمیج‌های بلااستفاده و محدودسازی کش بیلد جهت حفظ فضای دیسک VPS
 if [ "$SKIP_PRUNE" -eq 0 ]; then
   docker image prune -f >/dev/null 2>&1 || true
-  docker builder prune --keep-storage=1500MB -f >/dev/null 2>&1 || true
+  docker builder prune --keep-storage=1500MB -f >/dev/null 2>&1 \
+    || docker builder prune -f --filter "until=168h" >/dev/null 2>&1 \
+    || true
 fi
 
+ELAPSED_SEC=$(( $(date +%s) - START_TS ))
+
 echo "====================================================="
-echo "✅ نصب / بروزرسانی با موفقیت انجام شد و سرور کاملاً سالم است!"
+echo "✅ نصب / بروزرسانی با موفقیت انجام شد و سرور کاملاً سالم است! (زمان: ${ELAPSED_SEC} ثانیه)"
 echo "🌐 آدرس محلی: http://${CHECK_HOST}:${APP_PORT_VAL}"
 if [ "$NGINX_HTTP_PORT_VAL" != "$APP_PORT_VAL" ]; then
   echo "🌐 پورت جایگزین HTTP: http://${CHECK_HOST}:${NGINX_HTTP_PORT_VAL}"
@@ -686,7 +859,7 @@ if [ "$IS_FRESH_INSTALL" -eq 1 ] && [ -z "$INIT_ADMIN_PASS_VAL" ]; then
   echo "👤 نصب جدید: برای ساخت حساب مدیر، یک‌بار وارد برنامه شوید و فرم راه‌اندازی اولیه ادمین را تکمیل کنید."
 fi
 if [ ! -s "./data/models/en-fa.tzf" ] || [ ! -s "./data/models/silero_vad.onnx" ]; then
-  echo "🎙️ نکته اختیاری: برای فعال‌سازی رونویسی محلی TinyASR (en-fa)، از پنل مدیریت › هوش مصنوعی دکمه دانلود را بزنید یا ./scripts/download-tinyasr-model.sh را اجرا کنید."
+  echo "🎙️ نکته اختیاری: برای فعال‌سازی رونویسی محلی TinyASR (en-fa)، از پنل مدیریت › هوش مصنوعی دکمه دانلود را بزنید یا ./scripts/download-tinyasr-model.sh (یا --download-model) را اجرا کنید."
 fi
 echo "💡 نکته: در صورت نصب PWA روی مرورگر/موبایل، یک بار صفحه را رفرش کنید تا آخرین نسخه بارگذاری شود."
 echo "====================================================="
